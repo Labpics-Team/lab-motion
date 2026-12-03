@@ -1,5 +1,5 @@
 /**
- * 19-surface-compiler.spec.ts — browser-differential приёмки surface lowering
+ * surface-compiler-equivalence.spec.ts — browser-differential приёмки surface lowering
  * на ВСЕЙ матрице движков (chromium/firefox/webkit): критика «Chromium-first»
  * закрывается тем, что контракт Future Layout проверяется движками напрямую,
  * а не выводом из Chromium-наблюдений.

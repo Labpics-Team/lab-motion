@@ -103,7 +103,7 @@ describe('meta-tests: доказательства ломаются при ос�
     expect(proof['waapiPositiveControl']).toBe(true);
     // Манифест привязан к реальному стенду: удаление контролов из spec-файла
     // ломает meta-test (манифест без стенда — декларация, не доказательство).
-    const stand = readFileSync(resolve(ROOT, 'browser/18-surface-freeze.spec.ts'), 'utf8');
+    const stand = readFileSync(resolve(ROOT, 'browser/surface-compositor-independence.spec.ts'), 'utf8');
     expect(stand).toContain('raf-control');
     expect(stand).toContain('requestAnimationFrame(rafStep)');
     expect(stand).toContain('raw.animate(');
@@ -115,7 +115,7 @@ describe('meta-tests: доказательства ломаются при ос�
     expect(proof['observerCallbackAssertion']).toBe(true);
     // Стенд обязан содержать busy-loop, freeze-ассерт pseudo-tree (compositor-
     // исполнение границы) и observer-ассерты — иначе proof не доказывает.
-    const stand = readFileSync(resolve(ROOT, 'browser/18-surface-freeze.spec.ts'), 'utf8');
+    const stand = readFileSync(resolve(ROOT, 'browser/surface-compositor-independence.spec.ts'), 'utf8');
     expect(stand).toContain('while (performance.now() - t0 < busyMs)');
     expect(stand).toContain('pseudoScaleXAfterFreeze');
     expect(stand).toContain('observerFrozenDuringBusy');

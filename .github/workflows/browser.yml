@@ -16,7 +16,7 @@ env:
 
 jobs:
   conformance:
-    name: ${{ matrix.browser }} · ${{ matrix.shard }}/${{ matrix.shards }}
+    name: ${{ matrix.browser }} (${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea
@@ -62,6 +62,6 @@ jobs:
         shell: bash
         run: pnpm build
 
-      - name: Run conformance (${{ matrix.browser }})
+      - name: Verify playback, lifecycle and browser integration
         shell: bash
         run: pnpm exec playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}/${{ matrix.shards }} --fail-on-flaky-tests

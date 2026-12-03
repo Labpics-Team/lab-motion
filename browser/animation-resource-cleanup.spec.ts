@@ -1,5 +1,5 @@
 /**
- * 10-cleanup.spec.ts — матрица #102, пункт (10): cleanup после unmount/destroy.
+ * animation-resource-cleanup.spec.ts — матрица #102, пункт (10): cleanup после unmount/destroy.
  *
  * Утечка на реальном движке видна через Element.getAnimations() (нативная
  * анимация, не снятая при destroy, живёт на элементе и держит слой) и через

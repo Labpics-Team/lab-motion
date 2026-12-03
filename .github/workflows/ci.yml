@@ -39,6 +39,7 @@ env:
 
 jobs:
   performance:
+    name: Motion · Runtime performance
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.performance_baseline != '' && !(inputs.profile_baseline && (inputs.s5_capture_diagnostic || inputs.performance_contract_only)) && !(inputs.s5_capture_diagnostic && inputs.performance_contract_only) }}
     uses: ./.github/workflows/performance.yml
     with:
@@ -49,11 +50,12 @@ jobs:
   # Только явный baseline-запрос: обычный кандидат может менять runtime и
   # не обязан совпадать с зарегистрированным старым источником PROFILE-01.
   profile-baseline:
+    name: Distribution · Build size profile
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.profile_baseline && !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
     uses: ./.github/workflows/profile-01.yml
 
   verify:
-    name: typecheck · build · size · package
+    name: Distribution · Build and consumer compatibility
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -171,7 +173,7 @@ jobs:
   # за CPU/RAM одного runner. Малый build дешевле дополнительного artifact join;
   # каждый suite проверяет dist собственного exact checkout, без result cache.
   tests:
-    name: test · fuzz
+    name: Motion · Runtime, adapters and numerical behavior
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -198,7 +200,7 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Vitest
+      - name: Verify the runtime, adapters and numerical bounds
         shell: bash
         run: |
           set +e
@@ -217,7 +219,7 @@ jobs:
         run: node test/fixtures/server-thread-cpu-clock-check.mjs
 
   mutation:
-    name: driver mutation
+    name: Driver · Playback state invariants (mutation)
     # Обязательная merge queue проверяет полный driver на собранном источнике
     # до слияния; PR и последующий main не повторяют эту тяжёлую кампанию.
     # Ручной CI сохраняет полную квалификацию по явному запросу.
@@ -250,6 +252,7 @@ jobs:
         run: pnpm exec stryker run stryker.driver.config.mjs
 
   security:
+    name: Source · Dependency, configuration and secret safety
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -297,12 +300,15 @@ jobs:
           trap - EXIT
 
   documentation:
+    name: Documentation
     uses: ./.github/workflows/docs.yml
 
   browser-static:
+    name: Browser · Playback and rendering
     uses: ./.github/workflows/browser.yml
 
   native-compose:
+    name: Compose · SDK and consumer compatibility
     uses: ./.github/workflows/native-compose.yml
 
   CI:

@@ -1,5 +1,5 @@
 /**
- * 02-tiers-linear.spec.ts — матрица #102, пункты (2) tier-детекция и
+ * compositor-tier-and-linear-easing.spec.ts — матрица #102, пункты (2) tier-детекция и
  * (3) CSS linear() feature-detection.
  *
  * Сверяем ВНУТРЕННЮЮ детекцию пакета (supportsWaapi / supportsLinearEasing /

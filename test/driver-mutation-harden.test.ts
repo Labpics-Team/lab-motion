@@ -12,7 +12,7 @@
  *
  * Этот файл остаётся одной частью oracle. Точные state-machine, convergence,
  * fallback, re-entrancy и terminal границы дополнительно закрываются соседними
- * `driver-*-adversarial` / `driver-mutation-phase2b` тестами.
+ * `driver-*-adversarial` / `driver-playback-and-clock-semantics` тестами.
  *
  * Закрываемые КЛАССЫ:
  *   D1 thenable: await резолвится на settle (natural/complete/cancel/stop).

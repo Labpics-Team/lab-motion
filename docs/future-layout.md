@@ -134,7 +134,7 @@ Chromium не исполняется (анимация создаётся, но 
 логических строк. Материализация строк — bounded-инвариант потребителя
 (viewport capacity + overscan): Future Layout не материализует логические
 строки сам и не обещает мгновенную работу произвольных 10 000 DOM-узлов.
-Доказательный стенд: `browser/18-surface-freeze.spec.ts` (busy-window ≥ 1000 ms
+Доказательный стенд: `browser/surface-compositor-independence.spec.ts` (busy-window ≥ 1000 ms
 ПОСЛЕ старта представления: compositor-контроли движутся, rAF control и observer
 замерли; видео пишется browser process'ом, JSON receipt прикладывается
 артефактом). Закон Chromium, зафиксированный стендом: CSS-анимации, закоммиченные
@@ -196,7 +196,7 @@ Generated CSS host'а входит в consumer total size
    потребителя — приёмка `scripts/compiler-acceptance.mjs` (surface fixture
    16 929 → 2 003 B gz, −88 %, в графе только `surface/index.js`).
 6. **Движки**: рендер-эквивалентность compiled/runtime проверяется на
-   chromium/firefox/webkit — `browser/19-surface-compiler.spec.ts` (финал
+   chromium/firefox/webkit — `browser/surface-compiler-equivalence.spec.ts` (финал
    360 px на обоих путях, lifecycle стилей псевдодерева, WAAPI list-путь с
    артефактным easing, reduced-motion snap).
 

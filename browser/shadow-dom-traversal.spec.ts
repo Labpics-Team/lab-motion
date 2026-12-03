@@ -1,5 +1,5 @@
 /**
- * 08-shadow-dom.spec.ts — матрица #102, пункт (8): composed-обход Shadow DOM.
+ * shadow-dom-traversal.spec.ts — матрица #102, пункт (8): composed-обход Shadow DOM.
  *
  * ./projection ищет ближайшего проецирующего предка composed-подъёмом
  * (assignedSlot → parentElement → getRootNode().host) — границы ОТКРЫТЫХ shadow

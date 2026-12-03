@@ -47,7 +47,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('driver phase-2b mutation closure', () => {
+describe('Driver · Settlement, clock control and reduced motion', () => {
   it('settles on the exact first frame where BOTH normalized position and velocity converge', async () => {
     const clock = makeClock();
     const values: number[] = [];
