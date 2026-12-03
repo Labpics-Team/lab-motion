@@ -1,5 +1,5 @@
 /**
- * 05-reduced-motion.spec.ts — матрица #102, пункт (5): prefers-reduced-motion +
+ * reduced-motion.spec.ts — матрица #102, пункт (5): prefers-reduced-motion +
  * СМЕНА предпочтения во время жизненного цикла.
  *
  * Реальный движок через page.emulateMedia меняет вердикт window.matchMedia — тут

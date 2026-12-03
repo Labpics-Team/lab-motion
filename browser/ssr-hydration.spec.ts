@@ -1,5 +1,5 @@
 /**
- * 09-ssr-hydration.spec.ts — матрица #102, пункт (9): SSR import → hydration /
+ * ssr-hydration.spec.ts — матрица #102, пункт (9): SSR import → hydration /
  * client start.
  *
  * Сценарий: разметка «отрендерена сервером» УЖЕ в DOM; клиент импортирует субпуть

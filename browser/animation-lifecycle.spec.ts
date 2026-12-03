@@ -1,5 +1,5 @@
 /**
- * 04-lifecycle.spec.ts — матрица #102, пункт (4): cancel / finish / retarget +
+ * animation-lifecycle.spec.ts — матрица #102, пункт (4): cancel / finish / retarget +
  * stale-finish (устаревшее завершение перехваченного прогона).
  *
  * Детерминизм: все временные швы ./animate (now/setTimer) и CompositorSpring

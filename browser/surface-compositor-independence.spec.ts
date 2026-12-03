@@ -1,5 +1,5 @@
 /**
- * 18-surface-freeze.spec.ts — MAIN-THREAD FREEZE PROOF стенд (спека
+ * surface-compositor-independence.spec.ts — MAIN-THREAD FREEZE PROOF стенд (спека
  * «MAIN-THREAD FREEZE PROOF», «VIRTUALIZATION», «PROOF RECEIPT»).
  *
  * Сцена: raw WAAPI transform control (positive), rAF/direct-width control

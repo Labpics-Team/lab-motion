@@ -1,5 +1,5 @@
 /**
- * 17-compiler-native.spec.ts — browser-differential приёмки компилятора (#208).
+ * compiler-native-equivalence.spec.ts — browser-differential приёмки компилятора (#208).
  *
  * Один fixture `animate(el, { opacity: 0.5 })` собран реальным Vite дважды
  * (globalSetup compile-artifacts.mjs): compiled — с плагином motionCompiler()

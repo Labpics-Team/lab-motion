@@ -1,5 +1,5 @@
 /**
- * 07-flip-measure.spec.ts — матрица #102, пункт (7): layout/FLIP-замер БЕЗ
+ * flip-layout-measure.spec.ts — матрица #102, пункт (7): layout/FLIP-замер БЕЗ
  * layout-thrash.
  *
  * FLIP-граница ./projection: getBoundingClientRect возвращает бокс ПОСЛЕ

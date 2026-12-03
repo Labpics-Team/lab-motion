@@ -1,5 +1,5 @@
 /**
- * 06-gestures-pointer.spec.ts — матрица #102, пункт (6): pointer capture / cancel
+ * pointer-drag.spec.ts — матрица #102, пункт (6): pointer capture / cancel
  * для жестов.
  *
  * ./gestures — headless-машины состояний, питающиеся {x,y,t}; потребитель
