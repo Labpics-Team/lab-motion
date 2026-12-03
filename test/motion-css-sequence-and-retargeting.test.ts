@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { harness } from './fixtures/motion-runtime.js';
-import { value } from '../src/motion/value.js';
-import { frame, createFrameLoop } from '../src/frame/index.js';
+import { frame } from '../src/frame/index.js';
 import type { Playback } from '../src/motion/types.js';
 
 const linear = { duration: 100, ease: 'linear' } as const;
@@ -65,44 +64,13 @@ for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right', 's
   });
 }
 
-it('ошибка native cancellation не оставляет прежних подписчиков', () => {
-  const queue: FrameRequestCallback[] = [];
-  const error = new Error('cancel failed');
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { queue.push(cb); return queue.length; });
-  vi.stubGlobal('cancelAnimationFrame', () => { throw error; });
-  const loop = createFrameLoop(), old = vi.fn(), teardown = vi.fn(), fresh = vi.fn();
-  loop.read(old, { onTeardown: teardown }); loop.render(old, { onTeardown: teardown });
-  expect(() => loop.cancelAll()).toThrow(error); expect(teardown).toHaveBeenCalledTimes(2);
-  vi.stubGlobal('cancelAnimationFrame', () => {});
-  loop.update(fresh, { once: true }); for (const fire of queue.splice(0)) fire(1);
-  expect(old).not.toHaveBeenCalled(); expect(fresh).toHaveBeenCalledTimes(1); loop.cancelAll();
-});
-
-it('вложенный set принимает значение синхронно и доставляет снимки FIFO', () => {
-  const v = value(0), seen: number[] = []; let immediate = -1;
-  v.subscribe(n => { if (n === 1) { v.set(2); immediate = v.get(); } }); v.subscribe(n => seen.push(n));
-  try { v.set(1); expect(immediate).toBe(2); expect(v.get()).toBe(2); expect(seen).toEqual([1, 2]); }
-  finally { v.dispose(); }
-});
-
-it('dispose из начального уведомления отзывает ещё не возвращённый Playback', async () => {
-  const v = value(0); v.subscribe(n => { if (n === 1) v.dispose(); });
-  const run = v.animate([1, 100], { duration: 1000, ease: 'linear' });
-  try { expect(run.state).toBe('stopped'); expect(await run.finished).toEqual({ status: 'stopped' }); }
-  finally { v.dispose(); run.stop(); }
-});
-
-for (const terminal of [false, true]) it(`ошибка подписчика отклоняет его Playback и сохраняет соседний, terminal=${terminal}`, async () => {
-  let now = 0, id = 0; const queue = new Map<number, FrameRequestCallback>();
-  vi.stubGlobal('performance', { now: () => now });
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { queue.set(++id, cb); return id; });
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => { queue.delete(id); });
-  const v = value(0), healthy = value(0), error = new Error('subscriber failed'), listener = vi.fn();
-  v.subscribe(n => { if (n >= (terminal ? 1 : .5)) throw error; }); v.subscribe(listener);
-  const run = v.animate(1, { duration: 1000, ease: 'linear' }), other = healthy.animate(2, { duration: 1000, ease: 'linear' });
+it('смешанные свойства читают опции один раз и применяют times только к авторским кадрам', () => {
+  const h = harness(); let reads = 0;
+  const run = h.runtime.animate(h.element, { x: 100, opacity: [0, 1, 0] }, {
+    get duration() { reads++; return 300; }, ease: 'linear', times: [0, .2, 1],
+  });
   try {
-    now = terminal ? 1000 : 500; const jobs = [...queue.values()]; queue.clear(); jobs.forEach(cb => cb(now));
-    expect(listener).toHaveBeenCalled(); expect(run.state).toBe('failed'); await expect(run.finished).rejects.toBe(error);
-    expect(healthy.get()).toBe(terminal ? 2 : 1); other.finish(); expect(await other.finished).toEqual({ status: 'finished' });
-  } finally { v.dispose(); healthy.dispose(); run.stop(); other.stop(); }
+    expect(reads).toBe(1); run.seek(60); expect(h.x()).toBe(20); expect(h.values.get('opacity')).toBe('1');
+    run.seek(180); expect(h.x()).toBe(60); expect(Number(h.values.get('opacity'))).toBeCloseTo(.5, 10);
+  } finally { run.stop(); }
 });

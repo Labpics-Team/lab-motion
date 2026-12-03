@@ -1,12 +1,3 @@
-/**
- * utils-cove-harden.test.ts — adversarial-verification hardening
- *
- * Pins derived from a Chain-of-Verification pass (independent skeptics that
- * executed code against the built dist, plus an external reviewer). Each pin
- * either fixes a confirmed defect or kills a confirmed surviving mutant that
- * the original suite missed. Grouped by root cause.
- */
-
 import { describe, expect, it } from 'vitest';
 import { clamp, mix, wrap, snap, mapRange, interpolate } from '../src/utils/index.js';
 import { MotionParamError } from '../src/errors.js';
@@ -16,7 +7,7 @@ import { MotionParamError } from '../src/errors.js';
 const A = -981.5098163680669;
 const B = -9.906160017621835;
 
-describe('cove — U1 finiteness at interpolate endpoints (custom numeric mixer)', () => {
+describe('Interpolation · Finite numeric endpoints with a custom mixer', () => {
   // With a custom mixer the output array is NOT eagerly validated (opaque T),
   // so a non-finite NUMERIC endpoint must still be clamped at the short-circuit.
   const numMixer = (f: number, t: number, p: number): number => f + (t - f) * p;
@@ -36,7 +27,7 @@ describe('cove — U1 finiteness at interpolate endpoints (custom numeric mixer)
   });
 });
 
-describe('cove — interior/terminal breakpoint exactness (lerp overflow)', () => {
+describe('Interpolation · Exact breakpoints when an adjacent segment overflows', () => {
   // Right-hand segment output difference overflows: |MAX - (-MAX)| = 2·MAX → ∞.
   // ∞*0 = NaN would collapse to 0 without an endpoint short-circuit in lerp.
   it('interior breakpoint is bit-exact even when the next segment overflows', () => {
@@ -49,7 +40,7 @@ describe('cove — interior/terminal breakpoint exactness (lerp overflow)', () =
   });
 });
 
-describe('cove — mutation survivors: clamp inner clampFinite on NaN (range excludes 0)', () => {
+describe('Clamp · NaN stays within ranges that exclude zero', () => {
   it('clamp(5,10,NaN) === 5 (NaN value clamped INTO range, not passed through)', () => {
     expect(clamp(5, 10, Number.NaN)).toBe(5);
   });
@@ -58,7 +49,7 @@ describe('cove — mutation survivors: clamp inner clampFinite on NaN (range exc
   });
 });
 
-describe('cove — mutation survivors: interpolate clamp-endpoint comparators', () => {
+describe('Interpolation · Inclusive endpoints and segment boundaries', () => {
   it('lower endpoint IGNORES ease: f(input[0]) === output[0] (kills x<=in0 → x<in0)', () => {
     expect(interpolate([0, 1], [0, 100], { ease: (t) => t + 0.1 })(0)).toBe(0);
   });
@@ -70,7 +61,7 @@ describe('cove — mutation survivors: interpolate clamp-endpoint comparators', 
   });
 });
 
-describe('cove — mutation survivors: bit-exact endpoints on non-dyadic values', () => {
+describe('Mapping · Bit-exact endpoints for non-dyadic values', () => {
   it('mix(A,B,1) === B bit-exact (kills dropping p===1 short-circuit)', () => {
     expect(mix(A, B, 1)).toBe(B);
     expect(Object.is(mix(A, B, 1), B)).toBe(true);
@@ -86,7 +77,7 @@ describe('cove — mutation survivors: bit-exact endpoints on non-dyadic values'
   });
 });
 
-describe('cove — U3 purity: mappers are immune to post-build caller mutation', () => {
+describe('Mapping · Ownership of caller-supplied values', () => {
   it('interpolate snapshots input/output (later caller mutation does not change the mapper)', () => {
     const input = [0, 1, 2];
     const output = [0, 10, 20];
@@ -106,7 +97,7 @@ describe('cove — U3 purity: mappers are immune to post-build caller mutation',
   });
 });
 
-describe('cove — U2 eager validation: interpolate ease-array element callability', () => {
+describe('Interpolation · Callable easing options validated at construction', () => {
   it('a non-function ease element throws MotionParamError eagerly (not a deferred TypeError)', () => {
     expect(() =>
       // @ts-expect-error — intentional invalid element for the runtime guard
@@ -124,7 +115,7 @@ describe('cove — U2 eager validation: interpolate ease-array element callabili
   });
 });
 
-describe('cove — regression guard: wrap still finite at exact -0 boundary', () => {
+describe('Wrap · Finiteness at the negative-zero boundary', () => {
   it('wrap(0,360,-0) === 0 (no signed-zero surprise)', () => {
     expect(wrap(0, 360, -0)).toBe(0);
   });
