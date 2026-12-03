@@ -151,7 +151,7 @@ jobs:
           retention-days: 7
 
   result:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [inputs, desktop-android, apple]
     runs-on: ubuntu-latest
     steps:
