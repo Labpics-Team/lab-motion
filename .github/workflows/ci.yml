@@ -313,7 +313,7 @@ jobs:
 
   CI:
     name: CI
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     needs: [verify, tests, mutation, browser-static, documentation, security, native-compose]
     runs-on: ubuntu-latest
     timeout-minutes: 5

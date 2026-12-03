@@ -566,7 +566,8 @@ function assertNativeGraph(files: Map<string, string>) {
   );
   const gate = ci.jobs.CI!;
   expect(gate.name).toBe('CI'); // Имя обязательного итогового check.
-  expect(gate.if).toBe('${{ always() }}');
+  expect(gate.if).toBe('${{ !cancelled() }}');
+  expect(workflows.get('native-compose.yml')!.jobs.result!.if).toBe('${{ !cancelled() }}');
   expect(gate.permissions).toEqual({});
   const required = Object.entries(ci.jobs).filter(([id, job]) => id !== 'CI'
     && !['./.github/workflows/performance.yml', './.github/workflows/profile-01.yml'].includes(job.uses ?? ''))
