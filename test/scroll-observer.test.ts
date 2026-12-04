@@ -18,6 +18,7 @@ import {
   scrollProgress,
   scrubBinding,
 } from '../src/scroll/index.js';
+import { createTimeline } from '../src/timeline/index.js';
 
 // ─── createInView ─────────────────────────────────────────────────────────────
 
@@ -143,6 +144,22 @@ describe('scroll/observer: оркестратор', () => {
 // ─── scrubBinding ─────────────────────────────────────────────────────────────
 
 describe('scroll/scrub: клей прогресс → seek', () => {
+  it('обратная прокрутка с конца снова меняет значения таймлайна', () => {
+    const values: number[] = [];
+    const timeline = createTimeline({
+      segments: [{ from: 0, to: 80, duration: 2, onStep: (value) => values.push(value) }],
+      requestFrame: () => 1,
+    });
+    timeline.pause();
+    const observer = createScrollObserver({ onProgress: scrubBinding(timeline) });
+
+    for (const pos of [250, 1000, 500, 0]) {
+      observer.update({ pos, contentLength: 1500, viewportLength: 500 });
+    }
+
+    expect(values).toEqual([20, 80, 40, 0]);
+  });
+
   function fakeTimeline() {
     const seeks: number[] = [];
     return { seeks, controls: { totalDuration: 4, seek: (t: number) => seeks.push(t) } };
