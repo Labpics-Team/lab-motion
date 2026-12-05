@@ -193,6 +193,17 @@ test('RESOURCE-01: packed presence/scope освобождают реальные
     for (const owner of refs.liveOwners) owner.destroy();
     refs.deliberateOwner = undefined;
   });
+  // Observe reachability after the browser has left the destruction task.
+  // Advancing exactly one task avoids a timing delay or additional GC attempts.
+  await page.evaluate(() => new Promise<void>(resolve => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      channel.port2.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  }));
   const afterRelease = await collect();
   expect(afterRelease).toEqual({ terminal: { presence: 0, scope: 0 }, live: { presence: 0, scope: 0 },
     dropped: { presence: 0, scope: 0 }, deliberate: 0 });
