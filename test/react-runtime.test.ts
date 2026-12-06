@@ -352,7 +352,10 @@ describe('useMotionStyle — effect binding без render на кадр (#104)',
     act(() => setProjection({ property: 'transform', template: 'translate({v}px, {v}px)' }));
 
     expect(box.style.opacity).toBe('');
-    expect(box.style.transform).toBe('translate(0px, 0px)');
+    const settledTransform = document.createElement('div').style;
+    settledTransform.transform = 'translate(0px, 0px)';
+    expect(settledTransform.transform).not.toBe('');
+    expect(box.style.transform).toBe(settledTransform.transform);
     expect(clock.pending()).toBe(0);
   });
 
