@@ -1,12 +1,5 @@
 /**
  * test/svg.test.ts — SVG-математика: парсер путей, длина, draw, motion-path.
- * Классы: А (формулы/парсер) + В (fuzz finiteness) + Д (mutation-proof).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации — на стабе падал бы каждый поведенческий блок своим ассертом.
- * Mutation-proof: сломать компактный синтаксис парсера («M10-20») → тест RED;
- * убрать клампы drawPath → «progress=1 → offset строго 0» RED; поменять
- * знак угла в motionPathAt → «angle горизонтальной линии» RED.
  */
 
 import { describe, expect, it } from 'vitest';

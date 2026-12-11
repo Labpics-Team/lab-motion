@@ -1,22 +1,9 @@
 /**
  * test/timeline-virtual-time.test.ts
- * Класс: В/Differential — детерминизм через virtual-time seam.
  *
  * Invariant 3 — детерминизм: инъектируемый clock seam даёт бит-в-бит
  * идентичный прогон на любой платформе. Два независимых экземпляра с
  * одинаковыми параметрами и одинаковым seam дают БИТО-ТОЧНО идентичные emit.
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Добавить `Math.random()` в tick() тела timeline/index.ts:
- *   → Два прогона дают разные последовательности → differential fails → RED.
- *
- * Убрать `_lastRealTs = undefined` при seek/pause:
- *   → dt после resume зависит от реального системного времени → не детерминировано → RED.
- *
- * ── MUTATION PROOF ────────────────────────────────────────────────────────────
- * Убрать `_lastRealTs = undefined` при seek():
- *   → После seek первый dt "прыгает" (wall-clock), дифференциал расходится →
- *     emitted[i] !== emitted2[i] → RED.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -1,13 +1,5 @@
 /**
  * test/scroll-math.test.ts — чистая математика ./scroll.
- * Классы: А (unit по границам) + В (fuzz finiteness) + Д (mutation-proof в комментариях).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации — на стабе падал бы каждый поведенческий блок своим ассертом.
- * Mutation-proof: убрать guard нулевого диапазона в scrollProgress → тест
- * «нескроллируемый контент» ловит -0 (Object.is(-0,0)=false у toBe);
- * поменять анкер 'center' на 'start' в resolveAnchor → незажатый
- * center-прогресс (0.625) в тесте ниже расходится → RED.
  */
 
 import { describe, expect, it } from 'vitest';

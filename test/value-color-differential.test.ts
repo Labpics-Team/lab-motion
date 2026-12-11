@@ -8,14 +8,6 @@
  *   RGB→HSL: W3C CSS Color 3 §4.2.4
  *   sRGB lerp: CSS Color 4 §13.1 (линейное смешение в sRGB)
  *   hue wraparound: краткий путь по кругу (|delta| ≤ 180)
- *
- * RED-доказательство:
- *   Убрать `if (dh > 180) dh -= 360` в interpolateHsl →
- *     тест "hue-wraparound 350°→10°" упадёт.
- *   Изменить hueToRgb(p, q, hk + 1/3) на hk - 1/3 →
- *     тест "hslToRgb красный" упадёт.
- *   Убрать round в sRGB-интерполяции →
- *     тесты с конкретными rgb(...) значениями могут упасть.
  */
 
 import { describe, expect, it } from 'vitest';

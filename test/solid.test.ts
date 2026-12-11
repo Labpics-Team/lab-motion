@@ -1,17 +1,5 @@
 /**
  * test/solid.test.ts — Solid-биндинг (subpath ./solid, S19).
- * Классы: А (жизненный цикл/анимация на реальном solid-js, headless createRoot)
- * + В (reduced-motion характер) + Д (mutation-хуки задокументированы в шапке).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации — на стабе падал бы каждый блок своим ассертом.
- * Mutation-proof: убрать reduced-ветку → «снап без пружины» RED; не подписать
- * onChange → «доезжает до цели» RED; потерять onCleanup-регистрацию →
- * «dispose корня глушит анимацию» RED; сломать getOwner-гард → вызов вне
- * корня падает предупреждением/ошибкой вместо тихой работы.
- *
- * Solid используется НАСТОЯЩИЙ (devDep): createSignal/createRoot работают
- * headless в node — сильнее мока.
  */
 
 import { describe, expect, it, afterEach } from 'vitest';

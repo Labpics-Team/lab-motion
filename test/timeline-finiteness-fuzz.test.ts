@@ -1,23 +1,9 @@
 /**
  * test/timeline-finiteness-fuzz.test.ts
- * Класс: В/Property — fuzz 10k+ входов на NaN/Infinity-безопасность.
  *
  * Invariant 2 — CSS-safe: при ЛЮБЫХ входных значениях (включая overflow-range,
  * экстремальные длительности, t=Infinity при seek) таймлайн НИКОГДА не эмитирует
  * NaN или Infinity.
- *
- * ── RED PROOF (finiteness guard load-bearing) ─────────────────────────────────
- * Убрать `if (!Number.isFinite(raw)) return seg.to;` из computeSegmentAt:
- *   → при easing(t) = NaN/Infinity raw = NaN/Infinity →
- *     emit регистрирует non-finite → тест `Number.isFinite(v)` = RED.
- *
- * Убрать guard `if (seg.hasOverflowRange) return seg.to;`:
- *   → from=MAX_VALUE, to=-MAX_VALUE → range=-Infinity → raw = from + (-Inf)*t = -Inf →
- *     `Number.isFinite(v)` = RED для любого t > 0.
- *
- * ── MUTATION PROOF для overflow-range ────────────────────────────────────────
- * Заменить `hasOverflowRange = !Number.isFinite(range)` на `hasOverflowRange = false`:
- *   → overflow случай пройдёт к tween-вычислению → raw = ±Infinity → RED.
  */
 
 import { describe, expect, it } from 'vitest';

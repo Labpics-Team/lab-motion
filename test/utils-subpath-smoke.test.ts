@@ -6,13 +6,6 @@
  * exports["./utils"].import target) instead of ../src. If the exports map
  * changes, the tsup entry is removed, or the dist filename drifts, the
  * source-level utils tests stay green but THIS test goes RED.
- *
- * RED proof:
- *   Remove the "./utils" key in package.json exports → exportsMap undefined → RED.
- *   Point exports["./utils"].import at a non-existent path → dynamic import throws → RED.
- *
- * Boundary (U5): the utils dist must NOT re-export core-only symbols
- * (spring/tween/drive) — verified by inspecting the dist file content.
  */
 
 import { readFileSync, existsSync } from 'node:fs';

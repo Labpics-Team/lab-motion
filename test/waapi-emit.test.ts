@@ -1,22 +1,5 @@
 /**
  * test/waapi-emit.test.ts — WAAPI-эмит (subpath ./waapi, S11).
- * Классы: А (известные числа маппинга) + В (fuzz/differential против
- * sampleKeyframes) + Д (mutation-хуки в формулах маппинга).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации — на стабе падал бы каждый поведенческий блок своим ассертом.
- * Mutation-proof: сломать iterations=repeat+1 (→repeat) → «repeat=2 → iterations=3»
- * RED; сломать маппинг 'reverse'→'alternate' → таблица направлений RED; сломать
- * finite repeatDelay portable guard → LM161 до format/easing/host commit RED; сломать клауза
- * равноудалённых стопов linear() → известные числа easingToLinear RED.
- *
- * Заземление (MDN, точные цитаты в Graphiti research «S11 WAAPI»):
- * - per-keyframe easing действует «от этого кейфрейма до следующего» — 1:1 с
- *   нашей per-segment моделью;
- * - offset ∈ [0,1] по возрастанию;
- * - iterations = ПОЛНОЕ число проигрываний (наш repeat = дополнительные);
- * - у WAAPI НЕТ portable finite per-iteration delay → route в keyframes runner;
- * - CSS linear(): равноудалённые стопы не требуют процентов.
  */
 
 import { describe, expect, it } from 'vitest';

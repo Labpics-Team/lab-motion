@@ -3,19 +3,6 @@
  * Класс Б (contract pin): ровно контрактные runtime-имена ./decay зафиксированы.
  * Инвариант North #6 (subpath tree-shaking) + условие успеха (5) "api-surface-pin.test.ts
  * pins ./decay public surface".
- *
- * RED-proof:
- *   Переименовать `export function createDecay` → `export function decay` в
- *   src/decay.ts → `missing` содержит 'createDecay' → красный.
- *   Добавить неконтрактный runtime-экспорт (например internalHelper) →
- *   `extra` не пуст → красный.
- *
- * Mutation proof:
- *   Удалить `rest` из возвращаемого объекта createDecay() → shape-тест ниже
- *   красный ('rest: читаемое числовое свойство').
- *   Удалить `valueAt`/`velocityAt`/`isSettledAt` → соответствующий 'функция' тест красный.
- *
- * DecayOptions/DecayModel — типы, стираются при рантайме, не перечисляются в Object.keys.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -1,18 +1,10 @@
 /**
  * test/animate-facade-compositor.test.ts — авто-tier фасада ./animate.
  *
- * Классы: А (маршрутизация: compositor-eligible свойства + spring + tier →
- * Element.animate; прочее → main-thread), contract (форма keyframes/timing).
  *
  * Среда: node, duck-typed цели (как compositor-fallback-matrix). В node нет
  * CSS API → supportsLinearEasing() возвращает true; цель с .animate →
  * resolveCompositorTier = 'compositor' (детекция ядра, здесь переиспользуется).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * На заглушке (export {}) каждый тест падал бы своим ассертом. Мутанты (Класс Д, вручную):
- *  - роутить всё в main-thread → «Element.animate вызван» красный;
- *  - забыть cancel при compositor-ретаргете → «cancel вызван» красный;
- *  - пустить цвет на compositor-путь → «color идёт main-thread» красный.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -1,25 +1,5 @@
 /**
  * test/smart-lifecycle.test.ts — enter/exit/ghost/перехват/reduce субпутя ./smart.
- * Классы: Б (контракт) + В (bite-test скорости) + Д (враждебные состояния).
- * Спека: §3.3 (enter/exit протокол), §3.4 (граница animate), §3.7 (reduce),
- * §4.1/4.2/4.3/4.9 (interruption-матрица).
- *
- * ── RED PROOF (факт от 2026-07-10, заглушка src/smart/index.ts `export {}`) ──
- * Каждый it падал «captureSmart is not a function» / «smartTransition is not a
- * function» (pick-хелпер + namespace-import) — RED for the right reason.
- * Характеризация швов ./projection (нижний describe) была ЗЕЛЁНОЙ на заглушке
- * smart — она пинит фактическое поведение уже смерженного драйвера.
- *
- * Mutation proof:
- *   - v0-потеря перехвата (v0 = 0 в driver.play / отказ от first:undefined в
- *     адаптере) → bite-test «|v_after| > 0.65·|v_before|» красный.
- *   - Потерять ghost-реинсерт (removed → ничего) → «exit: реинсерт в root»
- *     красный (нет append/writes).
- *   - Утечка reduce (transform пишется под reduce) → «reduce: matched без
- *     transform» красный; «снапнуть фейды под reduce» → «фейды анимируются»
- *     красный (ноль промежуточных opacity).
- *   - Убрать восстановление инлайнов на rest → restore-ассерты красные.
- *   - Удаление ghost ПОСЛЕ резолва finished → порядок-ассерт красный.
  */
 
 import { describe, expect, it } from 'vitest';

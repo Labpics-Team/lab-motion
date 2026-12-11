@@ -1,12 +1,5 @@
 /**
  * test/flip.test.ts — FLIP-математика и драйвер (subpath ./flip).
- * Классы: А (формулы) + В (fuzz finiteness, детерминизм) + Д (mutation-proof).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации — на стабе падал бы каждый поведенческий блок своим ассертом.
- * Mutation-proof: поменять знак в dx (last−first вместо first−last) →
- * тест «инверсия» RED; убрать finite-гард нулевого размера → fuzz RED;
- * убрать коррекцию радиуса → «correctRadius» RED.
  */
 
 import { describe, expect, it } from 'vitest';

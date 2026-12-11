@@ -1,25 +1,9 @@
 /**
  * test/smart-api-surface-pin.test.ts — пин публичной поверхности ./smart.
- * Класс: Б (contract pin). Спека: §3.1 (API), минимальный скоуп #99 фазы G
- * (VT-тир вырезан: SmartTier без 'view-transitions', см. докблок src/smart/index.ts).
  *
  * Пин в ОБЕ стороны (North-инвариант api-surface-pin): пропавший И лишний
  * runtime-экспорт = красный. Ровно 4 экспорта; типы (SmartElement, SmartRoot,
  * SmartOptions, …) стираются в рантайме и в Object.keys не попадают.
- *
- * ── RED PROOF (факт от 2026-07-10, заглушка src/smart/index.ts `export {}`) ──
- * «missing»-ассерт первого блока падал СВОИМ сообщением:
- *   AssertionError: Отсутствующие экспорты: SMART_KEY_ATTR, captureSmart,
- *   resolveSmartTier, smartTransition: expected [ …(4) ] to have a length of 0
- * shape/SSR/fail-fast-блоки — «captureSmart is not a function» и
- * «resolveSmartTier is not a function» через pick-хелперы: RED for the right reason.
- *
- * Mutation proof:
- *   - Переименовать/удалить любой из 4 экспортов → «missing» красный.
- *   - Добавить неконтрактный runtime-экспорт (напр. classifySmart) → «extra» красный.
- *   - Убрать plan/tier из объекта animate() → shape-тест «ровно 6 ключей» красный.
- *   - Ленивый DOM-доступ на верхнем уровне модуля → SSR-блок красный (node без DOM).
- *   - Сломать раннюю валидацию (keyAttr/epsilon/spring) → fail-fast-блок красный.
  */
 
 import { describe, expect, it } from 'vitest';

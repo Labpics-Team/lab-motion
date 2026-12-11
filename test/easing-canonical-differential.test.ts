@@ -31,12 +31,6 @@
  *   The file's own docstring stated the t>=0.5 half was "scaled easeOut" —
  *   the old code contradicted its own contract. These assertions bit that
  *   contradiction and pinned the fix (they were RED on the pre-fix code).
- *
- * RED-PROOF (historical, verified before the fix landed):
- *   On the pre-fix anticipate the interior-value checks at t=0.667 and t=0.79
- *   and the launch-phase no-overshoot invariant failed as expected. The current
- *   fixed implementation passes all assertions. A re-run on the pre-fix commit
- *   would reproduce the RED state confirming these tests bite the class.
  */
 
 import { describe, expect, it } from 'vitest';

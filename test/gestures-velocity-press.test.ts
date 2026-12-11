@@ -1,12 +1,5 @@
 /**
  * test/gestures-velocity-press.test.ts
- * Классы: А (unit state-machine) + В (property/fuzz finiteness) + Д (mutation-proof в комментариях).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Тесты написаны ДО реализации: на стабе (пустые машины состояний) падают
- * все поведенческие блоки — отсутствующее поведение, не ошибка компиляции.
- * Mutation-proof: убрать guard деления на ноль в velocity() → фузз-тест
- * «идентичные timestamps» ловит NaN → RED.
  */
 
 import { describe, expect, it } from 'vitest';

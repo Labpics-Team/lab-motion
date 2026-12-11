@@ -4,15 +4,6 @@
  * Инвариант 6 — ровно те имена, что в контракте.
  *
  * Назначение: любое добавление/удаление/переименование экспорта → CI красный.
- *
- * RED-доказательство:
- *   Убрать `export { parse }` из src/value/index.ts →
- *     `expect(exported).toContain('parse')` падает.
- *   Добавить неконтрактный экспорт `export const _internal = 1` →
- *     `extra` тест-кейс падает.
- *
- * Типы (type-only exports) стираются при рантайме → в Object.keys не видны.
- * Тестируем только runtime-значения (функции).
  */
 
 import { describe, expect, it } from 'vitest';

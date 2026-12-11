@@ -7,17 +7,6 @@
  *
  * Strategy: seeded LCG (Park-Miller) — deterministic, reproducible, zero deps.
  * >=10k random samples + full enumerated IEEE-754 edge set per easing.
- *
- * RED proof (before named curves existed):
- *   The `typeof fn === 'function'` guard fires FIRST for any absent export,
- *   failing with "expected 'undefined' to be 'function'".
- *   This prevents the fuzz loop from silently passing on a non-existent function.
- *
- * Mutation proof:
- *   Remove clampFinite call from any curve body:
- *   → trig/exp functions return NaN/Infinity for hostile t → RED.
- *   Return pass-through NaN from normalizeEasing:
- *   → hostile fn (t=>NaN) sample triggers Number.isFinite failure → RED.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -1,16 +1,5 @@
 /**
  * test/compositor-stagger.test.ts — composited stagger (M3): каскад на компоьзиторе.
- * Классы: А (известные расписания/числа), contract (детерминизм плана, общая
- * кривая), В (финитность/негативные контроли), Д (mutation-хуки в delay-aware
- * снимке и per-group/per-element границе).
- *
- * ── RED PROOF ──
- * - Убрать вычитание _startDelay в _snapshot → «retarget в delay-окне стартует с from» RED.
- * - Не прокидывать delays[i] в CompositorSpring → «per-element delay» RED.
- * - Скомпилировать пружину на элемент (не общий кэш) → «общая кривая» остаётся зелёной
- *   (значения равны), но детерминизм-пин ловит любой сдвиг linear().
- * - Пере-stagger'ить retargetAll → «retargetAll одновременный (delay не переигран)» RED.
- * - Снять валидацию count/index → негативные контроли RED.
  */
 
 import { describe, expect, it, vi } from 'vitest';

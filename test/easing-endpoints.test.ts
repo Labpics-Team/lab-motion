@@ -12,11 +12,6 @@
  * Also includes reference-value snapshots at t=0.5 for each curve (regression
  * anchors derived from Penner canonical values and cross-checked against
  * Motion One / easings.net reference implementations).
- *
- * Mutation proof:
- *   Return `t + 1e-16` always → linear(0) = 1e-16 ≠ 0 → RED.
- *   Remove endpoint short-circuit from easeIn → easeIn(0) might drift → RED.
- *   The bit-exact `===` (not `toBeCloseTo`) is what bites mutations.
  */
 
 import { describe, expect, it } from 'vitest';

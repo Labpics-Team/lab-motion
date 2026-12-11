@@ -1,18 +1,5 @@
 /**
  * test/bindings-shared-frame.test.ts — дефолт биндингов на ОБЩИЙ кадр (S32).
- *
- * Класс: без инжектированного requestFrame биндинг-значения садятся на
- * разделяемый цикл (один rAF на ВСЕ значения — D11 по умолчанию). Существующие
- * биндинг-тесты инжектируют клок, поэтому НЕ покрывают этот путь — здесь он
- * пинится напрямую через единый хелпер createBoundValue и через реальный
- * биндинг (svelte springStore без requestFrame).
- *
- * RED-proof (диверсия): в src/internal/binding-value.ts убрать `?? asRequestFrame()`
- * → значения возвращаются к собственному rAF ядра (N значений = N rAF) →
- * тест «N значений = один rAF» краснеет (rafCalls станет 3, не 1).
- *
- * Изоляция: общий синглтон frame гасится в afterEach (cancelAll + слив pending),
- * глобальный requestAnimationFrame восстанавливается — состояние не течёт.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';

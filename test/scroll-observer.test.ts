@@ -1,11 +1,5 @@
 /**
  * test/scroll-observer.test.ts — in-view машина, оркестратор, scrub-клей, пин.
- * Классы: А + Б (пин) + Д (mutation-proof).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации. Mutation-proof: убрать порог amount в createInView →
- * тест «amount:'all'» RED; сломать once-семантику enter/leave → «повторный
- * enter без leave» RED; убрать clamp у scrubBinding → NaN-progress тест RED.
  */
 
 import { describe, expect, it } from 'vitest';

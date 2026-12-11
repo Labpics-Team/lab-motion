@@ -10,7 +10,6 @@
  * (3) lastCycleEndValue / progress / seek-clamp — точность значений не пиналась.
  *
  * Метод: differential/boundary по КЛАССАМ. Оракулы — литералы (не self-consistent).
- * RED-proof — в докблоках групп; каждый убивает конкретный выживший мутант.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
