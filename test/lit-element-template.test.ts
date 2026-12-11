@@ -8,12 +8,6 @@
  * `environment: 'node'` config — no jsdom/happy-dom devDependency needed
  * (LitElement itself requires a real DOM and is intentionally NOT
  * instantiated anywhere in this test suite; see lit-api-surface-pin.test.ts).
- *
- * ── RED PROOF ──────────────────────────────────────────────────────────────
- * Revert `replaceAll('{v}', ...)` back to `replace('{v}', ...)` in
- * renderTemplateValue() → the composite-template test (`'translate({v}px,
- * {v}px)'`) fails: the second `{v}` is left as a literal, unparseable string
- * in the emitted CSS value instead of being substituted.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -1,12 +1,5 @@
 /**
  * test/gestures-drag.test.ts
- * Классы: А (интеграция позиции/границ) + В (fuzz finiteness, детерминизм) + Д (mutation-proof).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации. Mutation-proof:
- *   убрать rubber-band множитель → тест «сопротивление за границей» RED;
- *   убрать generation-подобный interrupt → тест «down во время глайда» RED;
- *   убрать reduced-motion snap → тест «reduce: ноль кадров» RED.
  */
 
 import { describe, expect, it } from 'vitest';

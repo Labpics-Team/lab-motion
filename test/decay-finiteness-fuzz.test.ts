@@ -8,13 +8,6 @@
  * Test classes:
  *   C (Property/Fuzz): 10k+ pseudo-random inputs incl. extreme overflow edges.
  *   D (Mutation proof): documented per assertion group.
- *
- * Mutation proof:
- *   - Remove `finiteOr(raw, rest)` guard in valueAt() → overflow inputs emit
- *     NaN/Infinity → 'valueAt is always finite' fails.
- *   - Remove `clampAmplitude` → `rest` can be NaN/Infinity for extreme
- *     velocity*timeConstant products → 'rest is always finite' fails.
- *   - Remove `clampT`'s NaN branch → valueAt(NaN) throws/NaNs → fails.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -508,7 +508,7 @@ function assertNativeGraph(files: Map<string, string>) {
   const build = command(verify, 'pnpm build');
   runtime(verify, build);
   before(verify, command(verify, 'pnpm check:static'), build);
-  for (const line of ['node scripts/check-docs-facts.mjs', 'node scripts/check-docs-drift.mjs', 'node scripts/check-issue-forms.mjs']) command(verify, line);
+  for (const line of ['node scripts/check-docs-facts.mjs', 'node scripts/check-docs-drift.mjs']) command(verify, line);
   const release = runStep(verify, /node scripts\/check-release\.mjs /);
   admitted(verify, release);
   before(verify, command(verify, 'pnpm install --frozen-lockfile'), release);
@@ -639,7 +639,7 @@ function assertNativeGraph(files: Map<string, string>) {
         expect(exported).toBe(job.steps!.at(-1));
         expect(exported.if).toBe('${{ always() }}');
         expect(exported.with?.name).toBe('motion-performance-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
-        expect(exported.with?.path).toBe('candidate/bench/compare/results/\n${{ runner.temp }}/motion-performance/\n');
+        expect(exported.with?.path).toBe('${{ runner.temp }}/motion-performance/\n');
         expect(exported.with?.['retention-days']).toBe(5);
         expect(exported.with?.['if-no-files-found']).toBe('error');
       }

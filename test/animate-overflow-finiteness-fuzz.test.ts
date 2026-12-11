@@ -11,37 +11,6 @@
  *   • ±∞   — when normPos>0 and range=±∞ (before clamp absorbs it)
  * This test closes that gap for the tween() and drive() animate contours.
  * MotionValue is already protected by its `!Number.isFinite(range)` convergence guard.
- *
- * ── RED PROOF ──────────────────────────────────────────────────────────────────
- *
- * tween RED: remove `if (!Number.isFinite(raw))` guard from src/tween.ts.
- *   tween(MAX_VALUE, -MAX_VALUE, 0.5):
- *     raw = MAX_VALUE + (-MAX_VALUE - MAX_VALUE) * 0.5
- *         = MAX_VALUE + (-Infinity) * 0.5
- *         = MAX_VALUE + (-Infinity)
- *         = -Infinity
- *   Number.isFinite(-Infinity) = false → RED for the right reason (behavior missing,
- *   not a compile error). Restore → GREEN.
- *
- * drive RED: remove `if (!Number.isFinite(range))` guard from src/drive.ts.
- *   drive(1e308, -1e308, …) with a non-zero-handle clock delivering ts=0 first frame:
- *     range = -1e308 - 1e308 = -2e308 = -Infinity
- *     springUnchecked(params, 0).value = 0   (spring at rest at t=0)
- *     raw = 1e308 + 0 * (-Infinity) = 1e308 + NaN = NaN   (0 * ∞ = NaN, IEEE-754)
- *     clamp(NaN, lo, hi) = NaN
- *     onStep(NaN) → Number.isFinite(NaN) = false → RED.
- *   Restore → GREEN.
- *
- * ── STRATEGY ──────────────────────────────────────────────────────────────────
- *
- * • Seeded LCG (Park-Miller, zero deps, reproducible) — 10 000+ (from, to, t) triples
- *   drawn from the overflow region where |from|+|to| > Number.MAX_VALUE.
- * • Enumerated IEEE-754 overflow edge pairs for direct coverage.
- * • drive() tested via injectable requestFrame seam (virtual-time clock) for
- *   determinism. Two clock modes:
- *     1. handle=0 (non-draining) → setTimeout fallback path (t > 0 always)
- *     2. handle>0 + ts=0 first frame → the NaN-producing t=0 edge case (RED proof)
- * • All assertions: Number.isFinite(result) for EVERY emit.
  */
 
 import { describe, expect, it } from 'vitest';

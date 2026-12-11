@@ -6,9 +6,6 @@
  * non-draining клок handle=0) исполнялась только fuzz'ом на конечность.
  * Слой обязан пинить шаг по значению: оракул использует ЛИТЕРАЛ 1/60
  * (не импорт константы — self-consistent оракул не убил бы мутанта).
- *
- * RED-proof (диверсия): в src/internal/constants.ts FIXED_DT_S = 1/60 → 1/6 →
- * тест красный (траектория уезжает на 10× по времени за те же тики).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

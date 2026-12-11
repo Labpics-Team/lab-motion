@@ -195,11 +195,11 @@ const provenance = prepareBenchmarkCheckout({
 const generatedAt = new Date().toISOString();
 const outputRoot = process.env.WEBKIT_FREEZE_OUTPUT
   ? path.resolve(process.env.WEBKIT_FREEZE_OUTPUT)
-  : path.join(ROOT, 'reports', 'webkit-freeze');
+  : undefined;
 const runName = `${generatedAt.replace(/[:.]/g, '-')}-webkit-${provenance.revisionLabel}-${provenance.distRuntime.sha256.slice(0, 12)}`;
-const finalArtifactDirectory = path.join(outputRoot, runName);
-mkdirSync(outputRoot, { recursive: true });
-const artifactDirectory = mkdtempSync(path.join(outputRoot, '.webkit-freeze-'));
+if (outputRoot) mkdirSync(outputRoot, { recursive: true });
+const artifactDirectory = mkdtempSync(path.join(outputRoot ?? os.tmpdir(), '.webkit-freeze-'));
+process.once('exit', () => rmSync(artifactDirectory, { recursive: true, force: true }));
 const tools = await resolvePlaywrightTools();
 const ffmpeg = tools.ffmpeg;
 const browserExecutable = webkit.executablePath();
@@ -263,10 +263,13 @@ try {
   });
   const serialized = JSON.stringify(report, null, 2);
   console.log(serialized);
-  const reportPath = path.join(artifactDirectory, 'manifest.json');
-  writeFileSync(reportPath, `${serialized}\n`, { flag: 'wx' });
-  renameSync(artifactDirectory, finalArtifactDirectory);
-  console.log(`Аудируемый артефакт: ${finalArtifactDirectory}`);
+  if (outputRoot) {
+    const reportPath = path.join(artifactDirectory, 'manifest.json');
+    writeFileSync(reportPath, `${serialized}\n`, { flag: 'wx' });
+    const finalArtifactDirectory = path.join(outputRoot, runName);
+    renameSync(artifactDirectory, finalArtifactDirectory);
+    console.log(`Результат: ${finalArtifactDirectory}`);
+  }
   console.log('PASS: WebKit production-кривая продолжает движение во время 900-мс main-thread freeze.');
 } finally {
   rmSync(buildDir, { recursive: true, force: true });

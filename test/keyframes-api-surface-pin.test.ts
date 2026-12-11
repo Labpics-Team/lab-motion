@@ -1,19 +1,11 @@
 /**
  * test/keyframes-api-surface-pin.test.ts
- * Класс: А (Unit) — pin контракта публичного API subpath ./keyframes.
  *
  * Фиксирует форму экспортируемого API:
  *   keyframes — функция, возвращает KeyframesControls.
  *   sampleKeyframes — чистая функция сэмплирования.
  *   KeyframesControls: totalDuration, time, progress (readonly),
  *                       play, pause, seek, complete, cancel, then (методы).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Удалить `totalDuration` из возвращаемого объекта keyframes() →
- *   `typeof controls.totalDuration === 'number'` → undefined → RED.
- * Переименовать keyframes → makeKeyframes → `typeof keyframes === 'function'`
- *   → undefined → RED.
- * Удалить экспорт sampleKeyframes → import падает на этапе сборки → RED.
  */
 
 import { describe, expect, it } from 'vitest';

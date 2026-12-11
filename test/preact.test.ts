@@ -1,14 +1,5 @@
 /**
  * test/preact.test.ts — Preact-биндинг (subpath ./preact, S19).
- * Классы: А (жизненный цикл/анимация) + В (reduced-motion характер) + Д.
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации — на стабе падал бы каждый блок своим ассертом.
- * Mutation-proof: убрать reduced-ветку → «снап» RED; не подписать onChange →
- * «доезжает» RED; потерять cleanup-эффект → «unmount разрушает MotionValue» RED.
- *
- * Хуки Preact мокаются (vi.mock('preact/hooks')) по образцу test/react.test.ts —
- * jsdom не нужен, виртуальный clock даёт детерминизм.
  */
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';

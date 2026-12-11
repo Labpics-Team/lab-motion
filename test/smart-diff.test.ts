@@ -1,22 +1,5 @@
 /**
  * test/smart-diff.test.ts — walker, диф и классификация субпутя ./smart.
- * Классы: А (пример-пин) + Б (контракт) + Д (враждебные входы).
- * Спека: §3.2 (walker/диф/классификация), правило регистрации статичных детей
- * движущегося keyed-предка, §2.1.4.3 (вырожденные ректы).
- *
- * ── RED PROOF (факт от 2026-07-10, заглушка src/smart/index.ts `export {}`) ──
- * Каждый it падал «captureSmart is not a function» (pick-хелпер + namespace-
- * import) — RED for the right reason, не link-ошибка.
- *
- * Mutation proof:
- *   - Сломать матчинг по ключу (matched → enter+exit при пересоздании) →
- *     «пересозданный узел = matched» красный.
- *   - Убрать каскад регистрации (статичный ребёнок движущегося предка) →
- *     «counter-scale ребёнка» красный (нет записей transform / identity).
- *   - Потерять removed-ветку (exited) → «ключ ушёл → exited» красный.
- *   - Обойти shadowRoot → «ключ в открытом shadow» красный.
- *   - Убрать MotionParamError дубликата → «duplicate» красный.
- *   - Убрать degenerate-классификацию → «NaN-rect → skipped» красный.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -3,18 +3,6 @@
  * Класс Б (contract pin): ровно контрактные runtime-имена ./frame зафиксированы.
  * Инвариант North #6 (subpath tree-shaking): ./frame — публичный субпуть,
  * его поверхность заперта, как у всех остальных.
- *
- * RED-proof:
- *   Переименовать `export function createFrameLoop` → `export function frameLoop`
- *   в src/frame/index.ts → `missing` содержит 'createFrameLoop' → красный.
- *   Добавить неконтрактный runtime-экспорт → `extra` не пуст → красный.
- *
- * Mutation proof:
- *   Убрать метод read/update/render/cancelAll из возвращаемого объекта →
- *   соответствующий shape-тест красный.
- *
- * FrameLoop/FrameCallbackOptions — типы, стираются при рантайме,
- * в Object.keys не попадают.
  */
 
 import { describe, expect, it } from 'vitest';

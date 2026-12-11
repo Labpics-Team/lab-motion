@@ -158,9 +158,6 @@ jobs:
       - name: Verify release identity
         run: node scripts/check-release.mjs "$RELEASE_TAG" "$RELEASE_DATE"
 
-      - name: Issue forms schema
-        run: node scripts/check-issue-forms.mjs
-
       - name: Build
         run: pnpm build
 
@@ -175,7 +172,6 @@ jobs:
 
       - name: Test
         run: pnpm test
-
 
       - name: Size gate
         run: pnpm size

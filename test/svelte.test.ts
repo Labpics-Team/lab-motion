@@ -13,11 +13,6 @@
  * Reduced-motion CHARACTER test (northInvariant #5):
  *   When prefers-reduced-motion is active, springStore.set() must emit the
  *   new target value synchronously to subscribers without spring animation.
- *   Mutation proof: remove synchronous emit in the reduced-motion branch of
- *   set() → the 'emits target immediately' assertion fails.
- *
- * TDD RED-proof: замена MotionValue.snapTo на ручную эмиссию
- * роняет тест full→reduce: старый queued-кадр перезатирает снап.
  */
 
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';

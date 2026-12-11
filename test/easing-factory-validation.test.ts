@@ -3,19 +3,6 @@
  * Class: unit (contract/boundary)
  * Invariant NE7 — factories reject invalid parameters via MotionParamError;
  * NEVER return NaN for bad params — ALWAYS throw before producing output.
- *
- * RED proof (TDD discipline):
- *   Before the guard exists in cubicBezier/steps/power:
- *   - cubicBezier(NaN,0,1,1) would NOT throw → test fails (expected throw, got value) → RED.
- *   - steps(0,'end') would NOT throw → test fails → RED.
- *   - power(NaN) would NOT throw → test fails → RED.
- *   The throw-assertion tests are RED before the MotionParamError guard is implemented.
- *
- * Mutation proof:
- *   Remove the !Number.isFinite(x1) check from cubicBezier:
- *   → cubicBezier(NaN,...) no longer throws → `toThrow(MotionParamError)` fails → RED.
- *   Change steps guard to `n < 0` instead of `n <= 0`:
- *   → steps(0,...) no longer throws → RED.
  */
 
 import { describe, expect, it } from 'vitest';

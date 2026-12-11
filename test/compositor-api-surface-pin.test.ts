@@ -1,9 +1,5 @@
 /**
  * test/compositor-api-surface-pin.test.ts — пин публичной поверхности ./compositor.
- * Класс: contract (invariant 6). Пропавший И лишний runtime-экспорт → красный.
- *
- * RED PROOF: удалить `export function readCompositorSpring` → набор не совпадёт →
- * RED. Добавить недокументированный экспорт → exact-set RED.
  */
 
 import { describe, expect, it } from 'vitest';

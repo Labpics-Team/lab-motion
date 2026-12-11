@@ -1,25 +1,9 @@
 /**
  * test/projection-api-surface-pin.test.ts — пин публичной поверхности ./projection.
- * Класс: Б (contract pin). Спека: §2.2 (API), §7.1.
  *
  * Пин в ОБЕ стороны (North-инвариант api-surface-pin): пропавший И лишний
  * runtime-экспорт = красный. Ровно 6 экспортов; типы (FlipRect, ProjectionBoxes,
  * ProjectionControls, …) стираются в рантайме и в Object.keys не попадают.
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * На заглушке src/projection «missing»-ассерт первого блока падал бы СВОИМ
- * сообщением (перечень отсутствующих имён); shape/SSR-блоки — «… is not a
- * function» через pick-хелперы (namespace-import + pick, канон
- * test/animate-facade-helpers.ts:9-31): RED for the right reason.
- *
- * Mutation proof:
- *   - Переименовать/удалить любой из 6 экспортов → «missing» красный.
- *   - Добавить неконтрактный runtime-экспорт (напр. finiteDiv) → «extra» красный.
- *   - Убрать seek/release/boxAt/velocity из объекта createProjection() →
- *     shape-тест «ровно 8 ключей» красный.
- *   - Убрать capture из createDomProjection() → shape-тест «ровно 4 ключа» красный.
- *   - Ленивый DOM-доступ на верхнем уровне модуля (document/window при импорте) →
- *     SSR-блок красный (node-env без DOM).
  */
 
 import { describe, expect, it } from 'vitest';

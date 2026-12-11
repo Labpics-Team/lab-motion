@@ -7,18 +7,6 @@
  *
  * Invariant NE6 — NO descoping: every name in the enumerated set must exist.
  * Extra unlisted names are also a failure (undocumented API surface leak).
- *
- * Mutation proof:
- *   Delete `export function backIn` from src/easing/index.ts:
- *   → `missing` contains 'backIn' → test RED.
- *   Add an undocumented export `_internalHelper`:
- *   → `extra` contains '_internalHelper' → test RED.
- *   Rename `cubicBezier` to `bezier`:
- *   → missing 'cubicBezier', extra 'bezier' → RED.
- *
- * RED proof (before implementation):
- *   Before named curves are added: the import would only have `normalizeEasing` and `linear`,
- *   so `missing` would contain all other names → RED immediately.
  */
 
 import { describe, expect, it } from 'vitest';

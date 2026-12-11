@@ -6,9 +6,6 @@
  * старой generation публикует состояние), п.16 (View Transition skip
  * оставляет owner занятым), п.17 (duplicate transition names оставляют
  * partial styles), п.18 (UA default group width animation остаётся активной).
- *
- * RED PROOF: src/future-layout/index.ts — заглушка `export {}`; каждый тест
- * падает СВОИМ ассертом через pick-хелпер (канон animate-facade-helpers).
  */
 
 import { describe, expect, it } from 'vitest';

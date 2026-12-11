@@ -4,10 +4,6 @@
  * Invariant NE4 — every easing is a pure function: identical inputs → bit-identical
  * outputs across repeated/independent evaluation. No Math.random, no Date.now,
  * no clock, no global/DOM/document/window reference.
- *
- * Mutation proof:
- *   Inject `+ Math.random() * 1e-20` into any curve's return value:
- *   → Two evaluations at the same t diverge → Object.is fails → RED.
  */
 
 import { describe, expect, it } from 'vitest';

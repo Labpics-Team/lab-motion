@@ -9,19 +9,6 @@
  *   b) timeScale — экстремальные: ±1, ±1e15, 0, ±Infinity, (NaN отклоняется setter'ом)
  *   c) overflow-края from/to: фикс-pair с конечным range (регрессионный guard)
  *   d) 10 000+ seeded LCG fuzz: seek(t) при случайных t из широкого диапазона
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Убрать `if (!Number.isFinite(raw)) return to;` из computeAt() в driver.ts:
- *   → При seek к большому t пружина может вернуть Infinity-производное значение
- *     (когда decay переполняется в Inf/NaN на экстремальных t) → fuzz RED.
- *
- * Убрать `if (Number.isNaN(t)) return;` из seek():
- *   → `computeAt(NaN)` даёт значение из from (через springUnchecked → clampFinite=0),
- *     которое само конечно; НО если убрать NaN-guard И убрать finiteness guard —
- *     возможна цепочка NaN → onStep(NaN) → RED.
- *
- * Mutation proof (убрать finiteness guard в computeAt + убрать NaN guard в seek):
- *   → 1-й же fuzz-sample с seek(NaN) эмитирует NaN → RED немедленно.
  */
 
 import { describe, expect, it } from 'vitest';

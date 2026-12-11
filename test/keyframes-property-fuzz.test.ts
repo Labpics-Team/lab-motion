@@ -1,22 +1,8 @@
 /**
  * test/keyframes-property-fuzz.test.ts — property/fuzz for sampleKeyframes()/keyframes().
  *
- * Классы:
- *   C (Property): structural invariants over random valid inputs.
- *   V (Fuzz): hostile random inputs including overflow-range edges (±Infinity
- *     boundaries per North exit-criteria #3: "range=target−from→±∞").
  *
  * Seed: deterministic LCG (no Math.random) — reproducible across runs/CI.
- *
- * ── RED PROOF (verified by actual mutation, not merely asserted) ────────────
- * Replace `return Number.isFinite(value) ? value : to;` with `return value;` in
- * sampleKeyframesUnchecked() (src/internal/sample-keyframes.ts) → both fuzz suites below
- * (random overflow-range inputs AND the dedicated MAX_VALUE-scale edge test)
- * immediately fail with a non-finite (-Infinity/NaN) result at iter=5 →
- * confirmed RED. Restore → GREEN (54/54 passing). This is the sole
- * load-bearing finiteness guard for this function — an earlier draft had a
- * redundant early-return keyed on `range` alone that turned out to be
- * fully subsumed by this check (proven dead via the same mutation drill).
  */
 
 import { describe, expect, it } from 'vitest';

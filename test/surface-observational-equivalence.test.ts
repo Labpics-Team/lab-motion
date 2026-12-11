@@ -1,17 +1,5 @@
 /**
  * Наблюдаемая эквивалентность compiled surface-пути (hotfix по брифу, этап A).
- *
- * RED-доказательство на merge 64be08fe: каждый блок здесь падает на исходном
- * коде и зеленеет минимальным production-изменением:
- *   A1 — lowering разрешён ТОЛЬКО доказанно неиспользуемому expression
- *        statement: любой использованный результат оставляет runtime-вызов;
- *   A2 — blend A сериализуется в артефакт и исполняется напрямую; regex Q→A
- *        удалён (он ДОПОЛНЯЛ пары вместо замены: расхождение до 0.738);
- *   A5 — inputPolicy/scrollAnchor/spring.velocity не исполняются executor'ом,
- *        поэтому их наличие — консервативный отказ от lowering;
- *   A6 — hostile host: синхронный бросок startViewTransition не оставляет
- *        ни имени, ни частичного состояния, promises терминализируются;
- *   A7 — "./surface" не является публичным semver-субпутём.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseAstAsync } from 'vite';

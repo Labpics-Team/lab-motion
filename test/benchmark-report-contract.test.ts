@@ -561,6 +561,11 @@ describe('failed start semantic diagnostics', () => {
       )).toThrow(/motion\.s1 run 1.*semantic/);
       expect(stderr).toHaveBeenCalledWith(expect.stringContaining('diagnostic could not be saved'));
       expect(readdirSync(directory)).toEqual([]);
+      stderr.mockClear();
+      expect(() => assertStartSemanticEvidenceWithDiagnostic(
+        'motion.s1 run 1', evidence, {},
+      )).toThrow(/motion\.s1 run 1.*semantic/);
+      expect(stderr).not.toHaveBeenCalled();
     } finally {
       stderr.mockRestore();
       rmSync(directory, { recursive: true, force: true });

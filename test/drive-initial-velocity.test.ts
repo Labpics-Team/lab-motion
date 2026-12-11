@@ -21,23 +21,6 @@
  *   (4) конечные входы → только конечные эмиссии, финальный settle ровно `to`;
  *   (5) retarget-семантики у drive НЕТ и не появилось: one-shot прогон,
  *       from===to — мгновенный resolve без onStep (v0 не оживляет его).
- *
- * RED PROOF (вневременно — почему эти тесты были красными до реализации):
- *   DriveOptions не имел поля initialVelocity, drive() звал
- *   springUnchecked(spring, t) с жёстким v0=0 → секанс первого кадра ≈ 0
- *   (не V), оракул solveSpring(t, V/range) расходился с эмиссиями со второго
- *   кадра, NaN в initialVelocity молча игнорировался (toThrow падал). RED по
- *   правильной причине: отсутствие контракта, не поломка солвера.
- *
- * Mutation proofs (тест обязан падать на своей мутации):
- *   [bite]     Захардкодить v0Normalized=0 → секанс ≈ 83 вместо ≈ 2000 →
- *              нижняя граница 0.5·V падает; оракул-сверка падает со 2-го кадра.
- *   [validate] Убрать Number.isFinite(v0)-гард → toThrow(MotionParamError)
- *              падает; NaN гонит цикл до MAX_FRAMES (класс дыры from/to).
- *   [norm]     Нормировать как v0*range вместо v0/range → оракул падает.
- *   [guard]    Убрать страж Number.isFinite(cv) → фазз ловит non-finite
- *              эмиссию на экстремальных величинах.
- *   [parity]   Подменить default на v0=1 → бит-паритет omitted ≡ 0 падает.
  */
 
 import { describe, expect, it } from 'vitest';

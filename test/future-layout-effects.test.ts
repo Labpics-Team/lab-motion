@@ -7,11 +7,6 @@
  * (active phase содержит target width writes), п.4 (descendant writes),
  * п.5 (layout/recalculate-style в controlled fixture), п.19 (effects count
  * растёт с числом строк).
- *
- * RED PROOF: на текущем main layout:'project' игнорируется — animate()
- * пишет width ЦЕЛИ на каждом кадре rAF-пути (recalc на запись), поэтому
- * active-phase ассерты красные по существу, а tier/effectCount-ассерты
- * падают через pick-хелперы заглушки (канон animate-facade-helpers).
  */
 
 import { describe, expect, it } from 'vitest';

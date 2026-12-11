@@ -1,18 +1,10 @@
 /**
  * test/animate-facade-defaults.test.ts — характеризация дефолтов ./animate.
  *
- * Класс: Б (characterization) — дефолты фасада ПИНЯТСЯ к токенам ./tokens:
- *   без опций          → spring.default (spring-first канон пакета);
- *   { duration }       → tween с ease = easing.standard.fn;
- *   { ease } без duration → duration.base (мс).
- * Смена дефолта (например spring.default → gentle) обязана сделать файл красным.
  *
  * Метод: траектория численно сверяется с публичной аналитикой ядра
  * (readCompositorSpring / easing.fn) на детерминированных шаг-часах —
  * не «похоже», а в явно заданной точности.
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * На заглушке (export {}) каждый тест падал бы своим ассертом.
  */
 
 import { describe, expect, it } from 'vitest';

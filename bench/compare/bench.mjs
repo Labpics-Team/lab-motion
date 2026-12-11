@@ -139,8 +139,8 @@ function libVersion(lib, rootPkg) {
 
 // ─── сборка адаптеров ────────────────────────────────────────────────────────
 
-function buildAdapter(lib) {
-  const outfile = path.join(__dirname, 'results', `.${lib.id}.iife.js`);
+function buildAdapter(lib, directory) {
+  const outfile = path.join(directory, `.${lib.id}.iife.js`);
   requireBenchmark('esbuild').buildSync({
     ...PRODUCTION_ADAPTER_PROFILE,
     entryPoints: [path.join(__dirname, lib.entry)],
@@ -241,10 +241,11 @@ async function smokeCheck(page, libId) {
 }
 
 /** Свидетельство отказа на стороне Node служит диагностике; исходный семантический гейт сохраняет отказ. */
-export function assertStartSemanticEvidenceWithDiagnostic(label, evidence, metadata, resultsDirectory = path.join(__dirname, 'results')) {
+export function assertStartSemanticEvidenceWithDiagnostic(label, evidence, metadata, resultsDirectory) {
   try {
     assertStartSemanticEvidence(label, evidence);
   } catch (error) {
+    if (!resultsDirectory) throw error;
     try {
       // Уникальный видимый каталог сохраняется при загрузке артефактов и не перезаписывает прошлую попытку.
       const directory = mkdtempSync(path.join(resultsDirectory, 'semantic-failure-'));
@@ -1243,6 +1244,10 @@ async function runFreezePair(browser, adapterPath, blockedFirst, pageUrl) {
 // ─── main ────────────────────────────────────────────────────────────────────
 
 async function main() {
+  const outputDirectory = process.env.BENCH_OUTPUT ? path.resolve(process.env.BENCH_OUTPUT) : undefined;
+  if (outputDirectory) mkdirSync(outputDirectory, { recursive: true });
+  const adapterDirectory = mkdtempSync(path.join(os.tmpdir(), 'lab-motion-bench-'));
+  process.once('exit', () => rmSync(adapterDirectory, { recursive: true, force: true }));
   const generatedAt = new Date().toISOString();
   console.log('=== Подготовка воспроизводимого артефакта: pnpm build ===');
   const provenance = prepareBenchmarkCheckout({
@@ -1264,7 +1269,6 @@ async function main() {
     ],
     requiredEntries: ENTRY_INPUTS,
   });
-  mkdirSync(path.join(__dirname, 'results'), { recursive: true });
 
   const rootPkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const { chromium } = requireBenchmark('playwright');
@@ -1309,7 +1313,7 @@ async function main() {
   ));
   for (const lib of LIBS) {
     console.log(`\n— ${lib.id}: production-сборка адаптера…`);
-    adapters[lib.id] = buildAdapter(lib);
+    adapters[lib.id] = buildAdapter(lib, adapterDirectory);
     results[lib.id] = {
       version: libVersion(lib, rootPkg),
       group: lib.group,
@@ -1367,7 +1371,7 @@ async function main() {
         revision: chromiumInstall.revision,
         executableSha256: browserExecutableSha256,
       },
-    })
+    }, outputDirectory)
   );
   for (let run = 0; run < RUNS; run++) {
     for (const id of startOrders[run]) {
@@ -1561,32 +1565,34 @@ async function main() {
     now: Date.parse(generatedAt),
   });
 
-  const outPath = path.join(__dirname, 'results', `${stem}.md`);
-  const rawPath = path.join(__dirname, 'results', `${stem}.json`);
-  const staging = mkdtempSync(path.join(__dirname, 'results', '.report-pair-'));
-  const stagedMarkdown = path.join(staging, `${stem}.md`);
-  const stagedJson = path.join(staging, `${stem}.json`);
-  const linked = [];
-  try {
-    writeFileSync(stagedMarkdown, md, { flag: 'wx' });
-    writeFileSync(stagedJson, rawJson, { flag: 'wx' });
-    // link(2) не перезаписывает цель: same-day rerun не может заменить историю.
-    linkSync(stagedJson, rawPath);
-    linked.push(rawPath);
-    linkSync(stagedMarkdown, outPath);
-    linked.push(outPath);
-  } catch (error) {
-    for (const file of linked) {
-      try { unlinkSync(file); } catch { /* первична исходная ошибка */ }
-    }
-    throw error;
-  } finally {
-    rmSync(staging, { recursive: true, force: true });
-  }
   console.log(`\n${md}`);
-  console.log(`Отчёт: ${outPath}`);
-  console.log(`Raw: ${rawPath}`);
-  // Плохое измерение сохранено как evidence; успешный exit требует отдельного контракта.
+  if (outputDirectory) {
+    const outPath = path.join(outputDirectory, `${stem}.md`);
+    const rawPath = path.join(outputDirectory, `${stem}.json`);
+    const staging = mkdtempSync(path.join(outputDirectory, '.report-pair-'));
+    const stagedMarkdown = path.join(staging, `${stem}.md`);
+    const stagedJson = path.join(staging, `${stem}.json`);
+    const linked = [];
+    try {
+      writeFileSync(stagedMarkdown, md, { flag: 'wx' });
+      writeFileSync(stagedJson, rawJson, { flag: 'wx' });
+      // link(2) не перезаписывает цель: same-day rerun не может заменить историю.
+      linkSync(stagedJson, rawPath);
+      linked.push(rawPath);
+      linkSync(stagedMarkdown, outPath);
+      linked.push(outPath);
+    } catch (error) {
+      for (const file of linked) {
+        try { unlinkSync(file); } catch { /* первична исходная ошибка */ }
+      }
+      throw error;
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+    console.log(`Отчёт: ${outPath}`);
+    console.log(`Raw: ${rawPath}`);
+  }
+  // Печать или сохранение результата не заменяет проверку корректности измерения.
   validateBenchmarkReportPair({
     stem, markdown: md, payload: rawPayload, rootPackage: rootPkg,
     benchmarkPackage: JSON.parse(readFileSync(path.join(__dirname, 'package.json'), 'utf8')),

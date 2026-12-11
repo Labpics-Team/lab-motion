@@ -1,16 +1,5 @@
 /**
  * test/presence.test.ts — машина enter/exit lifecycle (subpath ./presence).
- * Классы: А (state machine) + В (property: случайные последовательности) + Д.
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации — на стабе падал бы каждый поведенческий блок своим ассертом.
- * Mutation-proof (точно по несущему гарду):
- *   - одиночное прерывание ловит со-гард `state !== expect` (тесты
- *     «прерывания»);
- *   - generation несёт ДВОЙНОЕ прерывание (enter→exit→enter: state снова
- *     'entering', гард по state молчит) — убрать `gen !== generation` →
- *     тест «двойное прерывание» RED;
- *   - убрать reduced-ветку → «reduce: мгновенно» RED.
  */
 
 import { describe, expect, it } from 'vitest';

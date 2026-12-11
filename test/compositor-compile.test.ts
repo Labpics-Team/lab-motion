@@ -1,18 +1,5 @@
 /**
  * test/compositor-compile.test.ts — компилятор пружина → linear() + сегментер + read.
- * Классы: А (известные числа), В (доказуемая граница ошибки / differential / fuzz),
- * Д (mutation-хуки в адаптивной выборке и денормализации).
- *
- * ── RED PROOF (авторские мутации, каждая роняет конкретный блок) ──────────────
- * - Заменить адаптивный RDP на фикс-число узлов → «адаптивность: bouncy > stiff» RED
- *   и «граница ошибки ≤ tolerance» RED (грубая сетка превысит бюджет).
- * - Убрать force хвоста в 1 (segmenter) → «последний узел = 1» RED.
- * - Сломать денормализацию read (from + p·range) → differential-против-solveSpring RED.
- * - Убрать финитный страж → finiteness-fuzz RED.
- * - Ослабить eps RDP до 10× → «interior ≤ tolerance» RED.
- *
- * Заземление: research «compass_395597» (адаптив по кривизне против фикс-точек;
- * субпиксельный перцептивный бюджет), закрытая форма solveSpring (ядро #64).
  */
 
 import { describe, expect, it } from 'vitest';

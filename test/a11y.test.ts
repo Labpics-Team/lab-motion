@@ -1,12 +1,5 @@
 /**
  * test/a11y.test.ts — политика reduced-motion (subpath ./a11y).
- * Классы: А (политика/подписки) + Б (пин) + Д (mutation-proof).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации — на стабе падал бы каждый поведенческий блок своим ассертом.
- * Mutation-proof: сломать приоритет override над системой → «always при
- * system=false» RED; сломать синтезированный matchMedia → интеграционный
- * тест с drive RED.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -7,9 +7,6 @@
  * receipt принимается validator), п.23 (удаление logicalRows=10 000 из
  * fixture не ломает meta-test), п.24 (удаление rAF negative control не
  * ломает freeze proof), п.25 (удаление callback assertion не ломает proof).
- *
- * RED PROOF: src/future-layout/index.ts — заглушка `export {}`; каждый тест
- * падает СВОИМ ассертом через pick-хелпер (канон animate-facade-helpers).
  */
 
 import { describe, expect, it } from 'vitest';
