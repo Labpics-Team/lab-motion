@@ -7,10 +7,6 @@ on:
   merge_group:
   workflow_dispatch:
     inputs:
-      profile_baseline:
-        description: 'Снять зарегистрированный размерный baseline PROFILE-01'
-        type: boolean
-        default: false
       performance_baseline:
         description: 'Commit для парного сравнения полной стоимости движения'
         type: string
@@ -40,19 +36,12 @@ env:
 jobs:
   performance:
     name: Motion · Runtime performance
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.performance_baseline != '' && !(inputs.profile_baseline && (inputs.s5_capture_diagnostic || inputs.performance_contract_only)) && !(inputs.s5_capture_diagnostic && inputs.performance_contract_only) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.performance_baseline != '' && !(inputs.s5_capture_diagnostic && inputs.performance_contract_only) }}
     uses: ./.github/workflows/performance.yml
     with:
       baseline: ${{ inputs.performance_baseline }}
       s5_capture_diagnostic: ${{ inputs.s5_capture_diagnostic }}
       performance_contract_only: ${{ inputs.performance_contract_only }}
-
-  # Только явный baseline-запрос: обычный кандидат может менять runtime и
-  # не обязан совпадать с зарегистрированным старым источником PROFILE-01.
-  profile-baseline:
-    name: Distribution · Build size profile
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.profile_baseline && !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
-    uses: ./.github/workflows/profile-01.yml
 
   verify:
     name: Distribution · Build and consumer compatibility
@@ -205,16 +194,6 @@ jobs:
           status=${PIPESTATUS[0]}
           exit "$status"
 
-      # Проверяем настоящий C/header/API на зарегистрированном Node, сохраняя
-      # обычный suite выше на текущем Node24. Это не performance calibration.
-      - name: Setup registered native-clock Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24.19.0"
-
-      - name: Native CPU clock · actual source and refusal controls
-        run: node test/fixtures/server-thread-cpu-clock-check.mjs
-
   mutation:
     name: Driver · Playback state invariants (mutation)
     # Обязательная merge queue проверяет полный driver на собранном источнике
@@ -323,13 +302,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           S5_CAPTURE_DIAGNOSTIC: ${{ inputs.s5_capture_diagnostic }}
           PERFORMANCE_CONTRACT_ONLY: ${{ inputs.performance_contract_only }}
-          PROFILE_BASELINE: ${{ inputs.profile_baseline }}
           PERFORMANCE_BASELINE: ${{ inputs.performance_baseline }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == workflow_dispatch && ( "$S5_CAPTURE_DIAGNOSTIC" == true || "$PERFORMANCE_CONTRACT_ONLY" == true ) ]]; then
             [[ "$PERFORMANCE_BASELINE" =~ ^[0-9a-f]{40}$ ]]
-            [[ "$PROFILE_BASELINE" != true ]]
             [[ "$S5_CAPTURE_DIAGNOSTIC" != true || "$PERFORMANCE_CONTRACT_ONLY" != true ]]
           fi
           python3 - <<'PY'

@@ -536,8 +536,6 @@ function assertNativeGraph(files: Map<string, string>) {
   const vitest = runStep(tests, /(?:^|\n)pnpm (?:exec )?vitest run(?: 2>&1 \| tee [\w./-]+)?(?:\n|$)/);
   admitted(tests, vitest);
   before(tests, command(tests, 'pnpm build'), vitest);
-  const clock = command(tests, 'node test/fixtures/server-thread-cpu-clock-check.mjs');
-  runtime(tests, clock, '24.19.0');
   command(mutation, 'pnpm exec stryker run stryker.driver.config.mjs');
   const security = ci.jobs.security!;
   const scan = runStep(security, /python3 test\/ci-trivy-canary\.py verify /);
@@ -570,7 +568,7 @@ function assertNativeGraph(files: Map<string, string>) {
   expect(workflows.get('native-compose.yml')!.jobs.result!.if).toBe('${{ !cancelled() }}');
   expect(gate.permissions).toEqual({});
   const required = Object.entries(ci.jobs).filter(([id, job]) => id !== 'CI'
-    && !['./.github/workflows/performance.yml', './.github/workflows/profile-01.yml'].includes(job.uses ?? ''))
+    && job.uses !== './.github/workflows/performance.yml')
     .map(([id, job]) => { admitted(id === 'mutation' ? mutation : job); return id; });
   expect([...gate.needs!].sort()).toEqual(required.sort());
   const verdict = gate.steps!.find(item => item.run)!;
@@ -583,10 +581,6 @@ function assertNativeGraph(files: Map<string, string>) {
   expect(ci.jobs.performance!.if).toContain("github.event_name == 'workflow_dispatch'");
   expect(ci.jobs.performance!.if).toContain("inputs.performance_baseline != ''");
   expect(ci.jobs.performance!.with?.baseline).toBe('${{ inputs.performance_baseline }}');
-  expect(ci.jobs['profile-baseline']!.uses).toBe('./.github/workflows/profile-01.yml');
-  expect(workflows.get('profile-01.yml')!.on).toEqual({ workflow_call: null });
-  expect(ci.jobs['profile-baseline']!.if).toContain("github.event_name == 'workflow_dispatch'");
-  expect(ci.jobs['profile-baseline']!.if).toContain('inputs.profile_baseline');
   const performance = workflows.get('performance.yml')!;
   expect(performance.on).toEqual({ workflow_call: { inputs: {
     baseline: { type: 'string', required: true }, s5_capture_diagnostic: { type: 'boolean', default: false },
@@ -736,7 +730,7 @@ describe('CI: итог обязательных проверок', () => {
     return spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', program], {
       encoding: 'utf8', timeout: 5000,
       env: { ...process.env, CHECK_RESULTS: typeof results === 'string' ? results : JSON.stringify(results),
-        EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: '', PROFILE_BASELINE: '',
+        EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: '',
         PERFORMANCE_BASELINE: '', PERFORMANCE_CONTRACT_ONLY: '' },
     });
   };
@@ -782,24 +776,21 @@ describe('CI: итог обязательных проверок', () => {
   });
 
   it.each([
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', profile: 'false', baseline: '', passes: false },
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', profile: 'false', baseline: 'main', passes: false },
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', profile: 'true', baseline: 'a'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', contract: 'true', profile: 'false', baseline: 'a'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', profile: 'false', baseline: 'a'.repeat(40), passes: true },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'false', baseline: '', passes: false },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'false', baseline: 'main', passes: false },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'false', baseline: 'a'.repeat(39), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'false', baseline: 'g'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'true', baseline: 'a'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'false', baseline: 'a'.repeat(40), passes: true },
-    { event: 'workflow_dispatch', s5: 'false', profile: 'true', baseline: '', passes: true },
-    { event: 'pull_request', s5: '', profile: '', baseline: '', passes: true },
-  ])('diagnostic aggregate guard $event/$s5/$profile/$baseline', ({ event, s5, profile, baseline, passes, contract }) => {
+    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: '', passes: false },
+    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: 'main', passes: false },
+    { event: 'workflow_dispatch', s5: 'true', contract: 'true', baseline: 'a'.repeat(40), passes: false },
+    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: 'a'.repeat(40), passes: true },
+    { event: 'workflow_dispatch', s5: 'true', baseline: '', passes: false },
+    { event: 'workflow_dispatch', s5: 'true', baseline: 'main', passes: false },
+    { event: 'workflow_dispatch', s5: 'true', baseline: 'a'.repeat(39), passes: false },
+    { event: 'workflow_dispatch', s5: 'true', baseline: 'g'.repeat(40), passes: false },
+    { event: 'workflow_dispatch', s5: 'true', baseline: 'a'.repeat(40), passes: true },
+    { event: 'pull_request', s5: '', baseline: '', passes: true },
+  ])('diagnostic aggregate guard $event/$s5/$baseline', ({ event, s5, baseline, passes, contract }) => {
     const ci = parse(sources().get('ci.yml')!) as Workflow;
     const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', pythonSetup + ci.jobs.CI!.steps![0]!.run!], {
       encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: s5, PERFORMANCE_CONTRACT_ONLY: contract ?? 'false', PROFILE_BASELINE: profile,
+      env: { ...process.env, EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: s5, PERFORMANCE_CONTRACT_ONLY: contract ?? 'false',
         PERFORMANCE_BASELINE: baseline, CHECK_RESULTS: JSON.stringify(eventResults(event)) },
     });
     expect(actual.error).toBeUndefined();

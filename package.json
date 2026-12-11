@@ -552,6 +552,7 @@
     "check:docs-drift": "node scripts/check-docs-drift.mjs",
     "size": "node scripts/size-gate.mjs",
     "bench": "node scripts/bench.mjs",
+    "bench:retention": "node --expose-gc scripts/bench-retention.mjs",
     "bench:latency": "node scripts/bench-latency.mjs",
     "bench:ceiling": "node scripts/bench-ceiling.mjs",
     "pack:smoke": "node scripts/pack-smoke.mjs",
