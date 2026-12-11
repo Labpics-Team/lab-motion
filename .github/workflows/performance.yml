@@ -141,6 +141,8 @@ jobs:
       - name: Проверить сравнительные утверждения
         if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
         working-directory: candidate/bench/compare
+        env:
+          BENCH_OUTPUT: ${{ runner.temp }}/motion-performance/comparison
         run: xvfb-run -a node bench.mjs
 
       - name: Измерить потребительские сборки
@@ -160,7 +162,6 @@ jobs:
         with:
           name: motion-performance-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            candidate/bench/compare/results/
             ${{ runner.temp }}/motion-performance/
           retention-days: 5
           if-no-files-found: error

@@ -14,7 +14,7 @@ reports
 scripts/.compiler-acceptance-tmp
 peer_b.json
 scratchpad
-bench/compare/results/.*.iife.js
+/bench/compare/results/
 test-results
 playwright-report
 blob-report

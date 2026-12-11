@@ -639,7 +639,7 @@ function assertNativeGraph(files: Map<string, string>) {
         expect(exported).toBe(job.steps!.at(-1));
         expect(exported.if).toBe('${{ always() }}');
         expect(exported.with?.name).toBe('motion-performance-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
-        expect(exported.with?.path).toBe('candidate/bench/compare/results/\n${{ runner.temp }}/motion-performance/\n');
+        expect(exported.with?.path).toBe('${{ runner.temp }}/motion-performance/\n');
         expect(exported.with?.['retention-days']).toBe(5);
         expect(exported.with?.['if-no-files-found']).toBe('error');
       }
