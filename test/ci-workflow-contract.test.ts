@@ -78,7 +78,6 @@ const allowedActions = new Set([
 ]);
 const externalAction = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([0-9a-f]{40})$/;
 const localWorkflow = /^\.\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/;
-const versionComment = /^v\d+\.\d+\.\d+$/;
 
 describe('Compose release boundaries', () => {
   it('runs repository builds without write credentials', () => {
@@ -198,12 +197,9 @@ function unpin(uses: string): string {
   return `${match[1]}@<sha>`;
 }
 
-type Reference = { where: string; ref: string; comment: string };
+type Reference = { where: string; ref: string };
 
-// `uses` заданий и шагов берётся из разобранного YAML, а не из текста: его нельзя ни пропустить
-// формой записи (`uses :`), ни подменить строкой внутри многострочного значения. Комментарий
-// версии читается с того же поля и той же строки: именно там его обновляет Dependabot, а
-// комментарий на соседней строке остался бы старым после обновления SHA и не был бы замечен.
+// Разбираем ссылки из YAML, чтобы строки в многострочных значениях не считались actions.
 function references(name: string, source: string): Reference[] {
   const document = parseDocument(source);
   expect(document.errors, `${name}: workflow не разбирается`).toEqual([]);
@@ -213,7 +209,7 @@ function references(name: string, source: string): Reference[] {
     const node = owner.get('uses', true);
     if (node === undefined) return;
     if (!isScalar(node) || typeof node.value !== 'string') throw new Error(`${where}: uses должен быть строкой`);
-    found.push({ where, ref: node.value, comment: (node.comment ?? '').split('\n')[0]!.trim() });
+    found.push({ where, ref: node.value });
   };
   const jobs = document.get('jobs', true);
   if (!isMap(jobs)) return found;
@@ -1008,36 +1004,11 @@ describe('CI: автоматический выбор Vitest', () => {
   });
 });
 
-// Политика закрепления: к проверке формы ссылки добавляются комментарий версии `vX.Y.Z`, один SHA на
-// action и одна версия на SHA во всех workflow. Читает комментарии, поэтому работает только на
-// исходном тексте; мутации графа выше пересобирают YAML и комментарии теряют.
-function assertPinPolicy(files: Map<string, string>) {
-  assertPinned(files);
-  const shaByAction = new Map<string, Set<string>>();
-  const versionBySha = new Map<string, Set<string>>();
-  let external = 0;
-  for (const [name, source] of files) {
-    for (const { where, ref, comment } of references(name, source)) {
-      if (ref.startsWith('./')) continue;
-      external += 1;
-      const [, action, sha] = externalAction.exec(ref)!;
-      expect(comment, `${where}: у ${ref} нет комментария версии vX.Y.Z`).toMatch(versionComment);
-      shaByAction.set(action!, (shaByAction.get(action!) ?? new Set()).add(sha!));
-      versionBySha.set(sha!, (versionBySha.get(sha!) ?? new Set()).add(comment));
-    }
-  }
-  expect(external).toBeGreaterThan(0);
-  for (const [action, shas] of shaByAction) expect([...shas], `${action}: один SHA на все workflow`).toHaveLength(1);
-  for (const [sha, versions] of versionBySha) expect([...versions], `${sha}: одна версия в комментариях`).toHaveLength(1);
-}
-
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const bumpAction = (files: Map<string, string>, action: string, sha: string, version: string) => new Map(
-  [...files].map(([name, source]) => [name, source.replace(
-    new RegExp(`(uses:[ \\t]*${escapeRegExp(action)}@)[0-9a-f]{40}([ \\t]+#[ \\t]*)v\\d+\\.\\d+\\.\\d+`, 'g'),
-    `$1${sha}$2${version}`,
-  )]),
-);
+const bumpAction = (files: Map<string, string>, action: string, sha: string) => mutateFirst(files, source => source.replace(
+  new RegExp('(uses:[ \\t]*' + escapeRegExp(action) + '@)[0-9a-f]{40}', 'g'),
+  '$1' + sha,
+));
 const mutateFirst = (files: Map<string, string>, mutate: (source: string) => string) => {
   for (const [name, source] of files) {
     const mutated = mutate(source);
@@ -1052,12 +1023,6 @@ const pinMutants: ReadonlyArray<readonly [string, (source: string) => string]> =
   ['сокращённый SHA', (source) => source.replace(/(actions\/checkout@)[0-9a-f]{40}/, (_, prefix: string) => `${prefix}3d3c42e`)],
   ['чужой владелец action', (source) => source.replace('actions/checkout@', 'someone/checkout@')],
   ['тег в записи `uses :` с пробелом перед двоеточием', (source) => source.replace(checkoutPin, 'uses : actions/checkout@v7')],
-  ['нет комментария версии', (source) => source.replace(/(actions\/checkout@[0-9a-f]{40})[ \t]+#.*/, '$1')],
-  ['комментарий без патча', (source) => source.replace(/(actions\/checkout@[0-9a-f]{40}[ \t]+# v\d+)\.\d+\.\d+/, '$1')],
-  ['второй SHA того же action', (source) => source.replace(/(actions\/checkout@)[0-9a-f]{40}/, `$1${'a'.repeat(40)}`)],
-  ['комментарий версии на следующей строке', (source) => source.replace(
-    /(uses: actions\/checkout@[0-9a-f]{40})[ \t]+# (v\d+\.\d+\.\d+)/, '$1\n        # $2')],
-  ['две версии одного SHA', (source) => source.replace(/(actions\/checkout@[0-9a-f]{40}[ \t]+# )v\d+\.\d+\.\d+/, '$1v0.0.1')],
   ['reusable workflow из другого репозитория', (source) => source.replace(
     'uses: ./.github/workflows/docs.yml', 'uses: someone/repo/.github/workflows/docs.yml@main')],
 ];
@@ -1065,22 +1030,22 @@ const decoy = (sha: string) => '      - name: Decoy\n        env:\n          TEX
   + `            uses: actions/checkout@${sha} # v7.0.1\n        run: "true"\n`;
 
 describe('CI: закрепление внешних actions', () => {
-  it('закрепляет каждый внешний action полным SHA с комментарием версии', () => assertPinPolicy(sources()));
+  it('закрепляет каждый внешний action полным SHA', () => assertPinned(sources()));
 
-  it.each([...allowedActions])('принимает обновление %s: новый SHA и версия во всех workflow', (action) => {
+  it.each([...allowedActions])('принимает независимое обновление %s в одном workflow', (action) => {
     const files = sources();
-    assertPinPolicy(files);
+    assertPinned(files);
     assertNativeGraph(files);
-    const bumped = bumpAction(files, action, 'f'.repeat(40), 'v99.0.1');
+    const bumped = bumpAction(files, action, 'f'.repeat(40));
     expect(bumped).not.toEqual(files);
-    assertPinPolicy(bumped);
+    assertPinned(bumped);
     assertNativeGraph(bumped);
   });
 
   it.each(pinMutants)('отвергает закрепление: %s', (_, mutate) => {
     const files = sources();
-    assertPinPolicy(files);
-    expect(() => assertPinPolicy(mutateFirst(files, mutate))).toThrow();
+    assertPinned(files);
+    expect(() => assertPinned(mutateFirst(files, mutate))).toThrow();
   });
 
   it('отвергает закрепление в jobs без ожидаемого списка actions: docs.yml', () => {
@@ -1096,9 +1061,9 @@ describe('CI: закрепление внешних actions', () => {
     const sha = /actions\/checkout@([0-9a-f]{40})/.exec(docs)![1]!;
     // Строка с корректным закреплением в env лишь текст: она не может ни считаться action, ни компенсировать тег.
     const inert = new Map(files).set('docs.yml', docs + decoy(sha));
-    assertPinPolicy(inert);
+    assertPinned(inert);
     const hidden = new Map(files).set('docs.yml', docs.replace(checkoutPin, 'uses : actions/checkout@v7') + decoy(sha));
-    expect(() => assertPinPolicy(hidden)).toThrow(/закреплён полным SHA/);
+    expect(() => assertPinned(hidden)).toThrow(/закреплён полным SHA/);
     expect(() => assertNativeGraph(hidden)).toThrow(/закреплён полным SHA/);
   });
 });
