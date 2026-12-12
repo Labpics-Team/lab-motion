@@ -16,7 +16,7 @@ env:
 
 jobs:
   conformance:
-    name: ${{ matrix.browser }} (${{ matrix.shard }}/${{ matrix.shards }})
+    name: ${{ matrix.browser }} (part ${{ matrix.shard }} of ${{ matrix.shards }})
     runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea
@@ -41,7 +41,7 @@ jobs:
           # перед pnpm install (postinstall-скрипты третьих сторон). SAST: artipacked.
           persist-credentials: false
 
-      - name: Setup Node
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"

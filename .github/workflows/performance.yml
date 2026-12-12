@@ -1,4 +1,4 @@
-name: Полная стоимость движения
+name: Animation performance comparison
 
 on:
   workflow_call:
@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Проверить identity baseline
+      - name: Check the baseline commit and test options
         shell: bash
         env:
           BASELINE: ${{ inputs.baseline }}
@@ -34,14 +34,14 @@ jobs:
           [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
           [[ "${{ inputs.s5_capture_diagnostic }}" != true || "${{ inputs.performance_contract_only }}" != true ]]
 
-      - name: Получить проверяемый источник
+      - name: Check out the candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: candidate
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Получить baseline
+      - name: Check out the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: baseline
@@ -49,7 +49,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Проверить неизменность product для S5
+      - name: Confirm that S5 uses unchanged animation code
         if: ${{ inputs.s5_capture_diagnostic }}
         working-directory: candidate
         shell: bash
@@ -59,17 +59,17 @@ jobs:
           set -euo pipefail
           git diff --exit-code "$BASELINE" HEAD -- src bench/compare/entries
 
-      - name: Настроить Node
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
 
-      - name: Активировать pnpm
+      - name: Set up pnpm
         run: |
           corepack enable
           corepack install --global pnpm@11.11.0
 
-      - name: Собрать обе версии
+      - name: Build both versions
         id: build
         run: |
           pnpm --dir baseline install --frozen-lockfile
@@ -77,23 +77,23 @@ jobs:
           pnpm --dir baseline build
           pnpm --dir candidate build
 
-      - name: Измерить каждый публичный root-импорт
+      - name: Measure bundle size for each public root import
         if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
         run: |
           mkdir -p "$RUNNER_TEMP/motion-performance"
           node candidate/bench/consumer-size.mjs baseline candidate "$RUNNER_TEMP/motion-performance/consumer-size.json"
 
-      - name: Сравнить численное ядро easing
+      - name: Compare easing calculations
         if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
         run: node candidate/bench/easing-pair.mjs baseline candidate "$RUNNER_TEMP/motion-performance/easing.json"
 
-      - name: Установить зависимости сравнения
+      - name: Install benchmark dependencies
         run: pnpm --dir candidate/bench/compare install --frozen-lockfile
 
-      - name: Установить Chromium
+      - name: Install Chromium
         run: pnpm --dir candidate/bench/compare exec playwright install --with-deps chromium
 
-      - name: Сохранить receipt contract-only до запуска контрактов
+      - name: Record that only CLI checks were requested
         if: ${{ inputs.performance_contract_only }}
         shell: bash
         run: |
@@ -101,16 +101,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/motion-performance"
           printf 'mode=performance-contract-only\n' > "$RUNNER_TEMP/motion-performance/contract-only.txt"
 
-      - name: Проверить контракты CLI в настоящем Chromium
+      - name: Test the benchmark CLI in Chromium
         if: ${{ !inputs.s5_capture_diagnostic }}
         run: xvfb-run -a node --test candidate/bench/compare/transition-profile.contract.test.mjs
 
-      - name: Проверить адресные контракты S5 и workflow
+      - name: Check the S5 benchmark and workflow settings
         if: ${{ inputs.s5_capture_diagnostic }}
         working-directory: candidate
         run: pnpm exec vitest run test/benchmark-cli-contract.test.ts test/ci-workflow-contract.test.ts
 
-      - name: Снять 16 S5 captures с полными raw и PNG
+      - name: Capture 16 S5 traces and screenshots
         if: ${{ inputs.s5_capture_diagnostic }}
         working-directory: candidate
         shell: bash
@@ -123,7 +123,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/motion-performance"
           xvfb-run -a node bench/compare/conformance-smoke.mjs
 
-      - name: Сравнить spring и JS-исполнение с baseline
+      - name: Compare spring and JavaScript performance
         if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
         shell: bash
         run: |
@@ -131,21 +131,21 @@ jobs:
           xvfb-run -a node candidate/bench/compare/transition-profile.mjs candidate "$RUNNER_TEMP/motion-performance/spring" spring-pair baseline
           xvfb-run -a node candidate/bench/compare/transition-profile.mjs candidate "$RUNNER_TEMP/motion-performance/js" js-pair baseline
 
-      - name: Сравнить полную стоимость в одном браузере
+      - name: Compare total animation cost in the same browser
         if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
         shell: bash
         run: |
           set -euo pipefail
           xvfb-run -a node candidate/bench/compare/transition-profile.mjs candidate "$RUNNER_TEMP/motion-performance/transition" full baseline
 
-      - name: Проверить сравнительные утверждения
+      - name: Check benchmark comparisons
         if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
         working-directory: candidate/bench/compare
         env:
           BENCH_OUTPUT: ${{ runner.temp }}/motion-performance/comparison
         run: xvfb-run -a node bench.mjs
 
-      - name: Измерить потребительские сборки
+      - name: Check bundle size limits for both versions
         if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only && !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
@@ -156,7 +156,7 @@ jobs:
           node candidate/scripts/size-gate.mjs | tee "$RUNNER_TEMP/motion-performance/candidate-size.txt" || motion_size_status=1
           exit "$motion_size_status"
 
-      - name: Upload performance evidence
+      - name: Upload benchmark results
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

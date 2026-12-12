@@ -32,7 +32,7 @@ env:
 
 jobs:
   performance:
-    name: Motion · Runtime performance
+    name: Animation performance
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.performance_baseline != '' && !(inputs.s5_capture_diagnostic && inputs.performance_contract_only) }}
     uses: ./.github/workflows/performance.yml
     with:
@@ -41,7 +41,7 @@ jobs:
       performance_contract_only: ${{ inputs.performance_contract_only }}
 
   verify:
-    name: Distribution · Build and consumer compatibility
+    name: Package build and compatibility
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -54,7 +54,7 @@ jobs:
           fetch-depth: 0
 
       # Бинарник и его digest зафиксированы, чтобы валидация workflow не зависела от mutable action.
-      - name: GitHub Actions contract
+      - name: Check workflow syntax
         shell: bash
         env:
           ACTIONLINT_VERSION: 1.7.12
@@ -70,7 +70,7 @@ jobs:
           tar -xzf "$archive" -C "$install_dir"
           "$install_dir/actionlint"
 
-      - name: Setup Node
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -83,7 +83,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Static contract
+      - name: Run static checks
         run: pnpm check:static
 
       # Нативный TypeScript — обязательный merge-гейт (бриф D3), но отдельным
@@ -91,25 +91,25 @@ jobs:
       # красный чек, а release.yml зовёт check:static и не обязан зависеть от
       # preview-компилятора. Тест разобранного workflow проверяет обязательный
       # вызов native-скрипта, включая отказ от условного пропуска.
-      - name: Native typecheck (TS7)
+      - name: Check types with TypeScript 7
         run: pnpm typecheck:native
 
       - name: Build
         run: pnpm build
 
-      - name: Factual documentation drift
+      - name: Verify the facts in the documentation
         run: node scripts/check-docs-facts.mjs
 
-      - name: Structural documentation drift
+      - name: Check the documentation structure
         run: node scripts/check-docs-drift.mjs
 
-      - name: Release contract smoke
+      - name: Check the release version and date
         shell: bash
         run: |
           version="$(node -p "require('./package.json').version")"
           node scripts/check-release.mjs "v${version}" --validate-stored-date
 
-      - name: Size gate
+      - name: Check bundle size limits
         run: pnpm size
 
       - name: Consumer compatibility
@@ -118,17 +118,17 @@ jobs:
       # Приёмка компиляторного среза (#208): реальный Vite-build fixture'а с
       # плагином и без — доказывает элиминацию solver/parser/compiler из бандла
       # потребителя и строго меньший вес. dist уже собран шагом Build выше.
-      - name: Compiler lowering acceptance
+      - name: Check that compilation reduces bundle size
         run: pnpm acceptance:compiler
 
       # Сборка использует Node 24; оба consumer runtime читают один пакет
       # из отдельной установки без dev dependencies и без передачи между jobs.
-      - name: Pack Node-floor candidate
+      - name: Pack the library for installation tests
         run: |
           mkdir node-floor-artifact
           pnpm pack --pack-destination node-floor-artifact
 
-      - name: Consumer smoke on build runtime
+      - name: Test the package on the build version of Node.js
         shell: bash
         run: |
           shopt -s nullglob
@@ -137,12 +137,12 @@ jobs:
             || { echo "::error::ожидался ровно один tgz, найдено: ${#archives[@]}"; exit 1; }
           node scripts/pack-smoke.mjs "${archives[0]}"
 
-      - name: Setup consumer Node floor
+      - name: Set up the oldest supported Node.js version
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.0.0"
 
-      - name: Consumer smoke on minimum runtime
+      - name: Test the package on the oldest supported Node.js version
         shell: bash
         run: |
           test "$(node --version)" = v22.0.0
@@ -156,7 +156,7 @@ jobs:
   # за CPU/RAM одного runner. Малый build дешевле дополнительного artifact join;
   # каждый suite проверяет dist собственного exact checkout, без result cache.
   tests:
-    name: Motion · Runtime, adapters and numerical behavior
+    name: Animation runtime, adapters and accuracy
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -167,7 +167,7 @@ jobs:
           # Release replay-тесты читают старые теги и их историю.
           fetch-depth: 0
 
-      - name: Setup Node
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -192,7 +192,7 @@ jobs:
           exit "$status"
 
   mutation:
-    name: Driver · Playback state invariants (mutation)
+    name: Playback state mutation tests
     # Обязательная merge queue проверяет полный driver на собранном источнике
     # до слияния; PR и последующий main не повторяют эту тяжёлую кампанию.
     # Ручной CI сохраняет полную квалификацию по явному запросу.
@@ -206,7 +206,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Node
+      - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -221,11 +221,11 @@ jobs:
 
       # Мутируем весь src/driver.ts; неизвестный killable survivor ниже пола
       # блокирует merge_group и не допускает слияние.
-      - name: Driver mutation gate
+      - name: Run playback mutation tests
         run: pnpm exec stryker run stryker.driver.config.mjs
 
   security:
-    name: Source · Dependency, configuration and secret safety
+    name: Dependency and source security
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -277,11 +277,11 @@ jobs:
     uses: ./.github/workflows/docs.yml
 
   browser-static:
-    name: Browser · Playback and rendering
+    name: Browser playback and rendering
     uses: ./.github/workflows/browser.yml
 
   native-compose:
-    name: Compose · SDK and consumer compatibility
+    name: Compose SDK compatibility
     uses: ./.github/workflows/native-compose.yml
 
   CI:
@@ -292,7 +292,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require every candidate check
+      - name: Require all motion checks to pass
         shell: bash
         env:
           CHECK_RESULTS: ${{ toJSON(needs) }}
