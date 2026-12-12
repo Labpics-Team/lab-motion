@@ -1,8 +1,7 @@
 name: CI
 
 on:
-  push:
-    branches: ["main"]
+  workflow_call:
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -25,8 +24,6 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # push в main не отменяем: каждый merge-коммит обязан получить завершённый
-  # прогон (иначе красный промежуточный main живёт незамеченным, bisect ломается).
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:

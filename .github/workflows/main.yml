@@ -1,0 +1,49 @@
+name: Main
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  queue:
+    name: Check merge queue result
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      verified: ${{ steps.queue.outputs.verified }}
+    steps:
+      - id: queue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Native checks depend on the base as well as the new commit.
+          # An unknown queue ref or unavailable API falls back to the full push workflow.
+          if curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&status=success&head_sha=$GITHUB_SHA" |
+            python3 -c '
+          import json, os, sys
+          runs = json.load(sys.stdin)["workflow_runs"]
+          verified = any(
+              run["head_sha"] == os.environ["GITHUB_SHA"]
+              and run["event"] == "merge_group" and run["conclusion"] == "success"
+              and run["head_branch"].startswith("gh-readonly-queue/main/")
+              and run["head_branch"].endswith("-" + os.environ["BEFORE"])
+              for run in runs
+          )
+          sys.exit(not verified)'
+          then
+            echo "verified=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify:
+    needs: queue
+    if: ${{ !cancelled() && needs.queue.outputs.verified != 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml

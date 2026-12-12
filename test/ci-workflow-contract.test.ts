@@ -485,7 +485,11 @@ function assertNativeGraph(files: Map<string, string>) {
   const ci = workflows.get('ci.yml')!;
   expect(ci.on.pull_request).toBeNull();
   expect(ci.on.merge_group).toBeNull();
-  expect(ci.on.push).toEqual({ branches: ['main'] });
+  expect(ci.on.workflow_call).toBeNull();
+  expect(ci.on.push).toBeUndefined();
+  const main = workflows.get('main.yml')!;
+  expect(main.on.push).toEqual({ branches: ['main'] });
+  expect(main.jobs.verify?.uses).toBe('./.github/workflows/ci.yml');
   for (const name of ['ci.yml', 'browser.yml', 'docs.yml']) {
     const workflow = workflows.get(name)!;
     expect(workflow.permissions).toEqual({ contents: 'read' });
@@ -636,6 +640,40 @@ function assertNativeGraph(files: Map<string, string>) {
     }
   }
 }
+
+describe('Main после очереди', () => {
+  const sha = 'a'.repeat(40);
+  const base = 'b'.repeat(40);
+  const success = {
+    head_sha: sha, event: 'merge_group', conclusion: 'success',
+    head_branch: 'gh-readonly-queue/main/pr-42-' + base,
+  };
+  const main = parse(sourceFiles.get('main.yml')!) as Workflow;
+  const program = main.jobs.queue!.steps![0]!.run!;
+  it.each([
+    ['точная проверка', [success], true],
+    ['прямой push', [], false],
+    ['другой коммит', [{ ...success, head_sha: base }], false],
+    ['другая база', [{ ...success, head_branch: 'gh-readonly-queue/main/pr-42-' + sha }], false],
+    ['другая ветка', [{ ...success, head_branch: 'gh-readonly-queue/next/pr-42-' + base }], false],
+    ['только PR', [{ ...success, event: 'pull_request' }], false],
+    ['неуспех', [{ ...success, conclusion: 'failure' }], false],
+    ['недоступный API', null, false],
+  ] as const)('решение по ответу GitHub — %s', (_, runs, verified) => {
+    const stub = `
+GITHUB_OUTPUT=$(mktemp)
+trap 'rm -f "$GITHUB_OUTPUT"' EXIT
+curl() { printf "%s" "$RESPONSE"; return "$STATUS"; }
+`;
+    const result = spawnSync(bash, ['-eo', 'pipefail', '-c', pythonSetup + stub + program + '\ncat "$GITHUB_OUTPUT"'], {
+      encoding: 'utf8', timeout: 5000,
+      env: { ...process.env, GITHUB_SHA: sha, BEFORE: base, GH_TOKEN: '',
+        RESPONSE: JSON.stringify({ workflow_runs: runs ?? [success] }), STATUS: runs ? '0' : '22' },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe(verified ? 'verified=true' : '');
+  });
+});
 
 describe('CI: подготовка и полнота проверок', () => {
   it('сохраняет обязательные проверки и потребительские границы', () => assertNativeGraph(sources()));
