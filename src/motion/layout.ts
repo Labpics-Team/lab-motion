@@ -1,5 +1,5 @@
 import { FINISHED, STOPPED, failMotion, number, timing } from './model.js';
-import { program } from './program.js';
+import { program, nativeEase } from './program.js';
 import type { MotionEase, MotionOptions, MotionResult, MotionSpring, Playback, PlaybackState } from './types.js';
 
 interface LayoutCommon { readonly delay?: number; readonly reducedMotion?: 'user' | 'always' }
@@ -22,8 +22,6 @@ interface Session {
   _name: string;
   _previousName: string;
   _previousPriority: string;
-  _delay: number;
-  _easing: string | undefined;
 }
 function clearStyles(session: Session): void {
   const css = (session._root as HTMLElement).style;
@@ -53,16 +51,39 @@ class LayoutRun implements Playback {
   constructor(root: Element, mutate: () => void | Promise<void>, options?: LayoutOptions) {
     const config = timing(options as MotionOptions | undefined);
     if (!config._cssEase) failMotion('layout использует CSS easing');
-    const path = program('--lab-motion-progress', { _coordinates: [0], _unit: '' }, [1], false, config, [0]);
     const win = root.ownerDocument.defaultView;
     const reduced = config._reduced || win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    const path = program('--lab-motion-progress', { _coordinates: [0], _unit: '' }, [1], false, config, [0]);
     this.duration = reduced ? 0 : path._duration;
     this.finished = new Promise((yes, no) => { this._resolve = yes; this._reject = no; });
     void this.finished.catch(() => {});
     this._mutate = mutate;
-    this._session = { _root: root, _document: root.ownerDocument, _effects: [], _name: `lab-motion-${++serial}`,
-      _previousName: '', _previousPriority: '',
-      _delay: config._delay, _easing: path._nativeEase };
+    const session: Session = this._session = { _root: root, _document: root.ownerDocument, _effects: [], _name: `lab-motion-${++serial}`,
+      _previousName: '', _previousPriority: '' };
+    owners.get(session._document)?.stop(); owners.set(session._document, this);
+    const inline = (root as HTMLElement).style;
+    session._previousName = inline.getPropertyValue('view-transition-name');
+    session._previousPriority = inline.getPropertyPriority('view-transition-name');
+    const native = session._document.startViewTransition;
+    const css = win?.CSS;
+    const property = 'animation-timing-function';
+    const easing = this.duration && typeof native === 'function' && css &&
+      (!config._spring || css.supports(property, 'linear(0, 1)')) && nativeEase(path);
+    if (!easing || !css.supports(property, easing)) {
+      void this._commit().then(() => this._complete(), error => this._complete({ _error: error }));
+      return;
+    }
+    try {
+      inline.setProperty('view-transition-name', session._name);
+      const style = session._document.createElement('style'); session._style = style;
+      style.textContent = `::view-transition-group(${session._name}){animation-duration:${this.duration - config._delay}ms;animation-delay:${config._delay}ms;animation-timing-function:${easing}}::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}`;
+      (session._document.head ?? session._document.documentElement).append(style);
+      const transition = native.call(session._document, () => this._commit());
+      session._transition = transition;
+      void transition.ready.then(() => this._ready(), () => {});
+      void transition.updateCallbackDone.catch(error => this._complete({ _error: error }));
+      void transition.finished.then(() => this._complete(), error => this._complete({ _error: error }));
+    } catch (error) { this._complete({ _error: error }); throw error; }
   }
   get state(): PlaybackState { return this._status; }
   private _inactive(): boolean { return this._settled || this._terminal !== undefined; }
@@ -117,31 +138,6 @@ class LayoutRun implements Playback {
       if (this._status === 'paused' || this._requestedTime !== undefined) this._apply();
     } catch (error) { this._complete({ _error: error }); }
   }
-  start(): void {
-    const session = this._session!;
-    owners.get(session._document)?.stop(); owners.set(session._document, this);
-    const inline = (session._root as HTMLElement).style;
-    session._previousName = inline.getPropertyValue('view-transition-name');
-    session._previousPriority = inline.getPropertyPriority('view-transition-name');
-    const native = session._document.startViewTransition;
-    const css = session._document.defaultView?.CSS;
-    const supported = typeof native === 'function' && session._easing !== undefined && css?.supports('animation-timing-function', session._easing);
-    if (!this.duration || !supported) {
-      void this._commit().then(() => this._complete(), error => this._complete({ _error: error }));
-      return;
-    }
-    try {
-      (session._root as HTMLElement).style.setProperty('view-transition-name', session._name);
-      const style = session._document.createElement('style'); session._style = style;
-      style.textContent = `::view-transition-group(${session._name}){animation-duration:${this.duration - session._delay}ms;animation-delay:${session._delay}ms;animation-timing-function:${session._easing}}::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}`;
-      (session._document.head ?? session._document.documentElement).append(style);
-      const transition = native.call(session._document, () => this._commit());
-      session._transition = transition;
-      void transition.ready.then(() => this._ready(), () => {});
-      void transition.updateCallbackDone.catch(error => this._complete({ _error: error }));
-      void transition.finished.then(() => this._complete(), error => this._complete({ _error: error }));
-    } catch (error) { this._complete({ _error: error }); throw error; }
-  }
 }
 
 /** Обновляет приложение один раз; временные снимки принадлежат браузеру. */
@@ -149,5 +145,5 @@ export function layout(root: Element, mutate: () => void | Promise<void>, option
   if (!root?.ownerDocument || typeof root.getBoundingClientRect !== 'function' || !(root as HTMLElement).style)
     failMotion('layout ожидает DOM-элемент');
   if (typeof mutate !== 'function') failMotion('layout ожидает функцию изменения DOM');
-  const run = new LayoutRun(root, mutate, options); run.start(); return run;
+  return new LayoutRun(root, mutate, options);
 }
