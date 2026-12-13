@@ -27,9 +27,9 @@ it('две реализации исполняют одинаковые 2000 с�
       }
     }
     const [a, b] = peers;
-    expect(a!.x()).toBeCloseTo(b!.x(), 10);
-    expect(a!.y()).toBeCloseTo(b!.y(), 10);
-    expect(a!.values.get('opacity')).toBe(b!.values.get('opacity'));
+    expect(a!.pose('x')).toBeCloseTo(b!.pose('x'), 10);
+    expect(a!.pose('y')).toBeCloseTo(b!.pose('y'), 10);
+    expect(a!.pose('opacity')).toBeCloseTo(b!.pose('opacity'), 10);
     expect(histories[0]!.at(-1)!.state).toBe(histories[1]!.at(-1)!.state);
   }
   for (const history of histories) for (const run of history) run.finish();

@@ -97,7 +97,7 @@ it('вложенный native запуск сохраняет преемника
     previous.stop();
     expect(await previous.finished).toEqual({ status: 'stopped' });
     expect(successor?.state).toBe('running'); expect(b.effects[0]?.cancelled).toBe(false);
-    successor?.seek(500); expect(b.x()).toBe(110);
+    successor?.seek(500); expect(b.pose('x')).toBe(110);
     successor?.finish();
     expect(await successor?.finished).toEqual({ status: 'finished' });
     expect([...a.effects, ...b.effects].every(effect => effect.cancelled)).toBe(true);
@@ -126,7 +126,7 @@ it('writer второй поверхности не продвигает опу�
     previous.stop();
     expect(await previous.finished).toEqual({ status: 'stopped' });
     expect(successor?.state).toBe('running');
-    successor?.seek(500); expect(a.x()).toBe(20); expect(a.y()).toBe(50);
+    successor?.seek(500); expect(a.pose('x')).toBe(20); expect(a.pose('y')).toBe(50);
     successor?.finish();
     expect(await successor?.finished).toEqual({ status: 'finished' });
     expect([...a.effects, ...b.effects].every(effect => effect.cancelled)).toBe(true);

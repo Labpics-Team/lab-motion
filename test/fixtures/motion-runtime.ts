@@ -44,7 +44,20 @@ export function harness(native = false) {
       complete() { completed = true; finish(); }, cancel() { effect.cancelled = true; } };
     effects.push(effect); return effect;
   } } : {}) } as unknown as HTMLElement;
-  return { host, runtime, element, effects, writes, values, updates, renders,
+  // Linear native effects cover these model tests. Read their own keyframes, not the underlying CSS.
+  function pose(key: 'x' | 'y' | 'opacity'): number {
+    const property = key === 'opacity' ? key : 'transform';
+    const read = (text: string): number => key === 'opacity' ? Number(text || 1)
+      : Number((key === 'x' ? /translate\(([^p]+)px/ : /translate\([^,]+,([^p]+)px/).exec(text)?.[1] ?? 0);
+    const effect = effects.findLast(e => !e.cancelled && e.currentTime !== null && e.keys[0]![property] !== undefined);
+    if (!effect) return read(values.get(property) ?? '');
+    if (effect.timing.easing !== 'linear') throw Error('Use a browser for non-linear native poses');
+    const duration = Number(effect.timing.duration), elapsed = effect.currentTime! - (effect.timing.delay ?? 0);
+    const progress = elapsed < 0 ? 0 : duration === 0 ? 1 : Math.min(1, elapsed / duration);
+    const from = read(String(effect.keys[0]![property])), to = read(String(effect.keys[1]![property]));
+    return from + (to - from) * progress;
+  }
+  return { host, runtime, element, effects, writes, values, updates, renders, pose,
     step(at: number) { time = at; for (const cb of [...updates]) cb(); for (const cb of [...renders]) cb(); },
     x() { return Number(/translate\(([^p]+)px/.exec(values.get('transform') ?? '')?.[1] ?? 0); },
     y() { return Number(/translate\([^,]+,([^p]+)px/.exec(values.get('transform') ?? '')?.[1] ?? 0); },

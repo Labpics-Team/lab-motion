@@ -7,14 +7,19 @@ it('whole-surface seek retains one native effect and one finished subscription',
   const run = playhead(h.runtime.animate(h.element, { x: [0, 100], y: [0, 200] }, { duration: 1000, delay: 100, ease: 'linear' }));
   const effect = h.effects[0]!;
   const subscription = vi.spyOn(effect.finished, 'then');
+  const writes = h.writes.length;
+  const clock = vi.spyOn(h.host, 'now');
   for (const time of [50, 300, 900, 200]) {
+    clock.mockClear();
     run.seek(time);
+    expect(clock).not.toHaveBeenCalled();
+    expect(h.writes).toHaveLength(writes);
     expect(h.effects).toHaveLength(1);
     expect(effect.cancelled).toBe(false);
     expect(effect.currentTime).toBe(time);
     expect(run.time).toBe(time);
-    expect(h.x()).toBeCloseTo(Math.max(0, time - 100) / 10);
-    expect(h.y()).toBeCloseTo(Math.max(0, time - 100) / 5);
+    expect(h.pose('x')).toBeCloseTo(Math.max(0, time - 100) / 10);
+    expect(h.pose('y')).toBeCloseTo(Math.max(0, time - 100) / 5);
     expect(h.updates.size + h.renders.size).toBe(0);
   }
   expect(subscription).not.toHaveBeenCalled();
@@ -29,7 +34,7 @@ it('partial seek detaches the shared effect without seeking its other owner', as
   const h = harness(true);
   const old = playhead(h.runtime.animate(h.element, { x: 100, y: 200 }, { duration: 1000, ease: 'linear' }));
   const effect = h.effects[0]!;
-  effect.currentTime = 200;
+  old.seek(200);
   const x = playhead(h.runtime.animate(h.element, { x: 100 }, { duration: 1000, ease: 'linear' }));
   x.seek(500);
   expect(effect.cancelled).toBe(true);

@@ -46,7 +46,7 @@ it('завершение прежнего эффекта не завершает
   effect.complete(); await old.finished;
   expect(successor).toBeDefined(); expect(successor!.state).toBe('running');
   expect(h.effects.at(-1)!.cancelled).toBe(false);
-  successor!.seek(500); expect(h.x()).toBe(150);
+  successor!.seek(500); expect(h.pose('x')).toBe(150);
   successor!.finish(); expect(await successor!.finished).toEqual({ status: 'finished' });
   expect(h.effects.every(item => item.cancelled)).toBe(true);
   expect(h.updates.size + h.renders.size).toBe(0);
@@ -102,7 +102,7 @@ it('a successor accepted during explicit finish cancellation is not settled by t
   old.finish();
   expect(await old.finished).toEqual({ status: 'stopped' });
   expect(successor?.state).toBe('running');
-  successor!.seek(500); expect(h.x()).toBe(150);
+  successor!.seek(500); expect(h.pose('x')).toBe(150);
   successor!.finish();
   expect(await successor!.finished).toEqual({ status: 'finished' });
 });

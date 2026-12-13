@@ -16,7 +16,7 @@ for (const native of [false, true]) it(`внешний transform обновля�
   const h = harness(native); h.runtime.animate(h.element, { x: 100 }, options).finish();
   h.values.set('transform', 'translateX(20px)');
   const run = h.runtime.animate(h.element, { x: 100 }, options);
-  try { run.seek(500); expect(h.x()).toBe(60); }
+  try { run.seek(500); expect(h.pose('x')).toBe(60); }
   finally { run.stop(); }
 });
 

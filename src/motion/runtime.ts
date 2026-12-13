@@ -209,6 +209,8 @@ class Surface {
   _native: Animation | undefined;
   private _written: string | undefined;
   private _token: Promise<Animation> | undefined;
+  // Last explicit native seek, retained only for an externally cancelled effect.
+  private _nativeSeek: number | undefined;
   constructor(readonly _engine: Runtime, readonly _element: Element, readonly _key: string, stamp: number) {
     this._stamp = stamp;
   }
@@ -295,7 +297,7 @@ class Surface {
   }
   _detach(): void {
     const previous = this._native;
-    this._native = undefined; this._token = undefined;
+    this._native = undefined; this._token = undefined; this._nativeSeek = undefined;
     if (previous) {
       try { this._render(); }
       catch (error) {
@@ -327,7 +329,7 @@ class Surface {
     // Снимок полномочий делается до host.cancel: callback может принять successor.
     const owned = [...this._tracks.values()].map(track => [track, track._owner] as const);
     for (const [, owner] of owned) owner?._fault(error);
-    const native = this._native; this._native = undefined; this._token = undefined;
+    const native = this._native; this._native = undefined; this._token = undefined; this._nativeSeek = undefined;
     try { native?.cancel(); } catch { /* исходное исключение остаётся причиной */ }
     for (const [track, owner] of owned) {
       if (owner && track._owner === owner) this._end(track, false, { _error: error });
@@ -365,8 +367,19 @@ class Surface {
     const fail = (error: unknown): void => {
       if (this._token !== token || this._native !== effect) return;
       if ((error as { name?: string })?.name !== 'AbortError') { this._fail(error); return; }
-      this._native = undefined; this._token = undefined;
-      for (const track of [...this._tracks.values()]) this._end(track, false);
+      const seek = this._nativeSeek;
+      this._native = undefined; this._token = undefined; this._nativeSeek = undefined;
+      try {
+        // An external cancellation uncovers the last explicitly sought pose.
+        if (seek !== undefined) {
+          for (const track of this._tracks.values()) {
+            track._elapsed = seek;
+            this._sample(track);
+          }
+          if (this._written === (this._element as HTMLElement).style.getPropertyValue(this._key)) this._render();
+        }
+        for (const track of [...this._tracks.values()]) this._end(track, false);
+      } catch (error) { this._fail(error); }
     };
     void finished.then(() => {
       if (this._token !== token || this._native !== effect) return;
@@ -393,19 +406,32 @@ class Surface {
       return;
     }
     try {
+      const effect = this._native;
+      if (action === 'seek' && effect && selected.length === this._tracks.size) {
+        this._lock(true);
+        try {
+          const first = selected[0]!;
+          if (time < first._program._duration && effect.playState === 'running' &&
+              effect.finished === this._token && effect.playbackRate === first._rate && selected.every(owns)) {
+            // The owned effect is the visual state. Sample only when leaving it or consuming its coordinates.
+            for (const track of selected) track._elapsed = time;
+            // Snapshot the underlying CSS once, respecting later external writes on cancellation.
+            if (this._nativeSeek === undefined) this._written = (this._element as HTMLElement).style.getPropertyValue(this._key);
+            // A synchronous rate write clears a pending updatePlaybackRate.
+            if (effect.pending) effect.playbackRate = first._rate;
+            effect.currentTime = time;
+            this._nativeSeek = time;
+            return;
+          }
+        } finally { this._lock(false); }
+      }
       this._sync();
       if (!selected.some(owns)) return;
       if (typeof action === 'function') {
         action(this, selected.filter(owns));
       } else {
-        const effect = this._native, first = selected[0]!;
-        // Полностью принадлежащая контролу шкала не меняет кривую при seek.
-        // Частичная команда, конец и внешний pause идут через handoff.
-        const reuse = action === 'seek' && effect?.playState === 'running' &&
-          selected.length === this._tracks.size && selected.every(owns) &&
-          effect.finished === this._token && effect.playbackRate === first._rate && time < first._program._duration;
-        const terminalNative = effect && action === 'finish';
-        if (!reuse && !terminalNative) this._detach();
+        const terminalNative = this._native && action === 'finish';
+        if (!terminalNative) this._detach();
         for (const track of selected) {
           if (!owns(track)) continue;
           if (action === 'pause') track._paused = true;
@@ -413,14 +439,6 @@ class Surface {
           else if (action === 'seek') track._elapsed = Math.min(time, track._program._duration);
           else if (action === 'finish') track._elapsed = track._program._duration;
           this._sample(track);
-        }
-        if (reuse) {
-          this._lock(true);
-          try {
-            // Синхронная запись скорости сбрасывает отложенный updatePlaybackRate.
-            if (effect.pending) effect.playbackRate = first._rate;
-            effect.currentTime = time;
-          } finally { this._lock(false); }
         }
         if (terminalNative) this._detach();
         else this._render();

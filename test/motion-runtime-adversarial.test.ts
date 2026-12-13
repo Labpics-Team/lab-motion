@@ -19,7 +19,7 @@ it('полный оборот не теряется между завершён�
   h.runtime.animate(h.element, { rotate: 720 }, { duration: 1 }).finish();
   const next = h.runtime.animate(h.element, { rotate: 1080 }, { duration: 1000, ease: 'linear' });
   expect(String(h.effects.at(-1)!.keys[0]!.transform)).toContain('rotate(720deg)');
-  next.seek(500); expect(h.values.get('transform')).toContain('rotate(900deg)'); next.stop();
+  next.seek(500); next.stop(); expect(h.values.get('transform')).toContain('rotate(900deg)');
 });
 
 it('явные размеры работают поверх CSS auto; произвольная единица сохраняется', () => {

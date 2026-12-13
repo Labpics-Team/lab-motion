@@ -6,8 +6,8 @@ describe('единый runtime: временной контракт', () => {
     const h = harness(native);
     const a = h.runtime.animate(h.element, { x: 100, opacity: 1 }, { duration: 1000, ease: 'linear' });
     a.seek(250);
-    expect(h.x()).toBe(25);
-    a.pause(); a.seek(500); expect(a.state).toBe('paused'); expect(h.x()).toBe(50);
+    expect(h.pose('x')).toBe(25);
+    a.pause(); expect(h.x()).toBe(25); a.seek(500); expect(a.state).toBe('paused'); expect(h.x()).toBe(50);
     a.play(); expect(a.state).toBe('running');
     a.stop(); expect(await a.finished).toEqual({ status: 'stopped' });
     const writes = h.writes.length;

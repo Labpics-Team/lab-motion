@@ -130,7 +130,7 @@ for (const native of [false, true]) {
             expect(h.x()).toBe(20); expect(h.values.get('color')).toBe('rgba(0,0,0,1)');
           }
           run.seek(mode === 'delayed' ? 700 : 500);
-          expect(h.x()).toBe(60);
+          expect(h.pose('x')).toBe(60);
           const rgba = h.values.get('color')!.slice(5, -1).split(',').map(Number);
           for (let i = 0; i < 3; i++) expect(rgba[i]).toBeCloseTo(255 / Math.sqrt(2), 8);
           expect(rgba[3]).toBe(1);
@@ -166,16 +166,17 @@ for (const native of [false, true]) {
       first = h.runtime.animate(h.element, { x: 100 }, options);
       first.seek(100);
       const previous = ownership.mock.calls[0]![0];
-      const value = previous._value[0]!, velocity = previous._velocity[0]!;
-      expect(velocity).toBeGreaterThan(0);
       const stopped = first.finished;
       successor = h.runtime.animate(h.element, { x: 200 }, options);
+      const value = previous._value[0]!, velocity = previous._velocity[0]!;
+      expect(value).toBeCloseTo(100 * (1 - 2 / Math.E), 0);
+      expect(velocity).toBeGreaterThan(0);
       expect(samples).toHaveLength(2);
       expect(samples[1]!.value).toBeCloseTo(value, 8);
       expect(samples[1]!.velocity).toBeCloseTo(velocity, 8);
       expect(h.x()).toBeCloseTo(value, 8);
       expect(await stopped).toEqual({ status: 'stopped' });
-      successor.seek(1); expect(h.x()).toBeGreaterThan(value);
+      successor.seek(1); successor.pause(); expect(h.x()).toBeGreaterThan(value);
       const finished = successor.finished;
       successor.finish();
       expect(await finished).toEqual({ status: 'finished' });

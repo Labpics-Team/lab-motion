@@ -24,13 +24,13 @@ for (const native of [false, true]) for (const paused of [false, true]) {
       expect(await previous.finished).toEqual({ status: 'stopped' });
       expect([...registry.get(h.element)!.transform!._tracks.keys()]).toEqual(['y']);
       expect(sibling.state).toBe('running');
-      sibling.seek(500); expect(h.y()).toBe(100); expect(h.x()).toBe(0);
+      sibling.seek(500); expect(h.pose('y')).toBe(100); expect(h.pose('x')).toBe(0);
       sibling.finish(); expect(await sibling.finished).toEqual({ status: 'finished' });
       expect(h.updates.size + h.renders.size).toBe(0);
       expect(h.effects.every(effect => effect.cancelled)).toBe(true);
       h.host.styles = styles;
       const recovered = h.runtime.animate(h.element, { x: 50 }, options);
-      recovered.seek(500); expect(h.x()).toBe(25); recovered.finish();
+      recovered.seek(500); expect(h.pose('x')).toBe(25); recovered.finish();
       expect(await recovered.finished).toEqual({ status: 'finished' });
       expect(registry.get(h.element)!.transform!._tracks.size).toBe(0);
     } finally { h.host.styles = styles; previous.stop(); sibling.stop(); }
