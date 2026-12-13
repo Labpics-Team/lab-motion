@@ -198,7 +198,6 @@ export class Run implements Playback {
 
 class Surface {
   readonly _tracks: Map<string, Track> = new Map();
-  private _rest: Point | undefined;
   private _transforms: Record<string, number> = {};
   _stamp: number;
   _busy = false;
@@ -214,20 +213,15 @@ class Surface {
     this._engine._operation(busy);
   }
   _refresh(): void {
-    if (this._tracks.size || this._written === (this._element as HTMLElement).style.getPropertyValue(this._key)) return;
-    if (this._key === 'transform') this._transforms = initialTransforms(this._engine._host.styles(this._element));
-    this._rest = undefined;
+    if (this._key === 'transform' && !this._tracks.size && this._written !== (this._element as HTMLElement).style.getPropertyValue(this._key))
+      this._transforms = initialTransforms(this._engine._host.styles(this._element));
   }
   _read(key: string): Point & { readonly _velocity: readonly number[] } {
     const track = this._tracks.get(key);
     if (track) return { _coordinates: [...track._value], _unit: track._program._unit, _velocity: [...track._velocity] };
     if (isTransform(key)) return { _coordinates: [this._transforms[key] ?? TRANSFORMS[key]!], _unit: '', _velocity: zeroVelocity };
-    let initial = this._rest;
-    if (!initial) {
-      const text = this._engine._host.styles(this._element).getPropertyValue(key);
-      initial = point(key, key === 'opacity' ? text === '' ? 1 : number(Number(text), 'opacity') : text || 0);
-    }
-    return { ...initial, _velocity: zeroVelocity };
+    const text = this._engine._host.styles(this._element).getPropertyValue(key);
+    return { ...point(key, key === 'opacity' ? text === '' ? 1 : number(Number(text), 'opacity') : text || 0), _velocity: zeroVelocity };
   }
   // Native currentTime уже находится на исходной шкале Program.
   _position(track: Track, delta: number, local: CSSNumberish | null | undefined): number {
@@ -237,14 +231,14 @@ class Surface {
       : track._elapsed + delta * track._rate;
     return Math.min(track._program._duration, Math.max(0, time));
   }
-  _sync(now?: number): number {
+  _sync(now?: number, skipSample = false): number {
     if (this._busy) failMotion('easing: повторный вход');
     this._lock(true);
     try {
       now ??= number(this._engine._host.now(), 'clock');
       const delta = Math.max(0, now - this._stamp), local = this._native?.currentTime;
       this._stamp = Math.max(this._stamp, now);
-      for (const track of this._tracks.values()) {
+      if (!skipSample) for (const track of this._tracks.values()) {
         track._elapsed = this._position(track, delta, local);
         this._sample(track);
       }
@@ -273,14 +267,12 @@ class Surface {
       }
       return identity ? 'none' : transform(state, translationOnly);
     }
-    const track = this._tracks.values().next().value as Track | undefined;
-    if (!track) {
-      const held = this._rest!; return format(this._key, held._coordinates, held._unit);
-    }
-    return format(track._program._key, coordinates(track, at), track._program._unit);
+    const track = this._tracks.values().next().value!;
+    return format(this._key, coordinates(track, at), track._program._unit);
   }
   _render(): void {
     if (this._busy) failMotion('style: повторная запись');
+    if (!this._tracks.size && this._key !== 'transform') return;
     this._lock(true);
     try {
       const text = this._text();
@@ -312,7 +304,6 @@ class Surface {
     if (!owner) return;
     track._owner = undefined;
     if (this._tracks.get(track._program._key) === track) this._tracks.delete(track._program._key);
-    if (this._key !== 'transform') this._rest = { _coordinates: [...track._value], _unit: track._program._unit };
     if (isTransform(track._program._key)) this._transforms[track._program._key] = track._value[0]!;
     if (this._tracks.size === 0) {
       try { this._engine._idle(this); } catch (error) { failure ??= { _error: error }; }
@@ -409,7 +400,8 @@ class Surface {
       }
       // Пока команда ждала, траектория могла перейти к другому вызову.
       if (!selected.some(owns)) return;
-      this._sync();
+      // A wholly owned JS seek overwrites the phase; only advance the clock.
+      this._sync(undefined, action === 'seek' && !effect && selected.length === this._tracks.size && selected.every(owns));
       if (!selected.some(owns)) return;
       if (typeof action === 'function') {
         action(this, selected.filter(owns));

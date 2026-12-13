@@ -61,6 +61,27 @@ describe('единый runtime: временной контракт', () => {
     expect(await x.finished).toEqual({ status: 'finished' });
   });
 
+  it('seeking a wholly owned JS trajectory does not evaluate the discarded phase', async () => {
+    const h = harness();
+    let minimum = 0;
+    const run = h.runtime.animate(h.element, { x: [0, 100], opacity: [0, 1] }, {
+      duration: 1000, ease(progress) {
+        if (progress < minimum) throw Error('discarded phase');
+        return progress;
+      },
+    });
+    h.step(100);
+    minimum = .5;
+    run.seek(750);
+    expect(h.x()).toBe(75);
+    expect(h.pose('opacity')).toBe(.75);
+    h.step(200);
+    expect(h.x()).toBe(85);
+    expect(h.pose('opacity')).toBe(.85);
+    run.finish();
+    expect(await run.finished).toEqual({ status: 'finished' });
+  });
+
   it('массивы проигрываются каждый раз и не теряют промежуточные точки', async () => {
     const h = harness();
     const a = h.runtime.animate(h.element, { x: [0, 100, -50, 0] }, { duration: 300, ease: 'linear' });

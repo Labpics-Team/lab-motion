@@ -47,3 +47,14 @@ it('неподдержанный transform явно отказывает без 
   finally { run.stop(); }
   expect(h.updates.size + h.renders.size).toBe(0);
 });
+
+for (const native of [false, true]) it('a completed scalar surface reads the current CSS on reuse, native=' + native, () => {
+  const h = harness(native);
+  h.runtime.animate(h.element, { opacity: [.1, .9] }, options).finish();
+  h.values.set('opacity', '.3');
+  const next = h.runtime.animate(h.element, { opacity: .7 }, options);
+  try {
+    next.seek(500);
+    expect(h.pose('opacity')).toBeCloseTo(.5);
+  } finally { next.stop(); }
+});
