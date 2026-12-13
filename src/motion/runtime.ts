@@ -13,18 +13,14 @@ export interface RuntimeHost {
   supports(easing: string): boolean;
 }
 // Один браузерный ответ: повторный native-start не разбирает ту же CSS-кривую.
-let cachedHost: typeof CSS | undefined;
-let cachedCheck: typeof CSS.supports | undefined;
-let cachedEasing: string | undefined;
-let cachedResult = false;
+let cachedSupport: [typeof CSS, typeof CSS.supports, string, boolean] | undefined;
 function supports(easing: string): boolean {
   if (typeof CSS === 'undefined') return false;
   const host = CSS, check = host.supports;
-  if (host !== cachedHost || check !== cachedCheck || easing !== cachedEasing) {
-    const result: boolean = Reflect.apply(check, host, ['animation-timing-function', easing]);
-    cachedHost = host; cachedCheck = check; cachedEasing = easing; cachedResult = result;
-  }
-  return cachedResult;
+  if (cachedSupport?.[0] === host && cachedSupport[1] === check && cachedSupport[2] === easing) return cachedSupport[3];
+  const result: boolean = Reflect.apply(check, host, ['animation-timing-function', easing]);
+  cachedSupport = [host, check, easing, result];
+  return result;
 }
 const defaultHost: RuntimeHost = {
   frame,
@@ -38,10 +34,10 @@ export function targets(input: MotionTarget, root?: ParentNode): Element[] {
     ? (root ?? (typeof document === 'undefined' ? undefined : document))?.querySelectorAll(input)
     : input;
   if (selected === undefined) failMotion('Селектор: нет DOM');
+  if (!selected || typeof selected !== 'object') failMotion('Нужен Element/список');
   const result = new Set<Element>();
-  if (selected && typeof selected === 'object' && 'style' in selected) result.add(selected as Element);
+  if ('style' in selected) result.add(selected as Element);
   else {
-    if (!selected || typeof selected !== 'object') failMotion('Нужен Element/список');
     if (Symbol.iterator in selected) {
       let count = 0;
       for (const item of selected as Iterable<Element>) {
@@ -209,8 +205,6 @@ class Surface {
   _native: Animation | undefined;
   private _written: string | undefined;
   private _token: Promise<Animation> | undefined;
-  // Last explicit native seek, retained only for an externally cancelled effect.
-  private _nativeSeek: number | undefined;
   constructor(readonly _engine: Runtime, readonly _element: Element, readonly _key: string, stamp: number) {
     this._stamp = stamp;
   }
@@ -297,7 +291,7 @@ class Surface {
   }
   _detach(): void {
     const previous = this._native;
-    this._native = undefined; this._token = undefined; this._nativeSeek = undefined;
+    this._native = this._token = undefined;
     if (previous) {
       try { this._render(); }
       catch (error) {
@@ -329,7 +323,7 @@ class Surface {
     // Снимок полномочий делается до host.cancel: callback может принять successor.
     const owned = [...this._tracks.values()].map(track => [track, track._owner] as const);
     for (const [, owner] of owned) owner?._fault(error);
-    const native = this._native; this._native = undefined; this._token = undefined; this._nativeSeek = undefined;
+    const native = this._native; this._native = this._token = undefined;
     try { native?.cancel(); } catch { /* исходное исключение остаётся причиной */ }
     for (const [track, owner] of owned) {
       if (owner && track._owner === owner) this._end(track, false, { _error: error });
@@ -351,6 +345,7 @@ class Surface {
         duration: seg._end - seg._at, delay: seg._at, easing: _nativeEase, fill: 'both',
       });
       this._native = effect;
+      this._written = (this._element as HTMLElement).style.getPropertyValue(this._key);
       this._watch();
       // Новый effect ещё не передан потребителю; сначала скорость, затем точная поза.
       if (first._rate !== 1) effect.playbackRate = first._rate;
@@ -360,28 +355,20 @@ class Surface {
     } catch (error) { this._lock(false); this._fail(error); throw error; }
   }
   _watch(): void {
-    const effect = this._native!, finished = effect.finished;
-    if (this._token === finished) return;
-    const token = this._token = finished;
-    if (!finished || typeof finished.then !== 'function') failMotion('У Animation нет finished');
+    const effect = this._native!, token = this._token = effect.finished;
+    if (typeof token?.then !== 'function') failMotion('У Animation нет finished');
     const fail = (error: unknown): void => {
       if (this._token !== token || this._native !== effect) return;
       if ((error as { name?: string })?.name !== 'AbortError') { this._fail(error); return; }
-      const seek = this._nativeSeek;
-      this._native = undefined; this._token = undefined; this._nativeSeek = undefined;
+      this._native = this._token = undefined;
       try {
-        // An external cancellation uncovers the last explicitly sought pose.
-        if (seek !== undefined) {
-          for (const track of this._tracks.values()) {
-            track._elapsed = seek;
-            this._sample(track);
-          }
-          if (this._written === (this._element as HTMLElement).style.getPropertyValue(this._key)) this._render();
-        }
+        // On external cancellation the last known phase is the fallback.
+        for (const track of this._tracks.values()) this._sample(track);
+        if (this._written === (this._element as HTMLElement).style.getPropertyValue(this._key)) this._render();
         for (const track of [...this._tracks.values()]) this._end(track, false);
       } catch (error) { this._fail(error); }
     };
-    void finished.then(() => {
+    void token.then(() => {
       if (this._token !== token || this._native !== effect) return;
       const completed = [...this._tracks.values()].map(track => [track, track._owner] as const);
       try {
@@ -398,11 +385,9 @@ class Surface {
   _control(selected: readonly Track[], action: ControlAction, time: number, owner?: Run): void {
     const owns = (track: Track): boolean => !!track._owner && this._tracks.get(track._program._key) === track &&
       (owner === undefined || track._owner === owner);
-    // Пока команда ждала, траектория могла перейти к другому вызову.
-    if (!selected.some(owns)) return;
     if (this._busy) {
       // Управление из пользовательского callback принимается после текущей операции.
-      this._engine._after(() => this._control(selected, action, time, owner));
+      if (selected.some(owns)) this._engine._after(() => this._control(selected, action, time, owner));
       return;
     }
     try {
@@ -415,16 +400,15 @@ class Surface {
               effect.finished === this._token && effect.playbackRate === first._rate && selected.every(owns)) {
             // The owned effect is the visual state. Sample only when leaving it or consuming its coordinates.
             for (const track of selected) track._elapsed = time;
-            // Snapshot the underlying CSS once, respecting later external writes on cancellation.
-            if (this._nativeSeek === undefined) this._written = (this._element as HTMLElement).style.getPropertyValue(this._key);
             // A synchronous rate write clears a pending updatePlaybackRate.
             if (effect.pending) effect.playbackRate = first._rate;
             effect.currentTime = time;
-            this._nativeSeek = time;
             return;
           }
         } finally { this._lock(false); }
       }
+      // Пока команда ждала, траектория могла перейти к другому вызову.
+      if (!selected.some(owns)) return;
       this._sync();
       if (!selected.some(owns)) return;
       if (typeof action === 'function') {

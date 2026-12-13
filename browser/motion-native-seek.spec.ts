@@ -131,15 +131,16 @@ test('external native cancellation preserves the latest sought pose without over
   const result = await page.evaluate(async () => {
     const { animate } = await import('/browser/.artifacts/motion-root.js');
     const rows = [];
-    for (const outside of [false, true]) {
+    for (const outside of ['none', 'before', 'after']) {
       const el = document.createElement('div');
       document.body.append(el);
       const run = animate(el, { x: [20, 120] }, { duration: 1000, ease: 'linear' });
       try {
         const effect = el.getAnimations()[0]!;
         await effect.ready;
+        if (outside === 'before') el.style.transform = 'translateX(42px)';
         run.seek(800); run.seek(300);
-        if (outside) el.style.transform = 'translateX(42px)';
+        if (outside === 'after') el.style.transform = 'translateX(42px)';
         effect.cancel();
         const outcome = await run.finished;
         const x = new DOMMatrixReadOnly(getComputedStyle(el).transform).m41;
@@ -153,6 +154,7 @@ test('external native cancellation preserves the latest sought pose without over
   });
   expect(result).toEqual([
     { x: 50, from: 50, outcome: { status: 'stopped' } },
+    { x: 42, from: 42, outcome: { status: 'stopped' } },
     { x: 42, from: 42, outcome: { status: 'stopped' } },
   ]);
 });
