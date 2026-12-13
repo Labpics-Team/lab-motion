@@ -175,6 +175,8 @@ test('RESOURCE-01: packed presence/scope освобождают реальные
   expect(report.retainedTerminalOwnerGroups).toBe(20_000);
   expect(report.naturalCompletions).toBe(10_002);
   const collect = async () => {
+    // The document dispatches queued animation events (including cancel) before frame callbacks.
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
     for (let round = 0; round < 4; round++) await page.requestGC();
     return page.evaluate(() => {
       const refs = (globalThis as ResourcePage).__presenceScopeResource!;
