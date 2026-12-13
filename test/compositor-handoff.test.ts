@@ -1,18 +1,5 @@
 /**
  * test/compositor-handoff.test.ts — C¹-хендофф compositor→live (M2).
- * Классы: А (маппинг: снимок состояния → live MotionValue), В (differential
- * против solveSpring/readCompositorSpring — воспроизведение хвоста в пределах
- * tolerance), Д (mutation/RED: без засева скорости траектория расходится).
- *
- * ── RED PROOF ─────────────────────────────────────────────────────────────────
- * - НЕ засеивать скорость (initialVelocity=0) → «continue ≡ original tail» RED
- *   (негативный контроль ниже: без засева девиация > tolerance).
- * - Снять cancel старой Animation при хендоффе → «compositor Animation отменена» RED.
- * - Взять позицию из from вместо readCompositorSpring → «C⁰ join = analytic value» RED.
- * - clamp=true на live-пружине → расхождение overshoot против compositor-кривой.
- *
- * Аналитический снимок (readCompositorSpring по elapsed), НЕ getComputedStyle:
- * семплинг здесь — только КРОСС-ЧЕК идентичности замкнутой формы, не источник.
  */
 
 import { describe, expect, it } from 'vitest';

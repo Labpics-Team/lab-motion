@@ -1,11 +1,5 @@
 /**
  * test/gestures-hover-pan.test.ts
- * Классы: А (state machine) + В (fuzz finiteness).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации — на стабе падает каждый поведенческий блок.
- * Mutation-proof: убрать touch-фильтр hover → тест «touch игнорируется» RED;
- * убрать axis-lock в pan → тест «axis='x' обнуляет dy» RED.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -38,10 +38,6 @@
  * (11) DEFAULT-rAF SEAM (no-coverage L344–347): без инжекта requestFrame движок
  *     берёт глобальный requestAnimationFrame, а при его отсутствии (Node/SSR) —
  *     setTimeout, и анимация ДОХОДИТ до финала.
- *
- * RED-proof: каждый пункт написан против конкретных ВЫЖИВШИХ мутантов baseline-
- * прогона (78.13%) — «красный против мутанта» доказывается повторным scoped
- * Stryker-прогоном (survived → killed), см. PR. Runtime-код не менялся.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';

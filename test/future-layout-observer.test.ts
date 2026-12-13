@@ -4,9 +4,6 @@
  * Спека: «OBSERVER CLOCK»; RED-Фаза п.10 (Observer планируется на каждую
  * строку), п.11 (Observer создаёт объект на кадр), п.12 (после main-thread
  * block callback replay-ит очередь старых samples).
- *
- * RED PROOF: src/future-layout/index.ts — заглушка `export {}`; каждый тест
- * падает СВОИМ ассертом через pick-хелпер (канон animate-facade-helpers).
  */
 
 import { describe, expect, it } from 'vitest';

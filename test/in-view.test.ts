@@ -1,9 +1,5 @@
 /**
  * ./in-view — нативный IntersectionObserver-адаптер.
- *
- * RED proof: до реализации отдельного subpath модуль отсутствует. Дальше тесты
- * пинят snapshot целей, one-shot/leave lifecycle, fail-closed LM-границы и
- * rollback на синхронно-враждебном host-е.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';

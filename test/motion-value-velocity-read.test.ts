@@ -16,21 +16,6 @@
  *   (3) в полёте — АНАЛИТИЧЕСКАЯ скорость траектории: бит-в-бит совпадает с
  *       solveSpring(spring, elapsed, v0Normalized).velocity * range;
  *   (4) всегда конечна (стражи _tick), на любых валидных входах.
- *
- * RED PROOF (вневременно — почему эти тесты были красными до реализации):
- *   src/motion-value.ts не имел публичного `velocity`: `mv.velocity` было
- *   `undefined` → пин `typeof === 'number'` падал, дескриптор-пин не находил
- *   getter на прототипе, oracle-сверки сравнивали число с undefined. RED по
- *   правильной причине: отсутствие контракта, не поломка солвера.
- *
- * Mutation proofs (тест обязан падать на своей мутации):
- *   [descriptor]  Добавить сеттер `set velocity(v)` → пин «set undefined» падает.
- *   [oracle]      Вернуть из геттера this._value (или 0) вместо this._velocity →
- *                 бит-в-бит сверка с solveSpring падает.
- *   [rest-zero]   Убрать `this._velocity = 0` в ветке сходимости/snapTo →
- *                 «в покое ровно 0» падает.
- *   [fuzz]        Убрать страж Number.isFinite(rawVelocity) в _tick →
- *                 финитность в фаззе падает.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -4,15 +4,6 @@
  * Спека: «ПОЛЬЗОВАТЕЛЬСКИЙ РЕЗУЛЬТАТ», «ТОЧНЫЙ ПЕРВЫЙ PRODUCTION-SLICE»,
  * RED-Фаза п.1 («width direct animation вызывает layout path вместо Future
  * Layout») и п.13 («cancel() откатывает final DOM»).
- *
- * RED PROOF: на текущем main `layout` молча игнорируется — animate()
- * исполняет прямой width-tween и возвращает обычные AnimateControls без
- * committed/ready/state/tier; cancel() останавливает tween в промежуточной
- * позиции вместо раскрытия committed DOM. Каждый тест падает СВОИМ
- * ассертом (RED-канон test/animate-facade-helpers.ts:9-31).
- *
- * Representation: нативный tier — 5 генерируемых CSS-анимаций pseudo-tree
- * same-document VT (host + сертифицированная pseudo-модель инжектятся швами).
  */
 
 import { describe, expect, it } from 'vitest';

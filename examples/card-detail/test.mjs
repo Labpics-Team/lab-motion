@@ -2,27 +2,10 @@ import { createServer } from 'vite';
 import { chromium, firefox, webkit } from '@playwright/test';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { prepare } from '../prepare.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
-const receipt = JSON.parse(readFileSync(new URL('./.artifacts/package.json', import.meta.url)));
-const installedBytes = readFileSync(new URL('./node_modules/@labpics/motion/package.json', import.meta.url));
-const installed = JSON.parse(installedBytes);
-const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-if (execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim()) {
-  throw new Error('Рабочее дерево изменено после подготовки архива');
-}
-const digest = createHash('sha256').update(installedBytes).digest('hex');
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const archiveDigest = hash(readFileSync(new URL('./.artifacts/package.tgz', import.meta.url)));
-const projectionDigest = hash(readFileSync(new URL('./node_modules/@labpics/motion/dist/projection/index.js', import.meta.url)));
-if (receipt.source !== head || receipt.sourceDirty !== false || receipt.manifestSha256 !== digest ||
-    receipt.package !== installed.name || receipt.version !== installed.version ||
-    receipt.archiveSha256 !== archiveDigest || receipt.projectionSha256 !== projectionDigest) {
-  throw new Error('Пример не связан с установленным архивом');
-}
+prepare(import.meta.url);
 const server = await createServer({ root, server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
 const address = server.httpServer.address();

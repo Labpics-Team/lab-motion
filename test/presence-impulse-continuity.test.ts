@@ -1,8 +1,5 @@
 /**
  * test/presence-impulse-continuity.test.ts
- * Классы: Б (characterization) + А (contract, вертикаль) + Д (mutation-proof).
- * Issue: #93 «единый C¹-контракт value+velocity», срез 5, строка матрицы
- * «exit → enter: обратное прерывание presence».
  *
  * Зачем: элемент в exit-анимации получает enter() (пользователь передумал).
  * До среза 5 машина при прерывании давала onEnterStart ТОЛЬКО `done`: канала
@@ -24,32 +21,6 @@
  *     onStateChange не даёт зомби-фазе подменить живой снимок;
  *   — reduced-motion: CHARACTER-switch — фаз нет, снимок не течёт (без импульса).
  * Машина остаётся headless: снимок — непрозрачный S, никакой математики внутри.
- *
- * ── RED PROOF (вневременно — факты падений на базе среза 4, 10 RED / 1 green) ─
- * onEnterStart/onExitStart вызывались строго с одним аргументом (done):
- * все снимок-тесты падали «TypeError: capture is not a function» (третьего
- * аргумента не существовало; ❯ Object.exit src/presence/index.ts:136 —
- * options.onExitStart(done)); второй аргумент тоже отсутствовал (interrupted
- * недостижим). Единственный green на базе — «enter из gone → undefined»
- * (тривиален без канала). RED по правильной причине: отсутствие канала
- * переноса, не поломка машины.
- *
- * ── MUTATION PROOF (мутанты руками, каждый кусался, откачены; канонический
- *    список — в шапке src/presence/index.ts) ───────────────────────────────────
- *   [capture-loss]   при прерывании передавать undefined вместо capture() →
- *                    вертикаль и «двойное прерывание» RED (interrupted undefined).
- *   [reduced-leak]   читать снимок и в reduce-ветке (takeInterrupted до снапа) →
- *                    «reduce: …снимок НЕ читается» RED (reads=1 вместо 0).
- *   [stale-clear]    убрать безусловное гашение в takeInterrupted → «регистратор
- *                    прерванной фазы инертен» RED (стейл-снимок утёк).
- *   [state-guard]    снять `state === running` в takeInterrupted → «после
- *                    доигранной фазы снимок погашен» RED.
- *   [register-guard] снять gen-гард регистратора → «регистратор прерванной
- *                    фазы инертен» RED (стейл-регистрация подменила снимок).
- *   [register-late]  создать register ПОСЛЕ transition (ревью PR #128) →
- *                    «ре-энтрантность…» RED ('zombie-exit' вместо 'live-enter').
- *   [no-finally]     гасить capture без finally → «бросающий read…» RED
- *                    (ретрай exit() бросает повторно).
  */
 
 import { describe, expect, it } from 'vitest';

@@ -1,25 +1,7 @@
 /**
  * test/smart-finiteness-fuzz.test.ts — CSS-safety fuzz для ./smart.
- * Классы: В (property/fuzz, seeded) + Д (враждебное состояние DOM).
- * Спека: §7.10 — злые снапшоты (NaN/±Inf-ректы, битые строки радиусов,
- * пересоздания, скролл, перехваты) сквозь capture→animate→кадры: ни одного
- * броска, ни одного нефинитного числа и ни одного «-0» в журнале setProperty.
  *
  * Попадает в fuzz-шаг CI автоматически (глоб test/*finiteness-fuzz.test.ts).
- *
- * ── RED PROOF (факт от 2026-07-10, заглушка src/smart/index.ts `export {}`) ──
- * Оба it падали «captureSmart is not a function» (pick-хелпер + namespace-
- * import) — RED for the right reason, не link-ошибка.
- *
- * Mutation proof:
- *   - Убрать finite()-страж координат ghost'а (left/top/width/height) →
- *     'NaNpx' в журнале при злом ректе → красный.
- *   - Пропустить degenerate-классификацию (NaN-last в projection-узлы без
- *     стражей) → нефинитный transform → красный.
- *   - Убрать try/catch вокруг враждебного getBoundingClientRect → бросок →
- *     красный («цикл никогда не бросает»).
- *   - Сломать валидацию дубликата ключа → и здесь красный (негативная ветка
- *     пинит бросок MotionParamError, не тихое поглощение).
  */
 
 import { describe, expect, it } from 'vitest';

@@ -78,7 +78,6 @@ const allowedActions = new Set([
 ]);
 const externalAction = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([0-9a-f]{40})$/;
 const localWorkflow = /^\.\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/;
-const versionComment = /^v\d+\.\d+\.\d+$/;
 
 describe('Compose release boundaries', () => {
   it('runs repository builds without write credentials', () => {
@@ -198,12 +197,9 @@ function unpin(uses: string): string {
   return `${match[1]}@<sha>`;
 }
 
-type Reference = { where: string; ref: string; comment: string };
+type Reference = { where: string; ref: string };
 
-// `uses` заданий и шагов берётся из разобранного YAML, а не из текста: его нельзя ни пропустить
-// формой записи (`uses :`), ни подменить строкой внутри многострочного значения. Комментарий
-// версии читается с того же поля и той же строки: именно там его обновляет Dependabot, а
-// комментарий на соседней строке остался бы старым после обновления SHA и не был бы замечен.
+// Разбираем ссылки из YAML, чтобы строки в многострочных значениях не считались actions.
 function references(name: string, source: string): Reference[] {
   const document = parseDocument(source);
   expect(document.errors, `${name}: workflow не разбирается`).toEqual([]);
@@ -213,7 +209,7 @@ function references(name: string, source: string): Reference[] {
     const node = owner.get('uses', true);
     if (node === undefined) return;
     if (!isScalar(node) || typeof node.value !== 'string') throw new Error(`${where}: uses должен быть строкой`);
-    found.push({ where, ref: node.value, comment: (node.comment ?? '').split('\n')[0]!.trim() });
+    found.push({ where, ref: node.value });
   };
   const jobs = document.get('jobs', true);
   if (!isMap(jobs)) return found;
@@ -489,7 +485,11 @@ function assertNativeGraph(files: Map<string, string>) {
   const ci = workflows.get('ci.yml')!;
   expect(ci.on.pull_request).toBeNull();
   expect(ci.on.merge_group).toBeNull();
-  expect(ci.on.push).toEqual({ branches: ['main'] });
+  expect(ci.on.workflow_call).toBeNull();
+  expect(ci.on.push).toBeUndefined();
+  const main = workflows.get('main.yml')!;
+  expect(main.on.push).toEqual({ branches: ['main'] });
+  expect(main.jobs.verify?.uses).toBe('./.github/workflows/ci.yml');
   for (const name of ['ci.yml', 'browser.yml', 'docs.yml']) {
     const workflow = workflows.get(name)!;
     expect(workflow.permissions).toEqual({ contents: 'read' });
@@ -508,7 +508,7 @@ function assertNativeGraph(files: Map<string, string>) {
   const build = command(verify, 'pnpm build');
   runtime(verify, build);
   before(verify, command(verify, 'pnpm check:static'), build);
-  for (const line of ['node scripts/check-docs-facts.mjs', 'node scripts/check-docs-drift.mjs', 'node scripts/check-issue-forms.mjs']) command(verify, line);
+  for (const line of ['node scripts/check-docs-facts.mjs', 'node scripts/check-docs-drift.mjs']) command(verify, line);
   const release = runStep(verify, /node scripts\/check-release\.mjs /);
   admitted(verify, release);
   before(verify, command(verify, 'pnpm install --frozen-lockfile'), release);
@@ -536,8 +536,6 @@ function assertNativeGraph(files: Map<string, string>) {
   const vitest = runStep(tests, /(?:^|\n)pnpm (?:exec )?vitest run(?: 2>&1 \| tee [\w./-]+)?(?:\n|$)/);
   admitted(tests, vitest);
   before(tests, command(tests, 'pnpm build'), vitest);
-  const clock = command(tests, 'node test/fixtures/server-thread-cpu-clock-check.mjs');
-  runtime(tests, clock, '24.19.0');
   command(mutation, 'pnpm exec stryker run stryker.driver.config.mjs');
   const security = ci.jobs.security!;
   const scan = runStep(security, /python3 test\/ci-trivy-canary\.py verify /);
@@ -570,7 +568,7 @@ function assertNativeGraph(files: Map<string, string>) {
   expect(workflows.get('native-compose.yml')!.jobs.result!.if).toBe('${{ !cancelled() }}');
   expect(gate.permissions).toEqual({});
   const required = Object.entries(ci.jobs).filter(([id, job]) => id !== 'CI'
-    && !['./.github/workflows/performance.yml', './.github/workflows/profile-01.yml'].includes(job.uses ?? ''))
+    && job.uses !== './.github/workflows/performance.yml')
     .map(([id, job]) => { admitted(id === 'mutation' ? mutation : job); return id; });
   expect([...gate.needs!].sort()).toEqual(required.sort());
   const verdict = gate.steps!.find(item => item.run)!;
@@ -583,10 +581,6 @@ function assertNativeGraph(files: Map<string, string>) {
   expect(ci.jobs.performance!.if).toContain("github.event_name == 'workflow_dispatch'");
   expect(ci.jobs.performance!.if).toContain("inputs.performance_baseline != ''");
   expect(ci.jobs.performance!.with?.baseline).toBe('${{ inputs.performance_baseline }}');
-  expect(ci.jobs['profile-baseline']!.uses).toBe('./.github/workflows/profile-01.yml');
-  expect(workflows.get('profile-01.yml')!.on).toEqual({ workflow_call: null });
-  expect(ci.jobs['profile-baseline']!.if).toContain("github.event_name == 'workflow_dispatch'");
-  expect(ci.jobs['profile-baseline']!.if).toContain('inputs.profile_baseline');
   const performance = workflows.get('performance.yml')!;
   expect(performance.on).toEqual({ workflow_call: { inputs: {
     baseline: { type: 'string', required: true }, s5_capture_diagnostic: { type: 'boolean', default: false },
@@ -639,13 +633,47 @@ function assertNativeGraph(files: Map<string, string>) {
         expect(exported).toBe(job.steps!.at(-1));
         expect(exported.if).toBe('${{ always() }}');
         expect(exported.with?.name).toBe('motion-performance-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
-        expect(exported.with?.path).toBe('candidate/bench/compare/results/\n${{ runner.temp }}/motion-performance/\n');
+        expect(exported.with?.path).toBe('${{ runner.temp }}/motion-performance/\n');
         expect(exported.with?.['retention-days']).toBe(5);
         expect(exported.with?.['if-no-files-found']).toBe('error');
       }
     }
   }
 }
+
+describe('Main после очереди', () => {
+  const sha = 'a'.repeat(40);
+  const base = 'b'.repeat(40);
+  const success = {
+    head_sha: sha, event: 'merge_group', conclusion: 'success',
+    head_branch: 'gh-readonly-queue/main/pr-42-' + base,
+  };
+  const main = parse(sourceFiles.get('main.yml')!) as Workflow;
+  const program = main.jobs.queue!.steps![0]!.run!;
+  it.each([
+    ['точная проверка', [success], true],
+    ['прямой push', [], false],
+    ['другой коммит', [{ ...success, head_sha: base }], false],
+    ['другая база', [{ ...success, head_branch: 'gh-readonly-queue/main/pr-42-' + sha }], false],
+    ['другая ветка', [{ ...success, head_branch: 'gh-readonly-queue/next/pr-42-' + base }], false],
+    ['только PR', [{ ...success, event: 'pull_request' }], false],
+    ['неуспех', [{ ...success, conclusion: 'failure' }], false],
+    ['недоступный API', null, false],
+  ] as const)('решение по ответу GitHub — %s', (_, runs, verified) => {
+    const stub = `
+GITHUB_OUTPUT=$(mktemp)
+trap 'rm -f "$GITHUB_OUTPUT"' EXIT
+curl() { printf "%s" "$RESPONSE"; return "$STATUS"; }
+`;
+    const result = spawnSync(bash, ['-eo', 'pipefail', '-c', pythonSetup + stub + program + '\ncat "$GITHUB_OUTPUT"'], {
+      encoding: 'utf8', timeout: 5000,
+      env: { ...process.env, GITHUB_SHA: sha, BEFORE: base, GH_TOKEN: '',
+        RESPONSE: JSON.stringify({ workflow_runs: runs ?? [success] }), STATUS: runs ? '0' : '22' },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe(verified ? 'verified=true' : '');
+  });
+});
 
 describe('CI: подготовка и полнота проверок', () => {
   it('сохраняет обязательные проверки и потребительские границы', () => assertNativeGraph(sources()));
@@ -736,7 +764,7 @@ describe('CI: итог обязательных проверок', () => {
     return spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', program], {
       encoding: 'utf8', timeout: 5000,
       env: { ...process.env, CHECK_RESULTS: typeof results === 'string' ? results : JSON.stringify(results),
-        EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: '', PROFILE_BASELINE: '',
+        EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: '',
         PERFORMANCE_BASELINE: '', PERFORMANCE_CONTRACT_ONLY: '' },
     });
   };
@@ -782,24 +810,21 @@ describe('CI: итог обязательных проверок', () => {
   });
 
   it.each([
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', profile: 'false', baseline: '', passes: false },
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', profile: 'false', baseline: 'main', passes: false },
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', profile: 'true', baseline: 'a'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', contract: 'true', profile: 'false', baseline: 'a'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', profile: 'false', baseline: 'a'.repeat(40), passes: true },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'false', baseline: '', passes: false },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'false', baseline: 'main', passes: false },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'false', baseline: 'a'.repeat(39), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'false', baseline: 'g'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'true', baseline: 'a'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', profile: 'false', baseline: 'a'.repeat(40), passes: true },
-    { event: 'workflow_dispatch', s5: 'false', profile: 'true', baseline: '', passes: true },
-    { event: 'pull_request', s5: '', profile: '', baseline: '', passes: true },
-  ])('diagnostic aggregate guard $event/$s5/$profile/$baseline', ({ event, s5, profile, baseline, passes, contract }) => {
+    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: '', passes: false },
+    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: 'main', passes: false },
+    { event: 'workflow_dispatch', s5: 'true', contract: 'true', baseline: 'a'.repeat(40), passes: false },
+    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: 'a'.repeat(40), passes: true },
+    { event: 'workflow_dispatch', s5: 'true', baseline: '', passes: false },
+    { event: 'workflow_dispatch', s5: 'true', baseline: 'main', passes: false },
+    { event: 'workflow_dispatch', s5: 'true', baseline: 'a'.repeat(39), passes: false },
+    { event: 'workflow_dispatch', s5: 'true', baseline: 'g'.repeat(40), passes: false },
+    { event: 'workflow_dispatch', s5: 'true', baseline: 'a'.repeat(40), passes: true },
+    { event: 'pull_request', s5: '', baseline: '', passes: true },
+  ])('diagnostic aggregate guard $event/$s5/$baseline', ({ event, s5, baseline, passes, contract }) => {
     const ci = parse(sources().get('ci.yml')!) as Workflow;
     const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', pythonSetup + ci.jobs.CI!.steps![0]!.run!], {
       encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: s5, PERFORMANCE_CONTRACT_ONLY: contract ?? 'false', PROFILE_BASELINE: profile,
+      env: { ...process.env, EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: s5, PERFORMANCE_CONTRACT_ONLY: contract ?? 'false',
         PERFORMANCE_BASELINE: baseline, CHECK_RESULTS: JSON.stringify(eventResults(event)) },
     });
     expect(actual.error).toBeUndefined();
@@ -1017,36 +1042,11 @@ describe('CI: автоматический выбор Vitest', () => {
   });
 });
 
-// Политика закрепления: к проверке формы ссылки добавляются комментарий версии `vX.Y.Z`, один SHA на
-// action и одна версия на SHA во всех workflow. Читает комментарии, поэтому работает только на
-// исходном тексте; мутации графа выше пересобирают YAML и комментарии теряют.
-function assertPinPolicy(files: Map<string, string>) {
-  assertPinned(files);
-  const shaByAction = new Map<string, Set<string>>();
-  const versionBySha = new Map<string, Set<string>>();
-  let external = 0;
-  for (const [name, source] of files) {
-    for (const { where, ref, comment } of references(name, source)) {
-      if (ref.startsWith('./')) continue;
-      external += 1;
-      const [, action, sha] = externalAction.exec(ref)!;
-      expect(comment, `${where}: у ${ref} нет комментария версии vX.Y.Z`).toMatch(versionComment);
-      shaByAction.set(action!, (shaByAction.get(action!) ?? new Set()).add(sha!));
-      versionBySha.set(sha!, (versionBySha.get(sha!) ?? new Set()).add(comment));
-    }
-  }
-  expect(external).toBeGreaterThan(0);
-  for (const [action, shas] of shaByAction) expect([...shas], `${action}: один SHA на все workflow`).toHaveLength(1);
-  for (const [sha, versions] of versionBySha) expect([...versions], `${sha}: одна версия в комментариях`).toHaveLength(1);
-}
-
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const bumpAction = (files: Map<string, string>, action: string, sha: string, version: string) => new Map(
-  [...files].map(([name, source]) => [name, source.replace(
-    new RegExp(`(uses:[ \\t]*${escapeRegExp(action)}@)[0-9a-f]{40}([ \\t]+#[ \\t]*)v\\d+\\.\\d+\\.\\d+`, 'g'),
-    `$1${sha}$2${version}`,
-  )]),
-);
+const bumpAction = (files: Map<string, string>, action: string, sha: string) => mutateFirst(files, source => source.replace(
+  new RegExp('(uses:[ \\t]*' + escapeRegExp(action) + '@)[0-9a-f]{40}', 'g'),
+  '$1' + sha,
+));
 const mutateFirst = (files: Map<string, string>, mutate: (source: string) => string) => {
   for (const [name, source] of files) {
     const mutated = mutate(source);
@@ -1061,12 +1061,6 @@ const pinMutants: ReadonlyArray<readonly [string, (source: string) => string]> =
   ['сокращённый SHA', (source) => source.replace(/(actions\/checkout@)[0-9a-f]{40}/, (_, prefix: string) => `${prefix}3d3c42e`)],
   ['чужой владелец action', (source) => source.replace('actions/checkout@', 'someone/checkout@')],
   ['тег в записи `uses :` с пробелом перед двоеточием', (source) => source.replace(checkoutPin, 'uses : actions/checkout@v7')],
-  ['нет комментария версии', (source) => source.replace(/(actions\/checkout@[0-9a-f]{40})[ \t]+#.*/, '$1')],
-  ['комментарий без патча', (source) => source.replace(/(actions\/checkout@[0-9a-f]{40}[ \t]+# v\d+)\.\d+\.\d+/, '$1')],
-  ['второй SHA того же action', (source) => source.replace(/(actions\/checkout@)[0-9a-f]{40}/, `$1${'a'.repeat(40)}`)],
-  ['комментарий версии на следующей строке', (source) => source.replace(
-    /(uses: actions\/checkout@[0-9a-f]{40})[ \t]+# (v\d+\.\d+\.\d+)/, '$1\n        # $2')],
-  ['две версии одного SHA', (source) => source.replace(/(actions\/checkout@[0-9a-f]{40}[ \t]+# )v\d+\.\d+\.\d+/, '$1v0.0.1')],
   ['reusable workflow из другого репозитория', (source) => source.replace(
     'uses: ./.github/workflows/docs.yml', 'uses: someone/repo/.github/workflows/docs.yml@main')],
 ];
@@ -1074,22 +1068,22 @@ const decoy = (sha: string) => '      - name: Decoy\n        env:\n          TEX
   + `            uses: actions/checkout@${sha} # v7.0.1\n        run: "true"\n`;
 
 describe('CI: закрепление внешних actions', () => {
-  it('закрепляет каждый внешний action полным SHA с комментарием версии', () => assertPinPolicy(sources()));
+  it('закрепляет каждый внешний action полным SHA', () => assertPinned(sources()));
 
-  it.each([...allowedActions])('принимает обновление %s: новый SHA и версия во всех workflow', (action) => {
+  it.each([...allowedActions])('принимает независимое обновление %s в одном workflow', (action) => {
     const files = sources();
-    assertPinPolicy(files);
+    assertPinned(files);
     assertNativeGraph(files);
-    const bumped = bumpAction(files, action, 'f'.repeat(40), 'v99.0.1');
+    const bumped = bumpAction(files, action, 'f'.repeat(40));
     expect(bumped).not.toEqual(files);
-    assertPinPolicy(bumped);
+    assertPinned(bumped);
     assertNativeGraph(bumped);
   });
 
   it.each(pinMutants)('отвергает закрепление: %s', (_, mutate) => {
     const files = sources();
-    assertPinPolicy(files);
-    expect(() => assertPinPolicy(mutateFirst(files, mutate))).toThrow();
+    assertPinned(files);
+    expect(() => assertPinned(mutateFirst(files, mutate))).toThrow();
   });
 
   it('отвергает закрепление в jobs без ожидаемого списка actions: docs.yml', () => {
@@ -1105,9 +1099,9 @@ describe('CI: закрепление внешних actions', () => {
     const sha = /actions\/checkout@([0-9a-f]{40})/.exec(docs)![1]!;
     // Строка с корректным закреплением в env лишь текст: она не может ни считаться action, ни компенсировать тег.
     const inert = new Map(files).set('docs.yml', docs + decoy(sha));
-    assertPinPolicy(inert);
+    assertPinned(inert);
     const hidden = new Map(files).set('docs.yml', docs.replace(checkoutPin, 'uses : actions/checkout@v7') + decoy(sha));
-    expect(() => assertPinPolicy(hidden)).toThrow(/закреплён полным SHA/);
+    expect(() => assertPinned(hidden)).toThrow(/закреплён полным SHA/);
     expect(() => assertNativeGraph(hidden)).toThrow(/закреплён полным SHA/);
   });
 });

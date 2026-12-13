@@ -11,19 +11,6 @@
  *   exports["./easing"].import — exactly as a consumer would after installing
  *   @labpics/motion. If the exports map changes, tsup entry is removed, or dist
  *   filename drifts, the source-level tests stay green but THIS test goes RED.
- *
- * RED proof:
- *   Comment out the "./easing" key in package.json exports → exports field is
- *   undefined → all assertions below fail → RED.
- *   Change exports["./easing"].import to a non-existent path → dynamic import
- *   throws ENOENT/ERR_MODULE_NOT_FOUND → RED.
- *
- * Mutation proof:
- *   Removing any required export name from tsup entry causes the named-exports
- *   check to fail — the dynamically loaded module omits the name → RED.
- *
- * Subpath boundary (NE5): the easing dist must NOT re-export core-only symbols
- * (spring/tween/drive) — verified by inspecting the dist file content.
  */
 
 import { readFileSync, existsSync } from 'node:fs';

@@ -1,20 +1,5 @@
 /**
  * test/auto-animate.test.ts — zero-config FLIP (subpath ./auto, S14).
- * Классы: А (план/кейфреймы известных чисел, сценарии адаптера) +
- * В (property epsilon, fuzz злых rect) + Д (mutation-хуки формул плана).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации — на стабе падал бы каждый поведенческий блок своим ассертом.
- * Mutation-proof: сломать epsilon-сравнение (>= вместо >) → «дрожь ниже
- * epsilon не двигает» RED; перепутать first/last в moveKeyframes → известные
- * числа инверсии RED; сломать reduced-ветку → «reduced: move снапает» RED;
- * потерять exit-реинсерт → сценарий remove RED.
- *
- * Канон (заземлён: auto-animate.formkit.com + D9): триггеры add/remove/move,
- * контроллер enable/disable, parent получает position:relative если static,
- * дефолты 250ms / ease-in-out, reduced-motion уважается по умолчанию.
- * Наш ров: reduced-motion меняет ХАРАКТЕР (move→снап, enter/exit→opacity),
- * не выключает адаптер.
  */
 
 import { describe, expect, it } from 'vitest';

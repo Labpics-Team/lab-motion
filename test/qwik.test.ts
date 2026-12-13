@@ -1,18 +1,5 @@
 /**
  * test/qwik.test.ts — Qwik-биндинг (subpath ./qwik, S19).
- * Классы: А (жизненный цикл/анимация через сигнал-цель) + В (reduced-характер,
- * NaN-гард, резюм-пересоздание, unmount-гейт) + Д.
- *
- * ── RED-PROOF ЧЕРЕЗ MUTATION ─────────────────────────────────────────────────
- * Реализация писалась параллельно тестам — зубастость каждого блока
- * доказывается mutation-прогоном координатора (init-один-раз, track-драйвер,
- * reduced-снап, NaN-гард, unmount-гейт, cleanup-размещение).
- *
- * @builder.io/qwik мокается минимально-честно: useSignal → {value};
- * useVisibleTask$ регистрирует таски, track собирает геттер, cleanup копится;
- * re-run драйвер-таски эмулируется явным fireTasks() (в браузере это делает
- * Qwik по track-подписке); noSerialize → identity (сериализацию резюма
- * эмулирует тест «резюм» обнулением mvRef вручную).
  */
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';

@@ -57,12 +57,16 @@ function cycle(i, native, retained) {
 }
 const ownedResources = [];
 const persistent = scope({ querySelectorAll: () => [] });
-for (let i = 0; i < 1000; i++) {
-  const child = persistent.scope({ querySelectorAll: () => [] });
-  const scalar = persistent.value(i);
-  ownedResources.push(new WeakRef(child), new WeakRef(scalar));
-  child.dispose(); scalar.dispose();
+// Node 22 may retain the final loop bindings across a top-level await.
+function disposeChildren() {
+  for (let i = 0; i < 1000; i++) {
+    const child = persistent.scope({ querySelectorAll: () => [] });
+    const scalar = persistent.value(i);
+    ownedResources.push(new WeakRef(child), new WeakRef(scalar));
+    child.dispose(); scalar.dispose();
+  }
 }
+disposeChildren();
 const positive = cycle(-1, true, true);
 for (let i = 0; i < 10_000; i++) {
   cycle(i, i % 2 === 0, false);

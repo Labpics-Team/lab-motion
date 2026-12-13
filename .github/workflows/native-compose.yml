@@ -47,7 +47,9 @@ jobs:
           changed=false
           while IFS= read -r -d '' path; do
             case "$path" in
-              native/compose/*|src/internal/motion-defaults.ts|src/motion/model.ts|src/motion/types.ts|\
+              native/compose/*|scripts/sync-motion-defaults.mjs|src/internal/motion-defaults.ts|\
+              src/internal/motion-defaults.json|src/internal/motion-default-values.generated.ts|\
+              src/motion/model.ts|src/motion/types.ts|\
               .github/workflows/native-compose.yml|.github/workflows/release-compose.yml|.github/workflows/ci.yml|\
               .github/scripts/source_transition.py)
                 changed=true
@@ -75,7 +77,7 @@ jobs:
         env:
           VERSION: ${{ inputs.publication_version }}
         run: |
-          node native/compose/scripts/sync-defaults.mjs --check
+          node scripts/sync-motion-defaults.mjs --check
           node --test native/compose/scripts/seal-repository.test.mjs
           bash native/compose/gradlew -p native/compose desktopTest \
             publishDesktopPublicationToDistributionRepository \

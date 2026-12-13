@@ -3,12 +3,6 @@
  * Класс A (Unit): покрывает parseUnit, parseColor, parse.
  * Класс Б (Regression): зафиксированы конкретные выходы parse.
  * Класс Д (Mutation proof): ревёрт логики → RED (описано в комментариях).
- *
- * RED-доказательство:
- *   Убрать ветку RELATIVE_RE.exec → тест "парсит +=10px" падает.
- *   Убрать ветку VAR_RE.exec → тест "парсит var(--x)" падает.
- *   Убрать hex-ветку parseColor → тест "#ff0000" падает.
- *   Убрать hsl-ветку parseColor → тест "hsl(0,100%,50%)" падает.
  */
 
 import { describe, expect, it } from 'vitest';

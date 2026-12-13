@@ -5,21 +5,6 @@
  * Пин публичной поверхности ./lit — точный набор runtime-экспортов и форма
  * MotionController / LabMotionSpringElement зафиксированы. Добавление/удаление/
  * переименование ломает CI.
- *
- * ── RED PROOF ──────────────────────────────────────────────────────────────
- * Убрать `export { MotionController }` из src/lit/index.ts →
- *   `expect(exported).toContain('MotionController')` падает.
- * Переименовать метод `setTarget` в MotionController →
- *   `'setTarget' in controller` → RED.
- * Убрать `LAB_MOTION_SPRING_TAG` из экспортов →
- *   `expect(exported).toContain('LAB_MOTION_SPRING_TAG')` падает.
- * Добавить неконтрактный экспорт →
- *   `extra` test-case падает.
- *
- * НЕ инстанцирует и НЕ подключает LabMotionSpringElement к реальному DOM
- * (vitest environment: 'node' — нет document/window; lit-html рендер требует
- * реального document, которого здесь нет). Проверяет только форму класса —
- * ту же гарантию, что api-surface-pin тесты дают остальным subpath-ам.
  */
 
 import { describe, expect, it } from 'vitest';

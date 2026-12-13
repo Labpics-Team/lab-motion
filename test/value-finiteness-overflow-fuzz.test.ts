@@ -11,16 +11,6 @@
  *   5. Все единицы CSS
  *   6. Цветовые каналы: RGB и HSL интерполяция
  *   7. TransformState с экстремальными значениями
- *
- * RED-доказательство (mutation proof):
- *   Если УБРАТЬ строку `clampFinite(raw)` в interpolateUnit и заменить на `raw`:
- *     → overflow-входы (fuzz case 2) вернут Infinity
- *     → тест "вывод всегда конечен" упадёт.
- *   Если УБРАТЬ страж hostile-t в interpolateUnit:
- *     → t=NaN → result = NaN (NaN * range = NaN) → тест "t=NaN" упадёт.
- *
- * Детерминизм: используется LCG (линейный конгруэнтный генератор) с фиксированным
- * seed — результат одинаков на любой платформе (без Math.random).
  */
 
 import { describe, expect, it } from 'vitest';

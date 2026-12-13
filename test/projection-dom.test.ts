@@ -1,38 +1,5 @@
 /**
  * test/projection-dom.test.ts — тонкий DOM-адаптер ./projection (dom.ts).
- * Классы: Б (контракт адаптера) + Д (mutation-proof) на tree-shaped duck-фейках
- * (node-env, без jsdom). Спека: §2.4 (capture/play/writer/restore), §4.0
- * (граница batch clear→measure→start), §4.2 (capture mid-flight), §4.5 (скролл),
- * §7.5.
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Namespace-import + pick-хелпер (канон test/animate-facade-helpers.ts:9-31) —
- * на заглушке src/projection каждый it падал бы СВОИМ ассертом
- * «createDomProjection is not a function»: RED for the right reason.
- *
- * Mutation proof:
- *   - Писать ребёнка раньше родителя (обход входного порядка вместо топосорта) →
- *     «порядок записи» красный (capture нарочно отдаёт [child, parent]).
- *   - Мерить ДО batch-clear (последовательность measure→clear) → журнал:
- *     замер видит наш `translate(` → «граница 4.0» красный.
- *   - Прошить запись style между clear и measure → «между замерами только
- *     measure» красный.
- *   - Убрать page-space конверсию (+getScroll) → фантомный translate от дельты
- *     скролла → «скролл-дельта» красный.
- *   - Читать getScroll на кадре (после старта) → «скролл в полёте инертен» красный.
- *   - Писать радиус без слэш-синтаксиса / без коррекции k → «radius» красный.
- *   - Не восстановить сохранённый inline на rest/cancel → «restore» красный.
- *   - Убрать хоп assignedSlot или getRootNode().host → ребёнок в shadow/slot
- *     получает наивный root-flip → «composed-обход» красный.
- *   - capture mid-flight через getBoundingClientRect → журнал замеров растёт →
- *     «без gBCR у узлов полёта» красный (класс «замер под transform», гэп flip №2).
- *   - Убрать раннюю проверку capture → «play без capture» красный.
- *   - Слать драйверу cap.first вместо first: undefined для узлов активного
- *     полёта → «отложенный play: C⁰» красный (телепорт на снимок capture-времени).
- *   - Не потреблять captured в play()/cancel() → «повторный play без capture
- *     бросает» красный (телепорт по протухшему снимку + retention).
- *   - Вернуть подъём без Set посещённых (ранний return на первом замеренном) →
- *     «враждебный parent-цикл» красный (createProjector бросил бы parent cycle).
  */
 
 import { describe, expect, it } from 'vitest';

@@ -1,26 +1,7 @@
 /**
  * test/projection-finiteness-fuzz.test.ts — CSS-safety fuzz для ./projection.
- * Классы: В (property/fuzz, seeded) + Б (границы валидации MotionParamError).
- * Спека: §2.1.4 (стражи и деградации), §2.1.5 (коды ошибок), §7.3, P1
- * («каждое число каждого кадра конечно; −0 схлопнут»).
  *
  * Файл добавляется в явный fuzz-список CI (ci.yml:39, шаг §8.6 спеки).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Namespace-import + pick-хелперы (канон test/animate-facade-helpers.ts:9-31) —
- * на заглушке src/projection каждый it падал бы СВОИМ ассертом
- * («createProjector is not a function»), не link-ошибкой: RED for the right reason.
- *
- * Mutation proof:
- *   - Убрать finite()-страж выхода кадра → NaN/±Inf в tx/sx при злых боксах →
- *     «10k злых деревьев» красный.
- *   - Убрать «+ 0» (схлоп −0) → Object.is(x, −0) → красный.
- *   - Убрать finiteDiv-фоллбек при k→0 (overshoot floor'ит V.w предка в 0) →
- *     деление на 0 → Infinity → красный.
- *   - Убрать floor размеров → отрицательные scale уходят в кадры (сами конечны),
- *     но радиусы с отрицательным делителем меняют знак → «radii ≥ 0» красный.
- *   - Убрать любую из четырёх веток валидации → соответствующий бросок исчезает →
- *     красный (смысловой код пинится буквально, §2.1.5).
  */
 
 import { describe, expect, it } from 'vitest';

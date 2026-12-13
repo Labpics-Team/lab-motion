@@ -11,7 +11,7 @@ pnpm exec tsc -p examples/itinerary-sheet/tsconfig.json
 pnpm exec vite build --config examples/itinerary-sheet/vite.config.mjs
 ```
 
-Подготовка заново собирает пакет, устанавливает архив в `examples/itinerary-sheet/node_modules` и записывает `.artifacts/package.json` с SHA-256 архива, версией и наблюдаемым source commit. Эти поля идентифицируют используемые байты, но сами по себе не доказывают воспроизводимость сборки.
+Подготовка заново собирает текущий пакет и устанавливает его npm-архив в `examples/itinerary-sheet/node_modules`.
 
 Для ручной проверки запустите сервер; команда занимает терминал до остановки:
 

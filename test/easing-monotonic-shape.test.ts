@@ -13,12 +13,6 @@
  *   OVERSHOOTING — may exceed [0,1]; back*, anticipate, elastic
  *   BOUNDED     — stays in [0,1] but non-monotonic; bounce
  *   STEPPED     — discontinuous; steps()
- *
- * Mutation proof:
- *   Replace easeIn with (t)=>1-t (decreasing):
- *   → monotonic assertion [t_i, t_{i+1}] fails for any increasing pair → RED.
- *   Tag bounce as MONOTONIC → dense-sample check catches it instantly → RED.
- *   Remove endpoint from backIn → endpoint assertion fails → RED.
  */
 
 import { describe, expect, it } from 'vitest';
