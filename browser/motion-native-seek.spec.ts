@@ -60,43 +60,56 @@ test('rapid native seeks show the requested pose on the first frame across 100 e
   const result = await page.evaluate(async () => {
     const { animate, playhead } = await import('/browser/.artifacts/motion-root.js');
     const root = document.createElement('div');
-    root.innerHTML = '<div></div>'.repeat(100);
+    root.innerHTML = '<div></div>'.repeat(102);
     document.body.append(root);
-    const targets = [...root.children];
+    const targets = [...root.children].slice(0, 100);
     const run = playhead(animate(targets, { x: [20, 120], opacity: [.1, .9] }, { duration: 1000, delay: 100, ease: 'linear' }));
     const effects = targets.flatMap(el => el.getAnimations());
+    // Direct WAAPI witnesses bracket the command on the same timeline. Browser
+    // clocks need not assign the RAF timestamp as the exact seek time.
+    const witnesses = [...root.children].slice(100).map(el => [
+      el.animate([{ transform: 'translateX(20px)' }, { transform: 'translateX(120px)' }], { duration: 1000, delay: 100, fill: 'both', easing: 'linear' }),
+      el.animate([{ opacity: .1 }, { opacity: .9 }], { duration: 1000, delay: 100, fill: 'both', easing: 'linear' }),
+    ]);
     const frame = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
+    const pose = (el: Element) => {
+      const css = getComputedStyle(el);
+      return [new DOMMatrixReadOnly(css.transform).m41, Number(css.opacity) * 100];
+    };
     const error = (time: number) => {
       const expected = Math.min(1, Math.max(0, (time - 100) / 1000));
-      return Math.max(...targets.map(el => {
-        const css = getComputedStyle(el);
-        return Math.max(Math.abs(new DOMMatrixReadOnly(css.transform).m41 - (20 + expected * 100)),
-          Math.abs(Number(css.opacity) - (.1 + expected * .8)) * 100);
+      return Math.max(...targets.flatMap(el => {
+        const [x, opacity] = pose(el);
+        return [Math.abs(x! - (20 + expected * 100)), Math.abs(opacity! - (10 + expected * 80))];
       }));
     };
+    const outside = (value: number, a: number, b: number) => Math.max(0, Math.min(a, b) - value, value - Math.max(a, b));
     try {
-      await Promise.all(effects.map(effect => effect.ready));
+      await Promise.all([...effects, ...witnesses.flat()].map(effect => effect.ready));
       const rows = [];
       for (const time of [50, 900, 200, 950, 125, 750]) {
-        const issued = Number(document.timeline.currentTime);
+        for (const effect of witnesses[0]!) effect.currentTime = time;
         run.seek(time);
+        for (const effect of witnesses[1]!) effect.currentTime = time;
         // No style read or extra frame between the command and this observation.
-        const firstFrame = await frame();
-        const expected = time + Math.max(0, firstFrame - issued);
+        await frame();
         const current = targets.flatMap(el => el.getAnimations());
-        rows.push({ error: error(expected), phaseError: Math.max(...effects.map(effect => Math.abs(Number(effect.currentTime) - expected))),
+        const [before, after] = [...root.children].slice(100).map(pose);
+        const phase = witnesses.flat().map(effect => Number(effect.currentTime));
+        rows.push({ error: Math.max(...targets.flatMap(el => pose(el).map((value, i) => outside(value, before![i]!, after![i]!)))),
+          phaseError: Math.max(...effects.map(effect => outside(Number(effect.currentTime), Math.min(...phase), Math.max(...phase)))),
           same: current.length === effects.length && current.every(effect => effects.includes(effect)) });
       }
+      const beforePause = targets.map(pose);
       run.pause();
-      const position = run.time!;
-      const pausedError = error(position);
+      const pausedError = Math.max(...targets.flatMap((el, i) => pose(el).map((value, j) => Math.abs(value - beforePause[i]![j]!))));
       run.seek(325);
       await frame();
       const scrubError = error(325), paused = run.state;
       run.seek(1100);
       const outcome = await run.finished;
       return { initial: effects.length, rows, pausedError, scrubError, paused, outcome, final: error(1100), remaining: targets.flatMap(el => el.getAnimations()).length };
-    } finally { run.stop(); root.remove(); }
+    } finally { run.stop(); witnesses.flat().forEach(effect => effect.cancel()); root.remove(); }
   });
   expect(result.initial).toBe(200);
   for (const row of result.rows) {
