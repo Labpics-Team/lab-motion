@@ -64,7 +64,8 @@ test('rapid native seeks show the requested pose on the first frame across 100 e
     document.body.append(root);
     const targets = [...root.children];
     const run = playhead(animate(targets, { x: [20, 120], opacity: [.1, .9] }, { duration: 1000, delay: 100, ease: 'linear' }));
-    const effects = targets.flatMap(el => el.getAnimations());
+    const perTarget = targets.map(el => el.getAnimations());
+    const effects = perTarget.flat();
     const frame = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
     const pose = (el: Element) => {
       const css = getComputedStyle(el);
@@ -88,18 +89,27 @@ test('rapid native seeks show the requested pose on the first frame across 100 e
       for (const time of [50, 900, 200, 950, 125, 750]) {
         const issued = performance.now(), timeline = Number(document.timeline.currentTime);
         run.seek(time);
-        // Observe the first frame; allow only the time that actually elapsed
-        // during the command and readback, not an extra frame of pose lag.
+        const latest = () => time + Math.max(0, performance.now() - issued, Number(document.timeline.currentTime) - timeline);
+        // First establish that every native effect received this command synchronously.
+        const commandError = Math.max(...effects.map(effect => outside(Number(effect.currentTime), time, latest())));
         await frame();
         const current = targets.flatMap(el => el.getAnimations());
-        const latest = () => time + Math.max(0, performance.now() - issued, Number(document.timeline.currentTime) - timeline);
-        const first = expectedPose(time);
-        const poseError = Math.max(...targets.flatMap(el => {
-          const values = pose(el), last = expectedPose(latest());
-          return values.map((value, i) => outside(value, first[i]!, last[i]!));
-        }));
-        const phaseError = Math.max(...effects.map(effect => outside(Number(effect.currentTime), time, latest())));
-        rows.push({ error: poseError, phaseError, same: current.length === effects.length && current.every(effect => effects.includes(effect)) });
+        // CSS and WAAPI share a clock, but the browser can sample that clock
+        // at different instants during a long computed-style readback.
+        // Compare each property with its own native phase, not the timestamp
+        // of a different element, and separately bound the phase itself.
+        let phaseError = 0, poseError = 0;
+        for (const [i, el] of targets.entries()) {
+          const native = perTarget[i]!;
+          const before = native.map(effect => Number(effect.currentTime));
+          const values = pose(el);
+          const after = native.map(effect => Number(effect.currentTime));
+          for (let j = 0; j < values.length; j++) {
+            phaseError = Math.max(phaseError, outside(before[j]!, time, latest()), outside(after[j]!, time, latest()));
+            poseError = Math.max(poseError, outside(values[j]!, expectedPose(before[j]!)[j]!, expectedPose(after[j]!)[j]!));
+          }
+        }
+        rows.push({ error: poseError, phaseError, commandError, same: current.length === effects.length && current.every(effect => effects.includes(effect)) });
       }
       run.pause();
       const beforePause = targets.map(pose);
@@ -116,6 +126,7 @@ test('rapid native seeks show the requested pose on the first frame across 100 e
   expect(result.initial).toBe(200);
   for (const row of result.rows) {
     expect(row.error).toBeLessThan(.5);
+    expect(row.commandError).toBeLessThan(5);
     expect(row.phaseError).toBeLessThan(5);
     expect(row.same).toBe(true);
   }

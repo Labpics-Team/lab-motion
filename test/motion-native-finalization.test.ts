@@ -106,3 +106,35 @@ it('a successor accepted during explicit finish cancellation is not settled by t
   successor!.finish();
   expect(await successor!.finished).toEqual({ status: 'finished' });
 });
+
+it('failed group cleanup does not revoke a successor accepted by native cancellation', async () => {
+  const h = harness(true);
+  const options = { duration: 1000, ease: 'linear' } as const;
+  const old = h.runtime.animate(h.element, { x: [0, 100], opacity: [0, 1] }, options);
+  const [x, opacity] = h.effects;
+  const failure = new Error('seek rejected');
+  const cleanup = new Error('phase read rejected');
+  Object.defineProperty(x!, 'currentTime', {
+    get: () => 0,
+    set: () => { throw failure; },
+  });
+  Object.defineProperty(opacity!, 'currentTime', {
+    get: () => { throw cleanup; },
+  });
+  const cancel = opacity!.cancel;
+  let successor: ReturnType<typeof h.runtime.animate> | undefined;
+  opacity!.cancel = () => {
+    cancel();
+    successor = h.runtime.animate(h.element, { opacity: [.2, .8] }, options);
+  };
+  try {
+    expect(() => old.seek(250)).toThrow(failure);
+    await expect(old.finished).rejects.toBe(failure);
+    expect(successor?.state).toBe('running');
+    successor!.seek(500);
+    expect(h.pose('opacity')).toBeCloseTo(.5);
+    successor!.finish();
+    expect(await successor!.finished).toEqual({ status: 'finished' });
+    expect(h.updates.size + h.renders.size).toBe(0);
+  } finally { old.stop(); successor?.stop(); }
+});

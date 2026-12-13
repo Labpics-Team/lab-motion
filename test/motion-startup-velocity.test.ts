@@ -11,7 +11,7 @@ it('sequence publishes a completed first segment before its following gap', asyn
   const samples: Array<{ key: string; value: number[]; velocity: number[] }> = [];
   const ownership = vi.spyOn(Run.prototype, '_own').mockImplementation(function (this: Run, track, reduced) {
     expect(track._owner).toBeUndefined();
-    expect(track._group._tracks.has(track._program._key)).toBe(false);
+    expect(track._group._tracks.includes(track)).toBe(false);
     expect(track._program._duration).toBe(1200);
     expect(track._program._segments[0]!._end).toBe(0);
     expect(track._program._segments[1]!._at).toBe(200);
@@ -45,7 +45,7 @@ it('sequence publishes a completed first segment before its following gap', asyn
     expect(h.effects).toHaveLength(0);
     expect(h.updates.size + h.renders.size).toBe(0);
     for (const [track] of ownership.mock.calls) {
-      expect(track._owner).toBeUndefined(); expect(track._group._tracks.size).toBe(0);
+      expect(track._owner).toBeUndefined(); expect(track._group._tracks.length).toBe(0);
     }
   } finally { run?.stop(); ownership.mockRestore(); }
 });
@@ -77,7 +77,7 @@ it('sequence clears live velocity at a completed segment and its following gap',
       run.seek(time);
       expect(h.x()).toBe(40); expect(h.values.get('color')).toBe('rgba(255,255,255,1)');
       for (const track of tracks) {
-        expect(track._group._tracks.get(track._program._key)).toBe(track);
+        expect(track._group._track(track._program._key)).toBe(track);
         expect(track._owner).toBe(run);
         for (let i = 0; i < track._velocity.length; i++) expect(track._velocity[i]).toBe(0);
       }
@@ -89,7 +89,7 @@ it('sequence clears live velocity at a completed segment and its following gap',
     expect(h.effects).toHaveLength(0);
     expect(h.updates.size + h.renders.size).toBe(0);
     for (const track of tracks) {
-      expect(track._owner).toBeUndefined(); expect(track._group._tracks.size).toBe(0);
+      expect(track._owner).toBeUndefined(); expect(track._group._tracks.length).toBe(0);
     }
   } finally { run?.stop(); ownership.mockRestore(); }
 });
@@ -142,7 +142,7 @@ for (const native of [false, true]) {
         expect(h.effects.every(effect => effect.cancelled)).toBe(true);
         expect(h.updates.size + h.renders.size).toBe(0);
         for (const [track] of ownership.mock.calls) {
-          expect(track._owner).toBeUndefined(); expect(track._group._tracks.size).toBe(0);
+          expect(track._owner).toBeUndefined(); expect(track._group._tracks.length).toBe(0);
         }
       } finally { run?.stop(); ownership.mockRestore(); }
     });
@@ -184,7 +184,7 @@ for (const native of [false, true]) {
       expect(h.effects.every(effect => effect.cancelled)).toBe(true);
       expect(h.updates.size + h.renders.size).toBe(0);
       for (const [track] of ownership.mock.calls) {
-        expect(track._owner).toBeUndefined(); expect(track._group._tracks.size).toBe(0);
+        expect(track._owner).toBeUndefined(); expect(track._group._tracks.length).toBe(0);
       }
     } finally { first?.stop(); successor?.stop(); ownership.mockRestore(); }
   });
