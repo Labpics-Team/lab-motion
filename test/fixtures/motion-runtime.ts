@@ -49,7 +49,7 @@ export function harness(native = false) {
     const property = key === 'opacity' ? key : 'transform';
     const read = (text: string): number => key === 'opacity' ? Number(text || 1)
       : Number((key === 'x' ? /translate\(([^p]+)px/ : /translate\([^,]+,([^p]+)px/).exec(text)?.[1] ?? 0);
-    const effect = effects.findLast(e => !e.cancelled && e.currentTime !== null && e.keys[0]![property] !== undefined);
+    const effect = effects.slice().reverse().find(e => !e.cancelled && e.currentTime !== null && e.keys[0]![property] !== undefined);
     if (!effect) return read(values.get(property) ?? '');
     if (effect.timing.easing !== 'linear') throw Error('Use a browser for non-linear native poses');
     const duration = Number(effect.timing.duration), elapsed = effect.currentTime! - (effect.timing.delay ?? 0);
