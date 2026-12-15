@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Версия x.y.z — новый тег из HEAD main; rerun проверяет существующий тег"
-        required: true
+        description: "Только для повтора прежнего выпуска (x.y.z); по умолчанию — версия выбранного main"
+        required: false
         type: string
 
 # Каждый job объявляет только собственные полномочия.
@@ -44,6 +44,13 @@ jobs:
           VERSION="$INPUT_VERSION"
           [[ "$GITHUB_REF" == "refs/heads/main" ]] \
             || { echo "::error::релиз разрешён только ручным запуском с main, получено: $GITHUB_REF"; exit 1; }
+          if [[ -z "$VERSION" ]]; then
+            if ! VERSION=$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$GITHUB_SHA" \
+              --jq '.content | gsub("[[:space:]]"; "") | @base64d | fromjson | .version | strings'); then
+              echo "::error::не удалось прочитать версию package.json из $GITHUB_SHA"
+              exit 1
+            fi
+          fi
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
             || { echo "::error::version обязана быть x.y.z, получено: $VERSION"; exit 1; }
           RELEASE_TAG="v$VERSION"
@@ -75,6 +82,10 @@ jobs:
             [[ -n "${TAG_SOURCE_SHA:-}" ]] \
               || { echo "::error::$RELEASE_TAG не раскрывается в commit"; exit 1; }
             if [[ "$TAG_SOURCE_SHA" != "$GITHUB_SHA" ]]; then
+              if [[ -z "$INPUT_VERSION" ]]; then
+                echo "::error::$RELEASE_TAG уже относится к $TAG_SOURCE_SHA, не к выбранному $GITHUB_SHA. Для нового выпуска обновите package.json; для повтора явно укажите $VERSION."
+                exit 1
+              fi
               echo "::warning::$RELEASE_TAG уже существует на $TAG_SOURCE_SHA; релиз сверяется с тегом вместо HEAD main $GITHUB_SHA"
             fi
             SOURCE_SHA="$TAG_SOURCE_SHA"
