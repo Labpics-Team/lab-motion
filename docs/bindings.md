@@ -29,10 +29,10 @@ export function bindProgressMotion(fill: HTMLElement, label: HTMLElement) {
 const motion = bindProgressMotion(fill, label);
 motion.update({ progress: 0.25, active: true });
 motion.update({ progress: 0.5, active: true });
-// Обновится только fill; анимация label продолжится.
-
-motion.destroy();
 ```
+
+Второй вызов обновит только `fill`. Анимация `label` продолжится.
+При удалении компонента вызовите `motion.destroy()`.
 
 Типы целей выводятся из первой функции. Имена исполнителей должны совпадать
 с именами ролей: опечатку или пропущенную роль обнаружит TypeScript.
