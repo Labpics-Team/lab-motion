@@ -64,9 +64,9 @@ SLSA statement с точным source SHA и workflow.
 
 ## Публикация
 
-Запуск выполняется вручную из `main` с входом `version=X.Y.Z`. Push тега релиз
-не запускает: workflow всегда загружается из защищённого `main`, а не из
-произвольного Git-ref. Workflow:
+Запустите `Release` из `main`, оставив `version` пустым: версия берётся из
+`package.json` выбранного коммита. Укажите `version` только для повтора прежнего
+выпуска. Push тега не запускает выпуск. Workflow:
 
 1. проверяет соответствие тега, `package.json` и changelog;
 2. без OIDC выполняет audit, cycle-check, обе typecheck-конфигурации, build,
@@ -114,12 +114,7 @@ setup/install/build: workflow не пересобирает, не перепод
 
 ## Проверка результата
 
-После выпуска проверить:
-
-```bash
-npm view @labpics/motion version
-npm view @labpics/motion dist.integrity
-```
-
-На странице версии npm должен отображаться provenance. Затем пакет устанавливается
-в чистый consumer fixture, где импортируются публичные точки входа.
+Шаг **Verify registry provenance statement and signatures** устанавливает точную
+версию из npm в чистый каталог и проверяет её подписи. **GitHub Release**
+завершается после этой проверки. Это подтверждение опубликованного пакета,
+а не обновления приложений, которые от него зависят.
