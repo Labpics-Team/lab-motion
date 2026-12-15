@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { expect, test } from './fixtures/harness';
 
 test('running native seek keeps the same effects, pose, and finished lifecycle', async ({ page }) => {
@@ -36,6 +37,39 @@ test('running native seek keeps the same effects, pose, and finished lifecycle',
   expect(result.outcome).toEqual({ status: 'finished' });
   expect(result.remaining).toBe(0);
   expect(result.final).toBe(true);
+});
+
+test('backward seek paints the new position and opacity on every row', async ({ page }) => {
+  const { PNG } = createRequire(import.meta.url)('pngjs');
+  const run = await page.evaluateHandle(async () => {
+    const { animate } = await import('/browser/.artifacts/motion-root.js');
+    const strip = document.createElement('div');
+    strip.style.cssText = 'position:fixed;inset:0;background:black';
+    strip.innerHTML = '<div style="background:red;width:16px;height:4px"></div>'.repeat(100);
+    document.body.append(strip);
+    // Keep playback live. At 0.1 px/s even the test timeout allows only 3 px of drift.
+    const playback = animate([...strip.children], { x: [0, 100], opacity: [0, 1] }, { duration: 1_000_000, ease: 'linear' });
+    await Promise.all(document.getAnimations().map(effect => effect.ready));
+    return playback;
+  });
+  const clip = { x: 0, y: 0, width: 116, height: 400 };
+  try {
+    for (const [x, empty] of [[80, 20], [20, 80]] as const) {
+      await run.evaluate((playback, x) => playback.seek(playback.duration * x / 100), x);
+      const { data, width, height } = PNG.sync.read(await page.screenshot({ clip, scale: 'css', animations: 'allow' }));
+      expect([width, height]).toEqual([clip.width, clip.height]);
+      const missed = [];
+      for (let y = 2; y < height; y += 4) {
+        const red = (start: number): number => data[(y * width + start + 8) * 4];
+        const bar = red(x), background = red(empty);
+        if (!(Math.abs(bar - 255 * x / 100) < 10 && background === 0)) missed.push({ y, bar, background });
+      }
+      expect(missed, `painted rows after seek to ${x}%`).toEqual([]);
+    }
+  } finally {
+    await run.evaluate(playback => playback.stop());
+    await run.dispose();
+  }
 });
 
 test('seek while play and rate changes are pending preserves the owned effect and rate', async ({ page }) => {
