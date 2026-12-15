@@ -28,7 +28,7 @@ pnpm add @labpics/motion
 ## Разработка
 
 [Как выполняется анимация](docs/architecture.md) ·
-[Как измерить размер и производительность](docs/benchmark.md)
+[Методика измерений и команда `pnpm size`](docs/benchmark.md)
 
 [Участие в проекте](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md) ·
 [Найти и запустить тест](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md#найти-и-запустить-проверку).
