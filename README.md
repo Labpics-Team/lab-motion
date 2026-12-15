@@ -30,8 +30,7 @@ pnpm add @labpics/motion
 [Как выполняется анимация](docs/architecture.md) ·
 [Методика измерений и команда `pnpm size`](docs/benchmark.md)
 
-[Участие в проекте](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md) ·
-[Найти и запустить тест](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md#найти-и-запустить-проверку).
+[Запустить проект и тесты](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md#запустить-проект) ·
 [Сообщить об уязвимости](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md).
 
 MIT. Labpics.
