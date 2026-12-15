@@ -184,9 +184,11 @@ export class Run implements Playback {
     const failures: unknown[] = [];
     engine?._operation(true);
     try {
-      attemptAll(groups, group => group._control(
-        [...group._tracks.values()], action, time, this,
-      ), failures);
+      // Как и у кадра, у команды одни часы: запись стилей не сдвигает соседние каналы.
+      let now: number | undefined;
+      attemptAll(groups, group => {
+        now = group._control([...group._tracks.values()], action, time, this, now);
+      }, failures);
     } finally { engine?._operation(false); }
     try { engine?._flush(); } catch (error) { failures.push(error); }
     rethrow(failures, 'Ошибки управления');
@@ -382,19 +384,19 @@ class Surface {
       } catch (error) { this._fail(error); }
     }, fail);
   }
-  _control(selected: readonly Track[], action: ControlAction, time: number, owner?: Run): void {
+  _control(selected: readonly Track[], action: ControlAction, time: number, owner?: Run, now?: number): number | undefined {
     const owns = (track: Track): boolean => !!track._owner && this._tracks.get(track._program._key) === track &&
       (owner === undefined || track._owner === owner);
     // Пока команда ждала, траектория могла перейти к другому вызову.
-    if (!selected.some(owns)) return;
+    if (!selected.some(owns)) return now;
     if (this._busy) {
       // Управление из пользовательского callback принимается после текущей операции.
       this._engine._after(() => this._control(selected, action, time, owner));
-      return;
+      return now;
     }
     try {
-      this._sync();
-      if (!selected.some(owns)) return;
+      now = this._sync(now);
+      if (!selected.some(owns)) return now;
       if (typeof action === 'function') {
         action(this, selected.filter(owns));
       } else {
@@ -432,6 +434,7 @@ class Surface {
       }
       this._reconcile();
       this._engine._flush();
+      return now;
     } catch (error) { this._fail(error); throw error; }
   }
   _paint(): void {
