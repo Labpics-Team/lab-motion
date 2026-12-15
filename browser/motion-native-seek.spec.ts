@@ -81,11 +81,22 @@ test('seek while play and rate changes are pending preserves the owned effect an
     const effect = el.getAnimations()[0]!;
     try {
       effect.updatePlaybackRate(2);
+      const issued = document.timeline.currentTime;
       run.seek(250);
+      const sought = Number(effect.currentTime);
       await effect.ready;
-      return { same: el.getAnimations()[0] === effect, rate: effect.playbackRate, time: Number(effect.currentTime) };
+      // The document clock may advance before ready resolves.
+      const now = document.timeline.currentTime;
+      if (typeof issued !== 'number' || typeof now !== 'number') throw new Error('Expected an active document timeline');
+      return {
+        same: el.getAnimations()[0] === effect, rate: effect.playbackRate, state: effect.playState,
+        sought, elapsed: now - issued, time: Number(effect.currentTime),
+      };
     } finally { run.stop(); el.remove(); }
   });
   expect(result.same).toBe(true); expect(result.rate).toBe(1);
-  expect(result.time).toBeGreaterThanOrEqual(249); expect(result.time).toBeLessThan(350);
+  expect(result.state).toBe('running');
+  expect(Math.abs(result.sought - 250)).toBeLessThanOrEqual(1);
+  expect(result.time).toBeGreaterThanOrEqual(249);
+  expect(result.time).toBeLessThanOrEqual(251 + result.elapsed);
 });
