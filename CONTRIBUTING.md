@@ -21,7 +21,13 @@ pnpm exec vitest run test/spring-ode-oracle.test.ts
 pnpm exec playwright test --project=chromium
 ```
 
-Браузерным тестам нужен собранный `dist`. Проверкам команд workflow нужен
+Браузерным сценариям нужен собранный `dist` (`pnpm build`) и браузер нужного
+проекта (`pnpm exec playwright install webkit`, если упал WebKit). Для отдельного
+падения из CI скопируйте строку `Run locally` из журнала и выполните её из корня
+репозитория в Bash. Если сбой зависит от соседних сценариев, повторите исходную
+команду всей доли из того же журнала.
+
+Проверкам команд workflow нужен
 Bash 4.1 или новее; в Windows используется Git for Windows, явный путь —
 `GIT_BASH_PATH`. Полный состав CI задают [workflows](.github/workflows/ci.yml).
 
