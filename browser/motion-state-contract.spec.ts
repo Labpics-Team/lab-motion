@@ -1,3 +1,4 @@
+import { deepStrictEqual } from 'node:assert';
 import { expect, test } from './fixtures/harness';
 
 // Решение x'' + 20x' + 100(x − target) = 0 не использует солвер пакета.
@@ -9,9 +10,9 @@ function criticalPosition(from: number, to: number, velocity: number, seconds: n
 // Бюджет компиляции 1/400 прогресса, ×2 на реконструкцию и 0.1px на matrix().
 const reconstructionBudget = (amplitude: number): number => 2 * amplitude / 400 + 0.1;
 
-for (const firstMs of [40, 120, 260]) {
-  for (const tweenMs of [40, 160, 280]) {
-    test(`независимый контракт native→JS→native: ${firstMs}/${tweenMs} мс`, async ({ page }) => {
+test('Native and JS handoffs preserve position, velocity and ownership', async ({ page }) => {
+  for (const firstMs of [40, 120, 260]) for (const tweenMs of [40, 160, 280]) {
+    await test.step(`Spring ${firstMs} ms → tween ${tweenMs} ms → spring`, async () => {
       const result = await page.evaluate(async ({ firstMs, tweenMs }) => {
         const { animate } = await import('/dist/animate/index.js');
         const el = document.createElement('div');
@@ -75,7 +76,6 @@ for (const firstMs of [40, 120, 260]) {
         });
 
         // Терминальные владельцы и уже поставленные callbacks не воскресают.
-        const beforeStale = read();
         const ownedState = () => ({
           x: read(),
           inlineStyle: el.getAttribute('style'),
@@ -113,11 +113,8 @@ for (const firstMs of [40, 120, 260]) {
           timer.callback();
           observeStale();
         }
-        const afterStale = read();
-        const sameEffect = el.getAnimations().length === 1 && el.getAnimations()[0] === finalEffect;
         last.cancel();
         counts.push(el.getAnimations().length);
-        const cancelled = read();
         const ownedAfterCancel = ownedState();
         const cancelledStates: ReturnType<typeof ownedState>[] = [];
         for (const callback of [...callbacks]) {
@@ -128,12 +125,11 @@ for (const firstMs of [40, 120, 260]) {
           timer.callback();
           cancelledStates.push(ownedState());
         }
-        const afterCancel = read();
         await Promise.all([first.finished, middle.finished, last.finished]);
         el.remove();
         return {
           beforeMain, mainImmediate, mainStart, mainEnd, nativeImmediate, nativeStart, samples,
-          counts, completed, beforeStale, afterStale, sameEffect, cancelled, afterCancel,
+          counts, completed,
           staleStates, cancelledStates, effectCreations, ownedBeforeStale, ownedAfterCancel,
         };
       }, { firstMs, tweenMs });
@@ -168,20 +164,15 @@ for (const firstMs of [40, 120, 260]) {
         }
       }
       expect(result.counts).toEqual([1, 0, 1, 0]);
-      expect(result.sameEffect).toBe(true);
+      expect(result.ownedBeforeStale.effects.map(effect => effect.sameEffect)).toEqual([true]);
       expect(result.effectCreations).toBe(2);
       expect(result.ownedBeforeStale.timers).toEqual([1, 0]);
       expect(result.ownedAfterCancel.timers).toEqual([1, 1]);
       expect(result.staleStates.length).toBeGreaterThanOrEqual(6);
-      for (const state of result.staleStates) {
-        expect(state).toEqual(result.ownedBeforeStale);
-      }
-      for (const state of result.cancelledStates) {
-        expect(state).toEqual(result.ownedAfterCancel);
-      }
-      expect(result.afterStale).toBe(result.beforeStale);
-      expect(result.afterCancel).toBe(result.cancelled);
+      for (const state of result.staleStates) deepStrictEqual(state, result.ownedBeforeStale);
+      expect(result.cancelledStates.length).toBeGreaterThanOrEqual(2);
+      for (const state of result.cancelledStates) deepStrictEqual(state, result.ownedAfterCancel);
       expect(result.completed).toBe(0);
     });
   }
-}
+});
