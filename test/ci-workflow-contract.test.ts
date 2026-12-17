@@ -430,7 +430,11 @@ function assertPackConsumer(item: Step, floor: boolean, count: number, code = 0,
     const wrongFloor = floor && version !== minimumNode;
     expect(actual.status, actual.stderr).toBe(wrongFloor || count !== 1 ? 1 : code);
     const expected = floor ? [['--version']] : [];
-    if (!wrongFloor && count === 1) expected.push(['scripts/pack-smoke.mjs', 'node-floor-artifact/0.tgz']);
+    if (!wrongFloor && count === 1) {
+      const archive = 'node-floor-artifact/0.tgz';
+      if (!floor) expected.push(['scripts/pack-compat.mjs', archive]);
+      if (floor || code === 0) expected.push(['scripts/pack-smoke.mjs', archive]);
+    }
     expect(toolCalls(trace)).toEqual(expected);
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }
@@ -518,7 +522,7 @@ function assertNativeGraph(files: Map<string, string>) {
   expect(actionlint.env?.ACTIONLINT_ARCHIVE_SHA256).toMatch(/^[a-f0-9]{64}$/);
   if (playwrightPackage.scripts['typecheck:native']) command(verify, 'pnpm typecheck:native');
   expect(playwrightPackage.scripts['check:static']).toMatch(/(?:^| && )pnpm typecheck:browser(?: && |$)/);
-  for (const line of ['pnpm size', 'pnpm pack:compat', 'pnpm acceptance:compiler']) {
+  for (const line of ['pnpm size', 'pnpm acceptance:compiler']) {
     before(verify, build, command(verify, line));
   }
   const consumers = verify.steps!.filter(item => item.run?.includes('node scripts/pack-smoke.mjs'));

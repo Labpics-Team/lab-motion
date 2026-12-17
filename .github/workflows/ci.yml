@@ -112,9 +112,6 @@ jobs:
       - name: Check bundle size limits
         run: pnpm size
 
-      - name: Consumer compatibility
-        run: pnpm pack:compat
-
       # Приёмка компиляторного среза (#208): реальный Vite-build fixture'а с
       # плагином и без — доказывает элиминацию solver/parser/compiler из бандла
       # потребителя и строго меньший вес. dist уже собран шагом Build выше.
@@ -128,13 +125,14 @@ jobs:
           mkdir node-floor-artifact
           pnpm pack --pack-destination node-floor-artifact
 
-      - name: Test the package on the build version of Node.js
+      - name: Test consumer compatibility and installed package on build Node.js
         shell: bash
         run: |
           shopt -s nullglob
           archives=(node-floor-artifact/*.tgz)
           [[ ${#archives[@]} -eq 1 ]] \
             || { echo "::error::ожидался ровно один tgz, найдено: ${#archives[@]}"; exit 1; }
+          node scripts/pack-compat.mjs "${archives[0]}"
           node scripts/pack-smoke.mjs "${archives[0]}"
 
       - name: Set up the oldest supported Node.js version
