@@ -172,12 +172,6 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Install browser conformance engines
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
-
-      - name: Browser conformance
-        run: pnpm test:browser:all
-
       - name: Factual documentation drift
         run: node scripts/check-docs-facts.mjs
 
@@ -200,6 +194,14 @@ jobs:
           [[ ${#archives[@]} -eq 1 ]] \
             || { echo "::error::ожидался ровно один tgz, найдено: ${#archives[@]}"; exit 1; }
           echo "tarball_name=$(basename "${archives[0]}")" >> "$GITHUB_OUTPUT"
+
+      - name: Install browser conformance engines
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+
+      - name: Browser conformance
+        env:
+          LAB_MOTION_TARBALL: ${{ github.workspace }}/release-artifact/${{ steps.pack.outputs.tarball_name }}
+        run: pnpm test:browser:all
 
       - name: Pack smoke on release candidate
         env:
