@@ -236,7 +236,11 @@ function targetCrossingMs(): number {
   throw new Error('target crossing отсутствует');
 }
 
-function waapiUnit(getBatch: () => SurfaceBatch): WaapiUnit {
+function waapiUnit(
+  getBatch: () => SurfaceBatch,
+  setProperty: WaapiTarget['style']['setProperty'] = () => {},
+  onDone: (natural: boolean) => void = () => {},
+): WaapiUnit {
   const record: GroupRecord = {
     _owner: undefined,
     _transition: false,
@@ -248,7 +252,7 @@ function waapiUnit(getBatch: () => SurfaceBatch): WaapiUnit {
     _v0: 0, _value: 0, _velocity: 0,
   }];
   const el: WaapiTarget = {
-    style: { getPropertyValue: () => '', setProperty() {} },
+    style: { getPropertyValue: () => '', setProperty },
     animate: () => ({ currentTime: 0, cancel() {} }),
   };
   const unit = new WaapiUnit({
@@ -263,7 +267,7 @@ function waapiUnit(getBatch: () => SurfaceBatch): WaapiUnit {
     _now: () => 0,
     _setTimer: () => () => {},
     _getBatch: getBatch,
-    _onDone() {},
+    _onDone: onDone,
     _artifact: HANDOFF_ARTIFACT,
   });
   record._owner = unit;
@@ -417,34 +421,41 @@ describe('SurfaceBatch: потолок подписок', () => {
     expect((batch as unknown as { _units: unknown[] })._units).toHaveLength(0);
   });
 
-  it('WAAPI-wrapper остаётся paused/retryable вместе с откатившимся live delegate', () => {
+  it('сбой подписки оставляет выбранную позу; следующий play продолжает движение', () => {
     const hostError = new Error('host update subscribe failed');
     let reenter = (): void => {};
     const host = reentrantSubscribeHarness(hostError, () => reenter());
     const batch = new SurfaceBatch(host.frame);
-    const wrapper = waapiUnit(() => batch);
+    const completions: boolean[] = [];
+    let x = 0;
+    const wrapper = waapiUnit(() => batch, (_key, value) => {
+      x = Number.parseFloat(value.match(/translateX\(([^)]+)\)/)?.[1] ?? '0');
+    }, natural => completions.push(natural));
     wrapper.pause();
     wrapper.seek(targetCrossingMs());
-    const delegate = (wrapper as unknown as { _delegate: MainUnit })._delegate;
+    const held = x;
+    expect(held).toBeCloseTo(100, 4);
+    expect(host.subscriptions).toEqual({ update: 0, render: 0 });
     reenter = () => wrapper.play();
 
     let thrown: unknown;
-    try {
-      mainUnit(batch, 'failed-outer');
-    } catch (error) {
-      thrown = error;
-    }
-
+    try { mainUnit(batch, 'failed-outer'); } catch (error) { thrown = error; }
     expect(thrown).toBe(hostError);
-    expect((wrapper as unknown as { _paused: boolean })._paused).toBe(true);
-    expect((delegate as unknown as { _paused: boolean })._paused).toBe(true);
-    expect((batch as unknown as { _active: number })._active).toBe(0);
-    expect((batch as unknown as { _units: unknown[] })._units).toEqual([delegate]);
     expect(host.subscriptions).toEqual({ update: 1, render: 0 });
+    host.tick(0);
+    host.tick(16);
+    expect(x).toBe(held);
+    expect(completions).toEqual([]);
 
     wrapper.play();
     expect(host.subscriptions).toEqual({ update: 2, render: 1 });
+    host.tick(32);
+    expect(x).toBe(held);
+    host.tick(48);
+    expect(x).toBeGreaterThan(held);
     wrapper.cancel();
+    expect(completions).toEqual([false]);
+    expect(host.removals).toEqual({ update: 1, render: 1 });
     expect((batch as unknown as { _units: unknown[] })._units).toHaveLength(0);
   });
 
