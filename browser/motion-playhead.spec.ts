@@ -145,3 +145,51 @@ test('общая JS-перемотка не раздвигает элемент�
   }
   expect(result.held).toBeDefined();
 });
+
+test('The visible pose survives zero speed and resumes on the same native effect', async ({ page }) => {
+  const cases = await page.evaluate(async () => {
+    const { animate, playhead } = await import('/browser/.artifacts/motion-root.js');
+    const frame = () => new Promise(requestAnimationFrame);
+    const results = [];
+    for (const mixed of [false, true]) {
+      const element = document.createElement('div');
+      element.style.cssText = 'width:80px;height:24px;will-change:transform';
+      document.body.append(element);
+      const properties: import('../src/motion/types.js').MotionProperties = mixed ? { x: [0, 400], width: [80, 400] } : { x: [0, 400] };
+      const run = playhead(animate(element, properties, { duration: 4000, ease: 'linear' }));
+      const pose = () => {
+        const css = getComputedStyle(element);
+        return { x: new DOMMatrixReadOnly(css.transform).m41, width: parseFloat(css.width) };
+      };
+      try {
+        run.pause(); run.seek(1300); run.play();
+        const effect = element.getAnimations()[0];
+        if (!effect) throw new Error('Expected browser-owned transform');
+        await effect.ready; await frame();
+        const before = pose();
+        run.timeScale = 0;
+        const immediate = pose();
+        await frame(); const first = pose();
+        await frame(); const held = pose();
+        const sameWhileHeld = element.getAnimations()[0] === effect;
+        run.timeScale = 0.5;
+        await effect.ready; await frame(); await frame();
+        results.push({ mixed, before, immediate, first, held, resumed: pose(), sameWhileHeld,
+          sameAfterResume: element.getAnimations()[0] === effect });
+      } finally { run.stop(); element.remove(); }
+    }
+    return results;
+  });
+  for (const { mixed, before, immediate, first, held, resumed, sameWhileHeld, sameAfterResume } of cases) {
+    expect(before.x).toBeGreaterThan(100); // A plausible-looking reset to the first pose is not a hold.
+    expect(Math.abs(immediate.x - before.x)).toBeLessThan(1.25);
+    for (const sample of [first, held]) expect(Math.abs(sample.x - immediate.x)).toBeLessThan(1.25);
+    expect(Math.abs(held.x - first.x)).toBeLessThan(0.125);
+    expect(resumed.x).toBeGreaterThan(held.x);
+    if (mixed) {
+      expect(Math.abs(held.width - immediate.width)).toBeLessThan(0.125);
+      expect(resumed.width).toBeGreaterThan(held.width);
+    }
+    expect(sameWhileHeld && sameAfterResume).toBe(true);
+  }
+});
