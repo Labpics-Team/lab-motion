@@ -75,25 +75,33 @@ test('новый reverse не принимает поздний finished пре�
   expect(result.outcome).toEqual({ status: 'stopped' }); expect(result.remaining).toBe(0);
 });
 
-test('native → JS reverse достигает начала без зависимости от browser finished', async ({ page }) => {
-  const result = await page.evaluate(async () => {
+test('Reverse continues from the native pose and reaches the start in JS', async ({ page }) => {
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(60_000);
+  const runs = await page.evaluateHandle(async () => {
     const { animate, playhead } = await import('/browser/.artifacts/motion-root.js');
-    for (const start of [100, 100.00000000000001, .001, 999.999]) {
-      for (let iteration = 0; iteration < 4; iteration++) {
-        const el = document.createElement('div'); document.body.append(el);
-        const run = playhead(animate(el, { x: [0, 100] }, { duration: 1000 }));
-        try {
-          run.seek(start); run.reverse();
-          if (el.getAnimations().length) throw Error('Обратный ход не передан JS');
-          const outcome = await run.finished;
-          if (outcome.status !== 'finished' || run.time !== 0 || new DOMMatrixReadOnly(getComputedStyle(el).transform).m41 !== 0)
-            throw Error('Нарушена конечная фаза');
-        } finally { run.stop(); el.remove(); }
-      }
-    }
-    return true;
+    return [100, 100.00000000000001, .001, 999.999].map(start => {
+      const el = document.body.appendChild(document.createElement('div'));
+      const run = playhead(animate(el, { x: [0, 100] }, { duration: 1000, ease: 'linear' }));
+      if (el.getAnimations().length !== 1) throw Error('Expected native playback');
+      run.seek(start);
+      run.reverse();
+      const x = () => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41;
+      let status: string | undefined;
+      void run.finished.then(result => { status = result.status; });
+      return { start, x, from: x(), effects: el.getAnimations().length, end: () => [status, run.time, x()] };
+    });
   });
-  expect(result).toBe(true);
+  await page.clock.runFor(16);
+  const first = await runs.evaluate(rows => rows.map(({ start, from, x, effects }) => ({ start, from, x: x(), effects })));
+  for (const { start, from, x, effects } of first) {
+    expect(effects).toBe(0);
+    expect(from, `handoff at ${start} ms`).toBeCloseTo(start / 10, 1);
+    expect(x, `reverse from ${start} ms`).toBeCloseTo(Math.max(0, start - 16) / 10, 1);
+  }
+  await page.clock.fastForward(1000);
+  const end = await runs.evaluate(rows => rows.map(row => row.end()));
+  for (const result of end) expect(result).toEqual(['finished', 0, 0]);
 });
 
 test('reduced-motion завершён до поздних transport-команд', async ({ page }) => {
