@@ -381,6 +381,7 @@ const sync = () => observer.update({
   viewportLength: innerHeight,
 });
 window.addEventListener('scroll', sync, { passive: true });
+window.addEventListener('resize', sync);
 sync();
 ```
 
