@@ -510,9 +510,7 @@ export class Runtime {
     if (!groups) { groups = Object.create(null) as Record<string, Surface>; this._surfaces.set(element, groups); }
     const name = isTransform(key) ? 'transform' : key;
     // Allocation is now pure: clock is captured before registry lookup.
-    const group = groups[name] ??= prepared ?? new Surface(this, element, name, now);
-    group._refresh();
-    return group;
+    return groups[name] ??= prepared ?? new Surface(this, element, name, now);
   }
   private _resolveValue(element: Element, key: string, value: MotionScalar): MotionScalar {
     if (!isVariable(value)) return value;
@@ -541,7 +539,10 @@ export class Runtime {
         for (let j = 0; j < props.length; j++) {
           const property = props[j]!;
           const group = this._surface(element, property._key, now ??= number(this._host.now(), 'clock'));
-          if (!synced.has(group)) { synced.add(group); if (group._tracks.length) group._sync(now); }
+          if (!synced.has(group)) {
+            group._refresh(); synced.add(group);
+            if (group._tracks.length) group._sync(now);
+          }
           // Первый элемент уже содержит по одному Program на каждое свойство.
           // Явная литеральная траектория не зависит от элемента; состояние Track остаётся отдельным.
           if (i && property._authored && property._literal && !clock._stagger) {
@@ -567,6 +568,7 @@ export class Runtime {
     try {
       for (const draft of drafts) {
         const group = this._surface(draft._group._element, draft._program._key, now ??= number(this._host.now(), 'clock'), draft._group);
+        group._refresh();
         const existing = group._track(draft._program._key);
         const equal = !draft._reduced && existing && !existing._reduced && draft._program._identity && existing._program._identity &&
           draft._program._identity.every((v, i) => Object.is(v, existing._program._identity![i]));
