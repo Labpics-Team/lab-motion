@@ -261,22 +261,22 @@ export class WaapiUnit implements GroupOwner {
       this._transaction(() => this._delegate!.seek(tMs));
       return;
     }
-    const wasPaused = this._paused;
     this._snapshotAt(Math.max(0, tMs));
+    if (this._paused) {
+      // Ползунок меняет позу на той же кривой; пере-сев нужен лишь при play().
+      this._transaction(() => this._holdInline());
+      return;
+    }
     const artifact = this._tryReseedFromSnapshot();
     if (!artifact) {
-      this._handoffToLive(wasPaused);
+      this._handoffToLive(false);
       return;
     }
     this._transaction(() => {
-      // Paused effect уже снят, но hold всё равно предшествует любому cleanup:
-      // hostile style не должен терминализировать wrapper реентрантно.
-      if (wasPaused) this._holdInline();
       this._clearTimer();
       this._cancelAnim();
-      if (!wasPaused) this._emit(0, artifact);
+      this._emit(0, artifact);
     });
-    if (wasPaused) return;
     this._commit();
   }
 
@@ -388,7 +388,7 @@ export class WaapiUnit implements GroupOwner {
 
   /** Нативный currentTime побеждает drifted JS clock, но не требует layout. */
   private _syncSnapshot(): void {
-    this._snapshotAt(this._elapsed(false), this._startDelay);
+    if (!this._paused) this._snapshotAt(this._elapsed(false), this._startDelay);
   }
 
   /** Native local time, затем injected clock; -1 = pre-start/unavailable. */
