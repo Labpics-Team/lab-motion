@@ -15,12 +15,12 @@ for (const native of [false, true]) it(`repeating a resolved goal keeps its trac
   const h = harness(native);
   const options = { spring: { mass: 1, stiffness: 183.91, damping: 25 } };
   const prior = h.runtime.animate(h.element, { x: 300 }, options) as Run;
-  const track = [...prior._tracks][0]!;
+  const track = [...prior._tracks()][0]!;
   prior.pause(); prior.seek(prior.duration * .375);
   const pose = h.x(), writes = h.writes.length, before = work.grids;
   const same = h.runtime.animate(h.element, { x: 300 }, options) as Run;
   try {
-    expect([...same._tracks][0]).toBe(track);
+    expect([...same._tracks()][0]).toBe(track);
     expect(work.grids).toBe(before);
     expect(h.x()).toBe(pose);
     expect(h.writes).toHaveLength(writes);
@@ -36,7 +36,7 @@ it('a prepared same-goal fallback materializes if another goal intervenes', asyn
   const options = { spring: { mass: 1, stiffness: 184.93, damping: 27 } };
   const donor = h.runtime.animate(h.element, { x: 320 }, options) as Run;
   donor.seek(donor.duration * .4);
-  const captured = [...donor._tracks][0]!, from = captured._value[0]!, v = captured._velocity[0]!;
+  const captured = [...donor._tracks()][0]!, from = captured._value[0]!, v = captured._velocity[0]!;
   const before = work.grids;
   const drafts = h.runtime._draft(h.element, properties({ x: 320 }), timing(options));
   expect(work.grids).toBe(before);
@@ -44,8 +44,8 @@ it('a prepared same-goal fallback materializes if another goal intervenes', asyn
   const beforeAccept = work.grids;
   const run = h.runtime._execute(drafts) as Run;
   try {
-    expect([...run._tracks][0]).not.toBe(captured);
-    const seg = [...run._tracks][0]!._program._segments[0]!;
+    expect([...run._tracks()][0]).not.toBe(captured);
+    const seg = [...run._tracks()][0]!._program._segments[0]!;
     expect(seg._from).toEqual([from]); expect(seg._velocity).toEqual([v]);
     expect(seg._artifact?.[1]).toBeInstanceOf(Float64Array);
     expect(work.grids - beforeAccept).toBe(1);
@@ -62,14 +62,14 @@ it('moving same-goal adoption never constructs discarded cold spring grids', asy
   });
   const options = { spring: { mass: 1, stiffness: 179.317, damping: 26 } };
   const prior = h.runtime.animate(targets.map(t => t.element), { width: 800 }, options) as Run;
-  const old = [...prior._tracks];
+  const old = [...prior._tracks()];
   prior.seek(prior.duration * .125);
   expect(old.every(t => t._velocity[0]! !== 0)).toBe(true);
   const before = work.grids, snapshots = targets.map(t => t.values.get('width'));
   const next = h.runtime.animate(targets.map(t => t.element), { width: 800 }, options) as Run;
   try {
     expect(work.grids).toBe(before);
-    expect([...next._tracks]).toEqual(old);
+    expect([...next._tracks()]).toEqual(old);
     expect(targets.map(t => t.values.get('width'))).toEqual(snapshots);
     expect(await prior.finished).toEqual({ status: 'stopped' });
     expect(next.duration).toBe(prior.duration);
@@ -86,7 +86,7 @@ it('accepted sequence prepares all needed stop buffers before any playback frame
   const before = work.grids;
   const run = h.runtime.sequence([[h.element, { x: 100 }, first], [h.element, { x: 200 }, second]]) as Run;
   try {
-    const path = [...run._tracks][0]!._program;
+    const path = [...run._tracks()][0]!._program;
     expect(path._segments.every(s => s._artifact?.[1] instanceof Float64Array)).toBe(true);
     expect(work.grids - before).toBe(2);
     run.seek(path._segments[1]!._at + 20);

@@ -16,7 +16,7 @@ for (const native of [false, true]) it(`внешний transform обновля�
   const h = harness(native); h.runtime.animate(h.element, { x: 100 }, options).finish();
   h.values.set('transform', 'translateX(20px)');
   const run = h.runtime.animate(h.element, { x: 100 }, options);
-  try { run.seek(500); expect(h.x()).toBe(60); }
+  try { run.seek(500); expect(h.pose('x')).toBe(60); }
   finally { run.stop(); }
 });
 
@@ -46,4 +46,15 @@ it('неподдержанный transform явно отказывает без 
   try { run.seek(500); expect(h.x()).toBe(60); run.finish(); expect(await run.finished).toEqual({ status: 'finished' }); }
   finally { run.stop(); }
   expect(h.updates.size + h.renders.size).toBe(0);
+});
+
+for (const native of [false, true]) it('a completed scalar surface reads the current CSS on reuse, native=' + native, () => {
+  const h = harness(native);
+  h.runtime.animate(h.element, { opacity: [.1, .9] }, options).finish();
+  h.values.set('opacity', '.3');
+  const next = h.runtime.animate(h.element, { opacity: .7 }, options);
+  try {
+    next.seek(500);
+    expect(h.pose('opacity')).toBeCloseTo(.5);
+  } finally { next.stop(); }
 });
