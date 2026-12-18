@@ -24,12 +24,13 @@ export function playhead(playback: Playback): MotionPlayback {
     time: { get(): number | undefined {
       let now: number | undefined, position: number | undefined;
       for (const track of run._tracks) {
-        now ??= number(track._group._engine._host.now(), 'clock');
         const group = track._group;
+        now ??= number(group._engine._host.now(), 'clock');
         const current = group._busy ? track._elapsed
-          : group._position(track, Math.max(0, now - group._stamp), group._native?.currentTime);
-        if (position !== undefined && position !== current) return undefined;
-        position = current;
+          : group._position(track, Math.max(0, group._clock(now) - group._stamp), group._native?.currentTime);
+        // Один микросекундный шаг округления WAAPI не означает разные фазы.
+        position ??= current;
+        if (Math.abs(position - current) > 0.001) return undefined;
       }
       return position ?? lastTime;
     } },
@@ -61,7 +62,12 @@ function applyRate(group: Parameters<ControlOperation>[0], tracks: Parameters<Co
       typeof effect.updatePlaybackRate === 'function') {
     group._lock(true);
     try {
-      effect.updatePlaybackRate(requested);
+      // Нулевую скорость фиксируем синхронно: WebKit иначе может вернуться к началу.
+      if (requested) effect.updatePlaybackRate(requested);
+      else {
+        effect.playbackRate = 0;
+        effect.currentTime = tracks[0]!._elapsed;
+      }
       for (const track of tracks) {
         track._rate = rate ?? -track._rate;
         group._sample(track);

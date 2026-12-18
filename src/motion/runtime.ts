@@ -13,22 +13,18 @@ export interface RuntimeHost {
   supports(easing: string): boolean;
 }
 // Один браузерный ответ: повторный native-start не разбирает ту же CSS-кривую.
-let cachedHost: typeof CSS | undefined;
-let cachedCheck: typeof CSS.supports | undefined;
-let cachedEasing: string | undefined;
-let cachedResult = false;
+let cachedSupport: [typeof CSS, typeof CSS.supports, string, boolean] | undefined;
 function supports(easing: string): boolean {
   if (typeof CSS === 'undefined') return false;
   const host = CSS, check = host.supports;
-  if (host !== cachedHost || check !== cachedCheck || easing !== cachedEasing) {
-    const result: boolean = Reflect.apply(check, host, ['animation-timing-function', easing]);
-    cachedHost = host; cachedCheck = check; cachedEasing = easing; cachedResult = result;
-  }
-  return cachedResult;
+  if (cachedSupport?.[0] === host && cachedSupport[1] === check && cachedSupport[2] === easing) return cachedSupport[3];
+  const result: boolean = Reflect.apply(check, host, ['animation-timing-function', easing]);
+  cachedSupport = [host, check, easing, result];
+  return result;
 }
 const defaultHost: RuntimeHost = {
   frame,
-  now: () => typeof performance === 'undefined' ? Date.now() : performance.now(),
+  now: () => globalThis.performance?.now() ?? Date.now(),
   reduced: () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
   styles: element => typeof getComputedStyle === 'function' && 'ownerDocument' in element ? getComputedStyle(element) : (element as HTMLElement).style,
   supports,
@@ -38,10 +34,10 @@ export function targets(input: MotionTarget, root?: ParentNode): Element[] {
     ? (root ?? (typeof document === 'undefined' ? undefined : document))?.querySelectorAll(input)
     : input;
   if (selected === undefined) failMotion('Селектор: нет DOM');
+  if (!selected || typeof selected !== 'object') failMotion('Нужен Element/список');
   const result = new Set<Element>();
-  if (selected && typeof selected === 'object' && 'style' in selected) result.add(selected as Element);
+  if ('style' in selected) result.add(selected as Element);
   else {
-    if (!selected || typeof selected !== 'object') failMotion('Нужен Element/список');
     if (Symbol.iterator in selected) {
       let count = 0;
       for (const item of selected as Iterable<Element>) {
@@ -109,7 +105,9 @@ interface Track extends Draft {
 }
 
 function coordinates(track: Track, at: 0 | 1 | 2): readonly number[] {
-  return at === 0 ? track._value : at === 1 ? track._program._segments[0]!._from : track._program._segments[0]!._to;
+  if (!at) return track._value;
+  const segment = track._program._segments[0]!;
+  return at === 1 ? segment._from : segment._to;
 }
 
 function moving(track: Track): boolean { return !track._paused && track._rate !== 0; }
@@ -204,7 +202,6 @@ export class Run implements Playback {
 
 class Surface {
   readonly _tracks: Map<string, Track> = new Map();
-  private _rest: Point | undefined;
   private _transforms: Record<string, number> = {};
   _stamp: number;
   _busy = false;
@@ -212,7 +209,7 @@ class Surface {
   private _written: string | undefined;
   private _token: Promise<Animation> | undefined;
   constructor(readonly _engine: Runtime, readonly _element: Element, readonly _key: string, stamp: number) {
-    this._stamp = stamp;
+    this._stamp = this._clock(stamp);
   }
   _lock(busy: boolean): void {
     if (this._busy === busy) return;
@@ -220,20 +217,15 @@ class Surface {
     this._engine._operation(busy);
   }
   _refresh(): void {
-    if (this._tracks.size || this._written === (this._element as HTMLElement).style.getPropertyValue(this._key)) return;
-    if (this._key === 'transform') this._transforms = initialTransforms(this._engine._host.styles(this._element));
-    this._rest = undefined;
+    if (this._key === 'transform' && !this._tracks.size && this._written !== (this._element as HTMLElement).style.getPropertyValue(this._key))
+      this._transforms = initialTransforms(this._engine._host.styles(this._element));
   }
   _read(key: string): Point & { readonly _velocity: readonly number[] } {
     const track = this._tracks.get(key);
     if (track) return { _coordinates: [...track._value], _unit: track._program._unit, _velocity: [...track._velocity] };
     if (isTransform(key)) return { _coordinates: [this._transforms[key] ?? TRANSFORMS[key]!], _unit: '', _velocity: zeroVelocity };
-    let initial = this._rest;
-    if (!initial) {
-      const text = this._engine._host.styles(this._element).getPropertyValue(key);
-      initial = point(key, key === 'opacity' ? text === '' ? 1 : number(Number(text), 'opacity') : text || 0);
-    }
-    return { ...initial, _velocity: zeroVelocity };
+    const text = this._engine._host.styles(this._element).getPropertyValue(key);
+    return { ...point(key, key === 'opacity' ? text ? number(+text, 'opacity') : 1 : text || 0), _velocity: zeroVelocity };
   }
   // Native currentTime уже находится на исходной шкале Program.
   _position(track: Track, delta: number, local: CSSNumberish | null | undefined): number {
@@ -243,13 +235,18 @@ class Surface {
       : track._elapsed + delta * track._rate;
     return Math.min(track._program._duration, Math.max(0, time));
   }
+  // JS-поза живёт на шкале документа; нативную фазу уже даёт сам effect.
+  _clock(now: number): number {
+    return this._native ? now : (this._element.ownerDocument?.timeline?.currentTime ?? now) as number;
+  }
   _sync(now?: number): number {
     if (this._busy) failMotion('easing: повторный вход');
     this._lock(true);
     try {
       now ??= number(this._engine._host.now(), 'clock');
-      const delta = Math.max(0, now - this._stamp), local = this._native?.currentTime;
-      this._stamp = Math.max(this._stamp, now);
+      const stamp = Math.max(this._stamp, this._clock(now));
+      const delta = stamp - this._stamp, local = this._native?.currentTime;
+      this._stamp = stamp;
       for (const track of this._tracks.values()) {
         track._elapsed = this._position(track, delta, local);
         this._sample(track);
@@ -279,14 +276,12 @@ class Surface {
       }
       return identity ? 'none' : transform(state, translationOnly);
     }
-    const track = this._tracks.values().next().value as Track | undefined;
-    if (!track) {
-      const held = this._rest!; return format(this._key, held._coordinates, held._unit);
-    }
-    return format(track._program._key, coordinates(track, at), track._program._unit);
+    const track = this._tracks.values().next().value!;
+    return format(this._key, coordinates(track, at), track._program._unit);
   }
   _render(): void {
     if (this._busy) failMotion('style: повторная запись');
+    if (this._key !== 'transform' && !this._tracks.size) return;
     this._lock(true);
     try {
       const text = this._text();
@@ -297,8 +292,10 @@ class Surface {
   }
   _detach(): void {
     const previous = this._native;
-    this._native = undefined; this._token = undefined;
+    this._native = this._token = undefined;
     if (previous) {
+      // При передаче в JS привязываем сохранённую позу к кадру документа.
+      this._stamp = this._clock(this._stamp);
       try { this._render(); }
       catch (error) {
         try { previous.cancel(); } catch { /* ошибка CSS-записи остаётся причиной */ }
@@ -318,7 +315,6 @@ class Surface {
     if (!owner) return;
     track._owner = undefined;
     if (this._tracks.get(track._program._key) === track) this._tracks.delete(track._program._key);
-    if (this._key !== 'transform') this._rest = { _coordinates: [...track._value], _unit: track._program._unit };
     if (isTransform(track._program._key)) this._transforms[track._program._key] = track._value[0]!;
     if (this._tracks.size === 0) {
       try { this._engine._idle(this); } catch (error) { failure ??= { _error: error }; }
@@ -329,7 +325,7 @@ class Surface {
     // Снимок полномочий делается до host.cancel: callback может принять successor.
     const owned = [...this._tracks.values()].map(track => [track, track._owner] as const);
     for (const [, owner] of owned) owner?._fault(error);
-    const native = this._native; this._native = undefined; this._token = undefined;
+    const native = this._native; this._native = this._token = undefined;
     try { native?.cancel(); } catch { /* исходное исключение остаётся причиной */ }
     for (const [track, owner] of owned) {
       if (owner && track._owner === owner) this._end(track, false, { _error: error });
@@ -354,23 +350,17 @@ class Surface {
       this._watch();
       // Новый effect ещё не передан потребителю; сначала скорость, затем точная поза.
       if (first._rate !== 1) effect.playbackRate = first._rate;
-      if (first._elapsed !== 0) effect.currentTime = first._elapsed;
+      const start = effect.timeline?.currentTime, elapsed = first._elapsed;
+      if (typeof start === 'number') effect.startTime = start - elapsed / first._rate;
+      else if (elapsed) effect.currentTime = elapsed;
       this._lock(false);
       this._engine._idle(this);
     } catch (error) { this._lock(false); this._fail(error); throw error; }
   }
   _watch(): void {
-    const effect = this._native!, finished = effect.finished;
-    if (this._token === finished) return;
-    const token = this._token = finished;
-    if (!finished || typeof finished.then !== 'function') failMotion('У Animation нет finished');
-    const fail = (error: unknown): void => {
-      if (this._token !== token || this._native !== effect) return;
-      if ((error as { name?: string })?.name !== 'AbortError') { this._fail(error); return; }
-      this._native = undefined; this._token = undefined;
-      for (const track of [...this._tracks.values()]) this._end(track, false);
-    };
-    void finished.then(() => {
+    const effect = this._native!, token = this._token = effect.finished;
+    if (typeof token?.then !== 'function') failMotion('У Animation нет finished');
+    void token.then(() => {
       if (this._token !== token || this._native !== effect) return;
       const completed = [...this._tracks.values()].map(track => [track, track._owner] as const);
       try {
@@ -382,7 +372,12 @@ class Surface {
         // Host cleanup может синхронно передать даже прежний Track новому Run.
         for (const [track, owner] of completed) if (track._owner === owner) this._end(track, true);
       } catch (error) { this._fail(error); }
-    }, fail);
+    }, (error: unknown) => {
+      if (this._token !== token || this._native !== effect) return;
+      if ((error as { name?: string })?.name !== 'AbortError') { this._fail(error); return; }
+      this._native = this._token = undefined;
+      for (const track of [...this._tracks.values()]) this._end(track, false);
+    });
   }
   _control(selected: readonly Track[], action: ControlAction, time: number, owner?: Run, now?: number): number | undefined {
     const owns = (track: Track): boolean => !!track._owner && this._tracks.get(track._program._key) === track &&
@@ -433,7 +428,6 @@ class Surface {
         }
       }
       this._reconcile();
-      this._engine._flush();
       return now;
     } catch (error) { this._fail(error); throw error; }
   }
@@ -483,11 +477,8 @@ export class Runtime {
   _flush(): void {
     if (this._pending.length === 0 || this._draining || this._operations) return;
     this._draining = true;
-    const failures: unknown[] = [];
-    try {
-      attemptAll(this._pending, action => action(), failures);
-    } finally { this._pending.length = 0; this._draining = false; }
-    rethrow(failures, 'Ошибки команд');
+    try { rethrow(attemptAll(this._pending, action => action()), 'Ошибки команд'); }
+    finally { this._pending.length = 0; this._draining = false; }
   }
   _wake(surface: Surface): void {
     this._active.add(surface);
@@ -521,8 +512,7 @@ export class Runtime {
   _idle(surface: Surface): void {
     this._active.delete(surface);
     const groups = this._surfaces.get(surface._element);
-    if (surface._tracks.size === 0 && surface._key !== 'transform' && groups?.[surface._key] === surface)
-      delete groups[surface._key];
+    if (surface._tracks.size === 0 && surface._key !== 'transform' && groups?.[surface._key] === surface) delete groups[surface._key];
     if (this._active.size !== 0) return;
     const update = this._offUpdate, render = this._offRender;
     this._offUpdate = this._offRender = undefined; this._prepared = [];

@@ -35,6 +35,8 @@ test('mixed native/main сохраняет позицию при speed, pause и
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
   await page.evaluate(async () => {
     const { animate, playhead } = await import('/browser/.artifacts/motion-root.js');
+    // This fixture advances time with Playwright, not with the browser compositor.
+    Object.defineProperty(document.timeline, 'currentTime', { get: () => performance.now(), configurable: true });
     const el = document.createElement('div'); el.style.width = '100px'; document.body.append(el);
     const run = playhead(animate(el, { x: [0, 100], width: [100, 200] }, { duration: 1000 }));
     run.seek(400); run.timeScale = 2;
