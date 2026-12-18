@@ -19,11 +19,11 @@ export function playhead(playback: Playback): MotionPlayback {
   if (!Object.isExtensible(run) || ['time', 'timeScale', 'reverse'].some(key => key in run))
     failMotion('playhead: свойства контролов недоступны');
   let lastTime: number | undefined = run.duration === 0 ? 0 : undefined;
-  let lastRate: number | undefined = run._tracks.size ? 1 : undefined;
+  let lastRate: number | undefined = run._groups.size ? 1 : undefined;
   Object.defineProperties(run, {
     time: { get(): number | undefined {
       let now: number | undefined, position: number | undefined;
-      for (const track of run._tracks) {
+      for (const track of run._tracks()) {
         now ??= number(track._group._engine._host.now(), 'clock');
         const group = track._group;
         const current = group._busy ? track._elapsed
@@ -36,13 +36,13 @@ export function playhead(playback: Playback): MotionPlayback {
     timeScale: {
       get(): number | undefined {
         let rate: number | undefined;
-        for (const track of run._tracks) {
+        for (const track of run._tracks()) {
           if (rate !== undefined && rate !== track._rate) return undefined;
           rate = track._rate;
         }
         return rate ?? lastRate;
       },
-      set(value: number) { if (run._tracks.size) run._apply(rateCommand(number(value, 'timeScale'))); },
+      set(value: number) { if (run._groups.size) run._apply(rateCommand(number(value, 'timeScale'))); },
     },
     reverse: { value(): void { run._apply(reverseRate); } },
   });
@@ -57,7 +57,7 @@ function rateCommand(rate: number): ControlOperation {
 }
 function applyRate(group: Parameters<ControlOperation>[0], tracks: Parameters<ControlOperation>[1], rate?: number): void {
   const requested = rate ?? -tracks[0]!._rate, effect = group._native;
-  if (requested >= 0 && effect && tracks.length === group._tracks.size &&
+  if (requested >= 0 && effect && tracks.length === group._tracks.length &&
       typeof effect.updatePlaybackRate === 'function') {
     group._lock(true);
     try {

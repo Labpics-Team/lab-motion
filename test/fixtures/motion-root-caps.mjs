@@ -160,7 +160,7 @@ for (const count of [LIMIT - 1, LIMIT, LIMIT + 1]) add(`segments/${count}`, asyn
   const p = element(), input = steps(count, p);
   if (count > LIMIT) {
     assert.throws(() => api.sequence(input.list), api.MotionError);
-    assert.ok(p.counts.style > 0); assert.ok(p.counts.reads > 0);
+    assert.ok(p.counts.style > 0); assert.equal(p.counts.reads, 0);
     assert.equal(p.counts.writes, 0); assert.equal(p.counts.native, 0); assert.equal(frames.size, 0);
   } else {
     await terminal(api.sequence(input.list)); assert.equal(Number(p.css.get('opacity')), 1); assert.equal(Number(p.css.get('--tail')), 1); assert.ok(p.counts.writes > 0);
@@ -170,13 +170,13 @@ for (const count of [LIMIT - 1, LIMIT, LIMIT + 1]) add(`segments/${count}`, asyn
 add('segments/hostile-second-property', () => {
   const p = element(), sentinel = new GetterProbeError('segments'), input = steps(LIMIT + 1, p, () => { throw sentinel; });
   assert.throws(() => api.sequence(input.list), e => e === sentinel);
-  assert.ok(p.counts.reads > 0); assert.equal(p.counts.writes, 0); assert.equal(p.counts.native, 0); assert.equal(frames.size, 0);
+  assert.ok(p.counts.style > 0); assert.equal(p.counts.reads, 0); assert.equal(p.counts.writes, 0); assert.equal(p.counts.native, 0); assert.equal(frames.size, 0);
   return { exactSentinel: true, host: p.counts, stage: 'first-draft-allowed' };
 });
 add('segments/reentry-overflow', () => neighbor(start => {
   const p = element(), input = steps(LIMIT + 1, p, start);
   assert.throws(() => api.sequence(input.list), api.MotionError);
-  assert.ok(p.counts.reads > 0); assert.equal(p.counts.writes, 0); assert.equal(p.counts.native, 0);
+  assert.ok(p.counts.style > 0); assert.equal(p.counts.reads, 0); assert.equal(p.counts.writes, 0); assert.equal(p.counts.native, 0);
   return { ...input.counts(), host: p.counts };
 }));
 cases.push(
@@ -192,7 +192,7 @@ cases.push(
         } else {
           run = api.animate(probes.map(p => p.target), { opacity: data }, { duration: 0, ease: 'linear' });
           assert.deepEqual(await run.finished, { status: 'finished' }); assert.equal(run.state, 'finished');
-          for (const p of probes) { assert.equal(Number(p.css.get('opacity')), 1); assert.ok(p.counts.reads > 0); assert.ok(p.counts.writes > 0); }
+          for (const p of probes) { assert.equal(Number(p.css.get('opacity')), 1); assert.equal(p.counts.reads, 0); assert.ok(p.counts.writes > 0); }
           assert.equal(frames.size, 0);
         }
         return { targets, values: count, product, counts: probes.map(p => p.counts) };

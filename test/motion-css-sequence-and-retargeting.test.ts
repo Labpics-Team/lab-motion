@@ -43,7 +43,7 @@ for (const native of [false, true]) it(`повторная цель сохран
   try {
     expect(await first.finished).toEqual({ status: 'stopped' }); expect(second.state).toBe('paused');
     h.step(20); expect(h.x()).toBe(25); second.play(); expect(second.state).toBe('running');
-    second.seek(75); expect(h.x()).toBe(75); second.finish(); expect(await second.finished).toEqual({ status: 'finished' });
+    second.seek(75); expect(h.pose('x')).toBe(75); second.finish(); expect(await second.finished).toEqual({ status: 'finished' });
   } finally { first.stop(); second.stop(); }
 });
 

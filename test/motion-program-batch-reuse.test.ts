@@ -120,7 +120,7 @@ it('retains distinct Tracks, buffers and independent successor controllers', asy
   const a = harness(), b = harness();
   const drafts = a.runtime._draft([a.element, b.element], properties({ x: 100 }), timing(options));
   const previous = a.runtime._execute(drafts) as Run;
-  const tracks = [...previous._tracks];
+  const tracks = [...previous._tracks()];
   expect(tracks).toHaveLength(2);
   expect(tracks[0]).not.toBe(tracks[1]);
   expect(tracks[0]!._value).not.toBe(tracks[1]!._value);

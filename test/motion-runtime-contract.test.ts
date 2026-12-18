@@ -6,8 +6,8 @@ describe('единый runtime: временной контракт', () => {
     const h = harness(native);
     const a = h.runtime.animate(h.element, { x: 100, opacity: 1 }, { duration: 1000, ease: 'linear' });
     a.seek(250);
-    expect(h.x()).toBe(25);
-    a.pause(); a.seek(500); expect(a.state).toBe('paused'); expect(h.x()).toBe(50);
+    expect(h.pose('x')).toBe(25);
+    a.pause(); expect(h.x()).toBe(25); a.seek(500); expect(a.state).toBe('paused'); expect(h.x()).toBe(50);
     a.play(); expect(a.state).toBe('running');
     a.stop(); expect(await a.finished).toEqual({ status: 'stopped' });
     const writes = h.writes.length;
@@ -59,6 +59,27 @@ describe('единый runtime: временной контракт', () => {
     x.finish(); h.effects.at(-1)!.currentTime = 1000; h.effects.at(-1)!.complete();
     expect(await a.finished).toEqual({ status: 'stopped' });
     expect(await x.finished).toEqual({ status: 'finished' });
+  });
+
+  it('seeking a wholly owned JS trajectory does not evaluate the discarded phase', async () => {
+    const h = harness();
+    let minimum = 0;
+    const run = h.runtime.animate(h.element, { x: [0, 100], opacity: [0, 1] }, {
+      duration: 1000, ease(progress) {
+        if (progress < minimum) throw Error('discarded phase');
+        return progress;
+      },
+    });
+    h.step(100);
+    minimum = .5;
+    run.seek(750);
+    expect(h.x()).toBe(75);
+    expect(h.pose('opacity')).toBe(.75);
+    h.step(200);
+    expect(h.x()).toBe(85);
+    expect(h.pose('opacity')).toBe(.85);
+    run.finish();
+    expect(await run.finished).toEqual({ status: 'finished' });
   });
 
   it('массивы проигрываются каждый раз и не теряют промежуточные точки', async () => {
