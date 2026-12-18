@@ -11,7 +11,7 @@ it('sequence publishes a completed first segment before its following gap', asyn
   const samples: Array<{ key: string; value: number[]; velocity: number[] }> = [];
   const ownership = vi.spyOn(Run.prototype, '_own').mockImplementation(function (this: Run, track, reduced) {
     expect(track._owner).toBeUndefined();
-    expect(track._group._tracks.has(track._program._key)).toBe(false);
+    expect(track._group._tracks.includes(track)).toBe(false);
     expect(track._program._duration).toBe(1200);
     expect(track._program._segments[0]!._end).toBe(0);
     expect(track._program._segments[1]!._at).toBe(200);
@@ -45,7 +45,7 @@ it('sequence publishes a completed first segment before its following gap', asyn
     expect(h.effects).toHaveLength(0);
     expect(h.updates.size + h.renders.size).toBe(0);
     for (const [track] of ownership.mock.calls) {
-      expect(track._owner).toBeUndefined(); expect(track._group._tracks.size).toBe(0);
+      expect(track._owner).toBeUndefined(); expect(track._group._tracks.length).toBe(0);
     }
   } finally { run?.stop(); ownership.mockRestore(); }
 });
@@ -77,7 +77,7 @@ it('sequence clears live velocity at a completed segment and its following gap',
       run.seek(time);
       expect(h.x()).toBe(40); expect(h.values.get('color')).toBe('rgba(255,255,255,1)');
       for (const track of tracks) {
-        expect(track._group._tracks.get(track._program._key)).toBe(track);
+        expect(track._group._track(track._program._key)).toBe(track);
         expect(track._owner).toBe(run);
         for (let i = 0; i < track._velocity.length; i++) expect(track._velocity[i]).toBe(0);
       }
@@ -89,7 +89,7 @@ it('sequence clears live velocity at a completed segment and its following gap',
     expect(h.effects).toHaveLength(0);
     expect(h.updates.size + h.renders.size).toBe(0);
     for (const track of tracks) {
-      expect(track._owner).toBeUndefined(); expect(track._group._tracks.size).toBe(0);
+      expect(track._owner).toBeUndefined(); expect(track._group._tracks.length).toBe(0);
     }
   } finally { run?.stop(); ownership.mockRestore(); }
 });
@@ -130,7 +130,7 @@ for (const native of [false, true]) {
             expect(h.x()).toBe(20); expect(h.values.get('color')).toBe('rgba(0,0,0,1)');
           }
           run.seek(mode === 'delayed' ? 700 : 500);
-          expect(h.x()).toBe(60);
+          expect(h.pose('x')).toBe(60);
           const rgba = h.values.get('color')!.slice(5, -1).split(',').map(Number);
           for (let i = 0; i < 3; i++) expect(rgba[i]).toBeCloseTo(255 / Math.sqrt(2), 8);
           expect(rgba[3]).toBe(1);
@@ -142,7 +142,7 @@ for (const native of [false, true]) {
         expect(h.effects.every(effect => effect.cancelled)).toBe(true);
         expect(h.updates.size + h.renders.size).toBe(0);
         for (const [track] of ownership.mock.calls) {
-          expect(track._owner).toBeUndefined(); expect(track._group._tracks.size).toBe(0);
+          expect(track._owner).toBeUndefined(); expect(track._group._tracks.length).toBe(0);
         }
       } finally { run?.stop(); ownership.mockRestore(); }
     });
@@ -166,16 +166,17 @@ for (const native of [false, true]) {
       first = h.runtime.animate(h.element, { x: 100 }, options);
       first.seek(100);
       const previous = ownership.mock.calls[0]![0];
-      const value = previous._value[0]!, velocity = previous._velocity[0]!;
-      expect(velocity).toBeGreaterThan(0);
       const stopped = first.finished;
       successor = h.runtime.animate(h.element, { x: 200 }, options);
+      const value = previous._value[0]!, velocity = previous._velocity[0]!;
+      expect(value).toBeCloseTo(100 * (1 - 2 / Math.E), 0);
+      expect(velocity).toBeGreaterThan(0);
       expect(samples).toHaveLength(2);
       expect(samples[1]!.value).toBeCloseTo(value, 8);
       expect(samples[1]!.velocity).toBeCloseTo(velocity, 8);
       expect(h.x()).toBeCloseTo(value, 8);
       expect(await stopped).toEqual({ status: 'stopped' });
-      successor.seek(1); expect(h.x()).toBeGreaterThan(value);
+      successor.seek(1); successor.pause(); expect(h.x()).toBeGreaterThan(value);
       const finished = successor.finished;
       successor.finish();
       expect(await finished).toEqual({ status: 'finished' });
@@ -183,7 +184,7 @@ for (const native of [false, true]) {
       expect(h.effects.every(effect => effect.cancelled)).toBe(true);
       expect(h.updates.size + h.renders.size).toBe(0);
       for (const [track] of ownership.mock.calls) {
-        expect(track._owner).toBeUndefined(); expect(track._group._tracks.size).toBe(0);
+        expect(track._owner).toBeUndefined(); expect(track._group._tracks.length).toBe(0);
       }
     } finally { first?.stop(); successor?.stop(); ownership.mockRestore(); }
   });

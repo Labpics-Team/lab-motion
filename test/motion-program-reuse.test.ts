@@ -6,9 +6,9 @@ const linear = { duration: 1000, ease: 'linear' } as const;
 type Track = { _value: number[]; _velocity: number[] };
 function track(h: ReturnType<typeof harness>, element: Element, key: string): Track {
   const registry = (h.runtime as unknown as {
-    _surfaces: WeakMap<Element, Record<string, { _tracks: Map<string, Track> }>>;
+    _surfaces: WeakMap<Element, Record<string, { _track(key: string): Track | undefined }>>;
   })._surfaces;
-  return registry.get(element)![key === 'x' ? 'transform' : key]!._tracks.get(key)!;
+  return registry.get(element)![key === 'x' ? 'transform' : key]!._track(key)!;
 }
 
 it('группа не связывает состояние и полномочия отдельных целей', async () => {
