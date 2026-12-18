@@ -517,6 +517,8 @@ function assertNativeGraph(files: Map<string, string>) {
   // Условия допуска проверены выше; подготовка и сама кампания без пропусков.
   const mutation = { ...ci.jobs.mutation!, if: undefined };
   for (const job of [verify, tests, mutation]) preparation(job);
+  const packageCheckout = verify.steps!.find(item => item.uses?.startsWith('actions/checkout@'));
+  expect(packageCheckout?.with?.['fetch-depth']).toBe(0);
   const build = command(verify, 'pnpm build');
   runtime(verify, build);
   before(verify, command(verify, 'pnpm check:static'), build);
@@ -745,6 +747,15 @@ describe('CI: подготовка и полнота проверок', () => {
     else if (mutation === 'echo') target.run = 'echo pnpm typecheck:native';
     else if (mutation === 'if') target.if = false;
     else target['continue-on-error'] = true;
+    files.set(packageWorkflowFile, stringify(npm));
+    expect(() => assertNativeGraph(files)).toThrow();
+  });
+
+  it('requires full git history for npm documentation provenance', () => {
+    const files = sources();
+    const npm = packageWorkflow(files);
+    const checkout = npm.jobs.verify!.steps!.find(item => item.uses?.startsWith('actions/checkout@'))!;
+    checkout.with!['fetch-depth'] = 1;
     files.set(packageWorkflowFile, stringify(npm));
     expect(() => assertNativeGraph(files)).toThrow();
   });
