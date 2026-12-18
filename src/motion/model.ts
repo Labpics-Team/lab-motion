@@ -19,9 +19,10 @@ const standard: (t: number) => number = /* @__PURE__ */ cubicBezierUnchecked(...
 const standardCss = `cubic-bezier(${STANDARD_EASING_COORDS.join(',')})`;
 
 export function number(value: unknown, name: string, minimum: number = -Infinity): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum)
+  const finite = value as number;
+  if (!Number.isFinite(finite) || finite < minimum)
     failMotion(`${name}: нужно конечное число${minimum === -Infinity ? '' : ` не меньше ${minimum}`}`);
-  return value;
+  return finite;
 }
 export function record(value: unknown, name: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) failMotion(`${name}: нужен объект`);

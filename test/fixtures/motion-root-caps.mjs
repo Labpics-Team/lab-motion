@@ -150,7 +150,7 @@ add('list/length-reentry-overflow', () => neighbor(start => {
   assert.throws(() => api.sequence(list.data), api.MotionError);
   assert.deepEqual(list.counts(), { lengthReads: 1, firstIndexReads: 0 }); assert.deepEqual(p.counts, { style: 0, reads: 0, writes: 0, native: 0 }); return list.counts();
 }));
-// Два distinct channels:50000+49999/50000/50001 segments, без quadratic same-key merge.
+// Два численных канала с заданной начальной позой: проверка лимита не читает CSS.
 function steps(count, p, hook) {
   const second = values(count - 50000 + 1); let reads = 0;
   const props = { get ['--tail']() { reads++; hook?.(); return second; } };
@@ -160,7 +160,7 @@ for (const count of [LIMIT - 1, LIMIT, LIMIT + 1]) add(`segments/${count}`, asyn
   const p = element(), input = steps(count, p);
   if (count > LIMIT) {
     assert.throws(() => api.sequence(input.list), api.MotionError);
-    assert.ok(p.counts.style > 0); assert.ok(p.counts.reads > 0);
+    assert.ok(p.counts.style > 0); assert.equal(p.counts.reads, 0);
     assert.equal(p.counts.writes, 0); assert.equal(p.counts.native, 0); assert.equal(frames.size, 0);
   } else {
     await terminal(api.sequence(input.list)); assert.equal(Number(p.css.get('opacity')), 1); assert.equal(Number(p.css.get('--tail')), 1); assert.ok(p.counts.writes > 0);
@@ -170,13 +170,13 @@ for (const count of [LIMIT - 1, LIMIT, LIMIT + 1]) add(`segments/${count}`, asyn
 add('segments/hostile-second-property', () => {
   const p = element(), sentinel = new GetterProbeError('segments'), input = steps(LIMIT + 1, p, () => { throw sentinel; });
   assert.throws(() => api.sequence(input.list), e => e === sentinel);
-  assert.ok(p.counts.reads > 0); assert.equal(p.counts.writes, 0); assert.equal(p.counts.native, 0); assert.equal(frames.size, 0);
+  assert.equal(p.counts.reads, 0); assert.equal(p.counts.writes, 0); assert.equal(p.counts.native, 0); assert.equal(frames.size, 0);
   return { exactSentinel: true, host: p.counts, stage: 'first-draft-allowed' };
 });
 add('segments/reentry-overflow', () => neighbor(start => {
   const p = element(), input = steps(LIMIT + 1, p, start);
   assert.throws(() => api.sequence(input.list), api.MotionError);
-  assert.ok(p.counts.reads > 0); assert.equal(p.counts.writes, 0); assert.equal(p.counts.native, 0);
+  assert.equal(p.counts.reads, 0); assert.equal(p.counts.writes, 0); assert.equal(p.counts.native, 0);
   return { ...input.counts(), host: p.counts };
 }));
 cases.push(
@@ -192,7 +192,7 @@ cases.push(
         } else {
           run = api.animate(probes.map(p => p.target), { opacity: data }, { duration: 0, ease: 'linear' });
           assert.deepEqual(await run.finished, { status: 'finished' }); assert.equal(run.state, 'finished');
-          for (const p of probes) { assert.equal(Number(p.css.get('opacity')), 1); assert.ok(p.counts.reads > 0); assert.ok(p.counts.writes > 0); }
+          for (const p of probes) { assert.equal(Number(p.css.get('opacity')), 1); assert.equal(p.counts.reads, 0); assert.ok(p.counts.writes > 0); }
           assert.equal(frames.size, 0);
         }
         return { targets, values: count, product, counts: probes.map(p => p.counts) };
