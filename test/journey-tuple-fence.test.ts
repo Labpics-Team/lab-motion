@@ -23,7 +23,7 @@ vi.mock('node:fs', async importOriginal => {
 afterEach(() => vi.unstubAllEnvs());
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
-it('default fence отклоняет coherent foreign HTTP tuple той же версии, сохраняя local healthy control', async () => {
+it('Проверка отклоняет согласованный чужой архив той же версии: в браузере или вместо кандидата выпуска', async () => {
   vi.stubEnv('LAB_MOTION_TARBALL', '');
   const root = resolve('.');
   mkdirSync(join(root, 'work'), { recursive: true });
@@ -66,6 +66,13 @@ it('default fence отклоняет coherent foreign HTTP tuple той же в�
       bytes = foreignBytes;
       await expect(verifyJourneyTuple(page, info)).rejects.toThrow();
       expect(globalSetup.reads).toBe(2);
+
+      // Даже согласованные браузер, HTTP и локальные артефакты не заменяют выбранный пакет выпуска.
+      globalSetup.archive = foreignBytes;
+      vi.stubEnv('LAB_MOTION_TARBALL', local.tarball);
+      await expect(verifyJourneyTuple(page, info)).rejects.toThrow();
+      vi.stubEnv('LAB_MOTION_TARBALL', foreign.tarball);
+      await verifyJourneyTuple(page, info);
     } finally { await client.dispose(); server.close(); await once(server, 'close'); }
   } finally { rmSync(work, { recursive: true, force: true }); }
 }, 120_000);

@@ -12,7 +12,7 @@ it('the prepared binding and its unpublished CSS surface become the live binding
   const surfaces = drafts.map(draft => draft._group);
   const run = h.runtime._execute(drafts) as Run;
   try {
-    const accepted = [...run._tracks];
+    const accepted = [...run._tracks()];
     for (let i = 0; i < drafts.length; i++) {
       const draft = drafts[i]!;
       expect(accepted[i]).toBe(draft);
@@ -37,12 +37,12 @@ it('publishing a prepared binding selects the currently registered surface after
   const retired = drafts[0]!._group;
   const intervening = h.runtime.animate(h.element, { width: 100 }, options) as Run;
   intervening.seek(250);
-  const live = [...intervening._tracks][0]!._group;
+  const live = [...intervening._tracks()][0]!._group;
   expect(live).not.toBe(retired);
   const run = h.runtime._execute(drafts) as Run;
   try {
-    expect([...run._tracks][0]).toBe(drafts[0]);
-    expect([...run._tracks][0]!._group).toBe(live);
+    expect([...run._tracks()][0]).toBe(drafts[0]);
+    expect([...run._tracks()][0]!._group).toBe(live);
     expect(await intervening.finished).toEqual({ status: 'stopped' });
     run.seek(500);
     expect(h.values.get('width')).toBe('100px');
@@ -60,7 +60,7 @@ it('batch startup captures one preparation and one publication time for every CS
   const run = h.runtime.animate(hosts.map(x => x.element), { width: 100, height: 200, x: 100 }, options) as Run;
   try {
     expect(reads).toBe(2);
-    expect(new Set([...run._tracks].map(track => track._group._stamp))).toEqual(new Set([2]));
+    expect(new Set([...run._tracks()].map(track => track._group._stamp))).toEqual(new Set([2]));
     run.seek(500);
     for (const target of hosts) {
       expect(target.values.get('width')).toBe('50px');

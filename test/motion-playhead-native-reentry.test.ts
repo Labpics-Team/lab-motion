@@ -18,7 +18,7 @@ it('отказ native rate не завершает нового владельц
   expect(successor).toBeDefined();
   expect(successor!.state).toBe('running');
   successor!.seek(500);
-  expect(h.x()).toBe(150);
+  expect(h.pose('x')).toBe(150);
   successor!.finish();
   expect(await successor!.finished).toEqual({ status: 'finished' });
   expect(h.updates.size + h.renders.size).toBe(0);
