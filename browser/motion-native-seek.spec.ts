@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { expect, test } from './fixtures/harness';
 
 test('running native seek keeps the same effects, pose, and finished lifecycle', async ({ page }) => {
@@ -38,6 +39,39 @@ test('running native seek keeps the same effects, pose, and finished lifecycle',
   expect(result.final).toBe(true);
 });
 
+test('backward seek paints the new position and opacity on every row', async ({ page }) => {
+  const { PNG } = createRequire(import.meta.url)('pngjs');
+  const run = await page.evaluateHandle(async () => {
+    const { animate } = await import('/browser/.artifacts/motion-root.js');
+    const strip = document.createElement('div');
+    strip.style.cssText = 'position:fixed;inset:0;background:black';
+    strip.innerHTML = '<div style="background:red;width:16px;height:4px"></div>'.repeat(100);
+    document.body.append(strip);
+    // Keep playback live. At 0.1 px/s even the test timeout allows only 3 px of drift.
+    const playback = animate([...strip.children], { x: [0, 100], opacity: [0, 1] }, { duration: 1_000_000, ease: 'linear' });
+    await Promise.all(document.getAnimations().map(effect => effect.ready));
+    return playback;
+  });
+  const clip = { x: 0, y: 0, width: 116, height: 400 };
+  try {
+    for (const [x, empty] of [[80, 20], [20, 80]] as const) {
+      await run.evaluate((playback, x) => playback.seek(playback.duration * x / 100), x);
+      const { data, width, height } = PNG.sync.read(await page.screenshot({ clip, scale: 'css', animations: 'allow' }));
+      expect([width, height]).toEqual([clip.width, clip.height]);
+      const missed = [];
+      for (let y = 2; y < height; y += 4) {
+        const red = (start: number): number => data[(y * width + start + 8) * 4];
+        const bar = red(x), background = red(empty);
+        if (!(Math.abs(bar - 255 * x / 100) < 10 && background === 0)) missed.push({ y, bar, background });
+      }
+      expect(missed, `painted rows after seek to ${x}%`).toEqual([]);
+    }
+  } finally {
+    await run.evaluate(playback => playback.stop());
+    await run.dispose();
+  }
+});
+
 test('seek while play and rate changes are pending preserves the owned effect and rate', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { animate } = await import('/browser/.artifacts/motion-root.js');
@@ -47,13 +81,24 @@ test('seek while play and rate changes are pending preserves the owned effect an
     const effect = el.getAnimations()[0]!;
     try {
       effect.updatePlaybackRate(2);
+      const issued = document.timeline.currentTime;
       run.seek(250);
+      const sought = Number(effect.currentTime);
       await effect.ready;
-      return { same: el.getAnimations()[0] === effect, rate: effect.playbackRate, time: Number(effect.currentTime) };
+      // The document clock may advance before ready resolves.
+      const now = document.timeline.currentTime;
+      if (typeof issued !== 'number' || typeof now !== 'number') throw new Error('Expected an active document timeline');
+      return {
+        same: el.getAnimations()[0] === effect, rate: effect.playbackRate, state: effect.playState,
+        sought, elapsed: now - issued, time: Number(effect.currentTime),
+      };
     } finally { run.stop(); el.remove(); }
   });
   expect(result.same).toBe(true); expect(result.rate).toBe(1);
-  expect(result.time).toBeGreaterThanOrEqual(249); expect(result.time).toBeLessThan(350);
+  expect(result.state).toBe('running');
+  expect(Math.abs(result.sought - 250)).toBeLessThanOrEqual(1);
+  expect(result.time).toBeGreaterThanOrEqual(249);
+  expect(result.time).toBeLessThanOrEqual(251 + result.elapsed);
 });
 
 test('rapid native seeks show the requested pose on the first frame across 100 elements', async ({ page }) => {
@@ -63,17 +108,30 @@ test('rapid native seeks show the requested pose on the first frame across 100 e
     root.innerHTML = '<div></div>'.repeat(100);
     document.body.append(root);
     const targets = [...root.children];
-    const run = playhead(animate(targets, { x: [20, 120], opacity: [.1, .9] }, { duration: 1000, delay: 100, ease: 'linear' }));
+    const duration = 4000, delay = 100, distance = 400;
+    const run = playhead(animate(targets, { x: [20, 20 + distance], opacity: [.1, .9] }, { duration, delay, ease: 'linear' }));
+    // Bracket the batch with two browser-native controls. The first is farther
+    // along than the last even if applying a seek to 100 elements takes time.
+    const reference = () => {
+      const el = root.appendChild(document.createElement('div'));
+      const opts = { duration, delay, fill: 'both' } as const;
+      const effects = [
+        el.animate([{ transform: 'translateX(20px)' }, { transform: 'translateX(' + (20 + distance) + 'px)' }], opts),
+        el.animate([{ opacity: .1 }, { opacity: .9 }], opts),
+      ];
+      return { el, effects, seek(t: number) { for (const effect of effects) effect.currentTime = t; } };
+    };
+    const leading = reference(), trailing = reference();
     const perTarget = targets.map(el => el.getAnimations());
     const effects = perTarget.flat();
     const frame = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
     const pose = (el: Element) => {
       const css = getComputedStyle(el);
-      return [new DOMMatrixReadOnly(css.transform).m41, Number(css.opacity) * 100];
+      return [new DOMMatrixReadOnly(css.transform).m41, Number(css.opacity) * distance];
     };
     const expectedPose = (time: number) => {
-      const p = Math.min(1, Math.max(0, (time - 100) / 1000));
-      return [20 + p * 100, 10 + p * 80];
+      const p = Math.min(1, Math.max(0, (time - delay) / duration));
+      return [20 + p * distance, (.1 + p * .8) * distance];
     };
     const error = (time: number) => {
       const expected = expectedPose(time);
@@ -84,32 +142,32 @@ test('rapid native seeks show the requested pose on the first frame across 100 e
     };
     const outside = (value: number, a: number, b: number) => Math.max(0, Math.min(a, b) - value, value - Math.max(a, b));
     try {
-      await Promise.all(effects.map(effect => effect.ready));
+      await Promise.all([...effects, ...leading.effects, ...trailing.effects].map(effect => effect.ready));
       const rows = [];
       for (const time of [50, 900, 200, 950, 125, 750]) {
         const issued = performance.now(), timeline = Number(document.timeline.currentTime);
-        run.seek(time);
+        leading.seek(time); run.seek(time); trailing.seek(time);
         const latest = () => time + Math.max(0, performance.now() - issued, Number(document.timeline.currentTime) - timeline);
         // First establish that every native effect received this command synchronously.
         const commandError = Math.max(...effects.map(effect => outside(Number(effect.currentTime), time, latest())));
         await frame();
         const current = targets.flatMap(el => el.getAnimations());
-        // CSS and WAAPI share a clock, but the browser can sample that clock
-        // at different instants during a long computed-style readback.
-        // Compare each property with its own native phase, not the timestamp
-        // of a different element, and separately bound the phase itself.
-        let phaseError = 0, poseError = 0;
+        // WebKit can paint a later pose while Animation.currentTime stays
+        // fixed for this callback. Compare CSS with CSS, then separately
+        // verify every underlying effect received the requested time.
+        let phaseError = 0, poseError = 0, referenceSpan = 0;
         for (const [i, el] of targets.entries()) {
           const native = perTarget[i]!;
           const before = native.map(effect => Number(effect.currentTime));
-          const values = pose(el);
+          const low = pose(trailing.el), values = pose(el), high = pose(leading.el);
           const after = native.map(effect => Number(effect.currentTime));
           for (let j = 0; j < values.length; j++) {
             phaseError = Math.max(phaseError, outside(before[j]!, time, latest()), outside(after[j]!, time, latest()));
-            poseError = Math.max(poseError, outside(values[j]!, expectedPose(before[j]!)[j]!, expectedPose(after[j]!)[j]!));
+            referenceSpan = Math.max(referenceSpan, Math.abs(high[j]! - low[j]!));
+            poseError = Math.max(poseError, outside(values[j]!, low[j]!, high[j]!));
           }
         }
-        rows.push({ error: poseError, phaseError, commandError, same: current.length === effects.length && current.every(effect => effects.includes(effect)) });
+        rows.push({ error: poseError, referenceSpan, phaseError, commandError, same: current.length === effects.length && current.every(effect => effects.includes(effect)) });
       }
       run.pause();
       const beforePause = targets.map(pose);
@@ -118,13 +176,14 @@ test('rapid native seeks show the requested pose on the first frame across 100 e
       run.seek(325);
       await frame();
       const scrubError = error(325), paused = run.state;
-      run.seek(1100);
+      run.seek(duration + delay);
       const outcome = await run.finished;
-      return { initial: effects.length, rows, pausedError, scrubError, paused, outcome, final: error(1100), remaining: targets.flatMap(el => el.getAnimations()).length };
-    } finally { run.stop(); root.remove(); }
+      return { initial: effects.length, rows, pausedError, scrubError, paused, outcome, final: error(duration + delay), remaining: targets.flatMap(el => el.getAnimations()).length };
+    } finally { run.stop(); for (const effect of [...leading.effects, ...trailing.effects]) effect.cancel(); root.remove(); }
   });
   expect(result.initial).toBe(200);
   for (const row of result.rows) {
+    expect(row.referenceSpan).toBeLessThan(1);
     expect(row.error).toBeLessThan(.5);
     expect(row.commandError).toBeLessThan(5);
     expect(row.phaseError).toBeLessThan(5);

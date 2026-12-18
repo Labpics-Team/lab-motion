@@ -22,7 +22,7 @@ export default defineConfig({
   // маскировать flaky-логику (её у детерминированных ассертов нет по построению).
   retries: isCI ? 2 : 0,
   workers: isCI ? 1 : undefined,
-  reporter: isCI ? [['github'], ['list']] : [['list']],
+  reporter: isCI ? [['github'], ['list'], ['./browser/fixtures/replay-reporter.ts']] : [['list']],
 
   use: {
     baseURL: BASE_URL,

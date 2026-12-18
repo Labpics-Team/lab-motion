@@ -123,13 +123,22 @@ function withCheckout<T>(ref: string, run: (workspace: string) => T): T {
 const taggedSourceSha = gitOutput(['rev-parse', `${supportedReplayTag}^{}`]);
 const mainSourceSha = gitOutput(['rev-parse', 'HEAD']);
 
-function executeResolve(scenario: ResolveScenario) {
+function executeResolve(scenario: ResolveScenario, {
+  inputVersion = releaseVersion,
+  tagSourceSha = taggedSourceSha,
+  manifestAvailable = true,
+} = {}) {
   const script = `
 GITHUB_OUTPUT=$(mktemp)
 trap 'rm -f "$GITHUB_OUTPUT"' EXIT
 export GITHUB_OUTPUT
 gh() {
   [[ "$1" == "api" ]] || return 90
+  if [[ "$2" == "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$GITHUB_SHA" ]]; then
+    [[ -z "$INPUT_VERSION" && "$MANIFEST_AVAILABLE" == "1" ]] || return 94
+    printf '%s\\n' "$MANIFEST_VERSION"
+    return 0
+  fi
   if [[ "$2" == "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$EXPECTED_TAG" ]]; then
     case "$GH_SCENARIO" in
       absent) return 0 ;;
@@ -171,8 +180,10 @@ cat "$GITHUB_OUTPUT"
         GITHUB_REPOSITORY: 'Labpics-Team/lab-motion',
         GITHUB_SHA: mainSourceSha,
         EXPECTED_TAG: releaseTag,
-        INPUT_VERSION: releaseVersion,
-        TAGGED_SOURCE_SHA: taggedSourceSha,
+        INPUT_VERSION: inputVersion,
+        TAGGED_SOURCE_SHA: tagSourceSha,
+        MANIFEST_VERSION: releaseVersion,
+        MANIFEST_AVAILABLE: manifestAvailable ? '1' : '0',
       },
     },
   );
@@ -323,14 +334,34 @@ describe('release workflow: граница тега и npm OIDC', () => {
     expect(resolve).not.toContain('2>/dev/null || true');
   });
 
-  it('первый release intent сохраняет текущую UTC-дату и HEAD main', () => {
-    const result = executeResolve('absent');
+  it('обычный выпуск берёт версию и SHA выбранного main без ввода', () => {
+    const result = executeResolve('absent', { inputVersion: '' });
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(outputs(result.stdout)).toMatchObject({
       release_tag: releaseTag,
       release_date: '2026-09-05',
       source_sha: mainSourceSha,
+      version: releaseVersion,
     });
+  });
+
+  it('пустой ввод повторяет выпуск только при теге на выбранном SHA', () => {
+    const current = executeResolve('direct', { inputVersion: '', tagSourceSha: mainSourceSha });
+    expect(current.status, current.stderr).toBe(0);
+    expect(outputs(current.stdout)).toMatchObject({
+      release_date: '--validate-stored-date', source_sha: mainSourceSha,
+    });
+    const older = executeResolve('direct', { inputVersion: '' });
+    expect(older.status).not.toBe(0);
+    expect(older.stdout).toContain('не к выбранному');
+    expect(outputs(older.stdout)).not.toHaveProperty('source_sha');
+  });
+
+  it('отказ чтения manifest не выбирает старый выпуск или текущую дату', () => {
+    const result = executeResolve('direct', { inputVersion: '', manifestAvailable: false });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toContain('не удалось прочитать версию package.json');
+    expect(outputs(result.stdout)).not.toHaveProperty('source_sha');
   });
 
   it.each(['direct', 'annotated'] as const)(

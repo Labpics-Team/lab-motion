@@ -110,3 +110,38 @@ test('reduced-motion завершён до поздних transport-команд
   });
   expect(result).toEqual({ state: 'finished', time: 0, duration: 0, x: 100, effects: 0 });
 });
+
+test('общая JS-перемотка не раздвигает элементы на следующем кадре', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { animate, playhead } = await import('/browser/.artifacts/motion-root.js');
+    const strip = document.createElement('div');
+    strip.innerHTML = '<div style="width:16px;height:4px;background:red"></div>'.repeat(100);
+    document.body.append(strip);
+    const targets = [...strip.children];
+    // Авторская кривая оставляет оба свойства на главном потоке.
+    const run = playhead(animate(targets, { x: [0, 1000], opacity: [0, 1] }, { duration: 10_000, ease: t => t }));
+    const pose = () => {
+      const { transform, opacity } = getComputedStyle(targets[0]!);
+      const aligned = targets.every(el => {
+        const css = getComputedStyle(el);
+        return css.transform === transform && css.opacity === opacity;
+      });
+      return { x: new DOMMatrixReadOnly(transform).m41, alpha: Number(opacity), aligned };
+    };
+    try {
+      run.seek(8000); run.seek(2500);
+      const time = run.time, immediate = pose();
+      await new Promise(requestAnimationFrame);
+      const next = pose();
+      run.pause();
+      return { time, immediate, next, paused: pose(), held: run.time };
+    } finally { run.stop(); strip.remove(); }
+  });
+  expect(result.immediate).toEqual({ x: 250, alpha: .25, aligned: true });
+  expect(result.time).toBeDefined();
+  for (const pose of [result.next, result.paused]) {
+    expect(pose.aligned).toBe(true);
+    expect(pose.x).toBeCloseTo(pose.alpha * 1000, 1);
+  }
+  expect(result.held).toBeDefined();
+});

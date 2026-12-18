@@ -109,3 +109,21 @@ it('renewed native finished promise cannot settle a rewound run', async () => {
   h.effects[1]!.complete();
   expect(await run.finished).toEqual({ status: 'finished' });
 });
+
+it('layout resumes from the seek instant, not after earlier native writes', () => {
+  const h = harness(true);
+  let clock = 0;
+  h.host.now = () => clock;
+  const run = h.runtime.animate(h.element, { x: [0, 1000], width: [0, 1000] },
+    { duration: 1000, ease: 'linear' });
+  const effect = h.effects[0]!, current = Object.getOwnPropertyDescriptor(effect, 'currentTime')!;
+  Object.defineProperty(effect, 'currentTime', { ...current, set(value) { clock += 8; current.set!.call(this, value); } });
+  clock = 100;
+  run.seek(500);
+  expect(h.pose('x')).toBe(500);
+  expect(h.values.get('width')).toBe('500px');
+  clock = 125;
+  h.step(clock);
+  expect(h.values.get('width')).toBe('525px');
+  run.stop();
+});

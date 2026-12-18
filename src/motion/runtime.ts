@@ -184,7 +184,11 @@ export class Run implements Playback {
     let failures: unknown[];
     engine._operation(true);
     try {
-      failures = attemptAll(this._groups, group => group._control(action, time, this));
+      // Один момент на всю команду, даже если предыдущая запись заняла кадр.
+      let now: number | undefined;
+      let shareStart: true | undefined;
+      if (action === 'seek') for (const group of this._groups) if (!group._native) { shareStart = true; break; }
+      failures = attemptAll(this._groups, group => { now = group._control(action, time, this, undefined, now, shareStart); });
     } finally { engine._operation(false); }
     try { engine._flush(); } catch (error) { failures.push(error); }
     rethrow(failures, 'Ошибки управления');
@@ -234,7 +238,7 @@ class Surface {
       : track._elapsed + delta * track._rate;
     return Math.min(track._program._duration, Math.max(0, time));
   }
-  _sync(now?: number, skipSample = false): number {
+  _sync(now?: number, skipSample?: boolean): number {
     if (this._busy) failMotion('easing: повторный вход');
     this._lock(true);
     try {
@@ -286,15 +290,14 @@ class Surface {
   }
   _detach(): void {
     const previous = this._native;
+    if (!previous) return;
     this._native = this._token = undefined;
-    if (previous) {
-      try { this._render(); }
-      catch (error) {
-        try { previous.cancel(); } catch { /* ошибка CSS-записи остаётся причиной */ }
-        throw error;
-      }
-      previous.cancel();
+    try { this._render(); }
+    catch (error) {
+      try { previous.cancel(); } catch { /* ошибка CSS-записи остаётся причиной */ }
+      throw error;
     }
+    previous.cancel();
   }
   _attach(track: Track): void {
     const previous = this._track(track._program._key);
@@ -366,33 +369,33 @@ class Surface {
     };
     void token.then(() => settle(true), error => settle(false, error));
   }
-  _control(action: ControlAction, time: number, owner?: Run, selected: readonly Track[] = this._tracks): void {
+  _control(action: ControlAction, time: number, owner?: Run, selected: readonly Track[] = this._tracks, now?: number, shareStart?: boolean): number | undefined {
     try {
       const effect = this._native;
-      if (action === 'seek' && effect && selected === this._tracks && !this._busy) {
+      const owns = (track: Track): boolean => owner ? track._owner === owner : !!track._owner;
+      const wholeSeek = action === 'seek' && !this._busy && selected === this._tracks && selected.every(owns);
+      if (wholeSeek && effect) {
         this._lock(true);
         try {
           const first = selected[0]!;
-          if (time < first._program._duration && selected.every(track => track._owner === owner) &&
+          if (time < first._program._duration &&
               effect.playState === 'running' && effect.finished === this._token && effect.playbackRate === first._rate) {
+            if (shareStart) now ??= number(this._engine._host.now(), 'clock');
             for (const track of selected) track._elapsed = time;
             if (effect.pending) effect.playbackRate = first._rate;
             effect.currentTime = time;
-            return;
+            return now;
           }
         } finally { this._lock(false); }
       }
-      const owns = (track: Track): boolean => !!track._owner &&
-        (owner === undefined || track._owner === owner);
+      if (!selected.some(owns)) return now;
       if (this._busy) {
-        if (selected.some(owns)) this._engine._after(() => this._control(action, time, owner, selected));
-        return;
+        this._engine._after(() => this._control(action, time, owner, selected));
+        return now;
       }
-      // Пока команда ждала, траектория могла перейти к другому вызову.
-      if (!selected.some(owns)) return;
       // A wholly owned JS seek overwrites the phase; only advance the clock.
-      this._sync(undefined, action === 'seek' && !effect && selected === this._tracks && selected.every(owns));
-      if (!selected.some(owns)) return;
+      now = this._sync(now, wholeSeek && !effect);
+      if (!selected.some(owns)) return now;
       if (typeof action === 'function') {
         action(this, selected.filter(owns));
       } else {
@@ -416,6 +419,7 @@ class Surface {
       }
       this._reconcile();
       this._engine._flush();
+      return now;
     } catch (error) { this._fail(error); throw error; }
   }
   _paint(): void {
