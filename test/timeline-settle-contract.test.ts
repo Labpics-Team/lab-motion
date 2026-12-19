@@ -173,3 +173,20 @@ describe('timeline settle-contract: endTime-overflow изолирован от �
     tl.cancel();
   });
 });
+
+it('external positions are reversible until the caller cancels', () => {
+  const values: number[] = [];
+  const tl = createTimeline({
+    clock: 'external',
+    labels: { middle: 1 },
+    segments: [{ from: 0, to: 80, duration: 2, onStep: (value) => values.push(value) }],
+  });
+  tl.seek(Infinity);
+  tl.seek('middle');
+  expect(tl.time).toBe(1);
+  tl.cancel();
+  tl.seek(0);
+  expect(values).toEqual([80, 40]);
+  expect(tl.time).toBe(1);
+  expect('play' in tl || 'then' in tl).toBe(false);
+});
