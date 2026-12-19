@@ -42,6 +42,7 @@ export function transform(values: Readonly<Record<string, number>>, translationO
 export interface Segment {
   readonly _at: number;
   readonly _end: number;
+  readonly _unit: string;
   readonly _from: readonly number[];
   readonly _to: readonly number[];
   readonly _velocity: readonly number[];
@@ -50,7 +51,6 @@ export interface Segment {
 }
 export interface Program {
   readonly _key: string;
-  readonly _unit: string;
   readonly _segments: readonly Segment[];
   readonly _duration: number;
   /** To-only identity, undefined for authored, null for composed timelines. */
@@ -78,7 +78,7 @@ function segment(from: Point, to: Point, velocity: readonly number[], timing: Ti
     length = artifact?.[2] ?? settleTimeUpperBound(timing._spring, velocity.reduce((max, v) => Math.max(max, Math.abs(v)), 0) / extent) * 1000;
   }
   if (!Number.isFinite(length) || length < 0 || !Number.isFinite(at + length) || length > 0 && at + length === at) failMotion('Непредставимая длительность');
-  return { _at: at, _end: at + length, _from: from._coordinates, _to: to._coordinates, _velocity: velocity, _timing: timing, _artifact: artifact };
+  return { _at: at, _end: at + length, _unit: from._unit, _from: from._coordinates, _to: to._coordinates, _velocity: velocity, _timing: timing, _artifact: artifact };
 }
 
 export function program(key: string, from: Point, values: readonly MotionScalar[], authored: boolean, timing: Timing, initialVelocity: readonly number[], offset = 0): Program {
@@ -100,12 +100,13 @@ export function program(key: string, from: Point, values: readonly MotionScalar[
   const last = _segments.at(-1)!;
   const _identity = authored ? undefined : [from._unit, ...last._to, timing._spring?.mass, timing._spring?.stiffness, timing._spring?.damping,
     timing._duration, timing._cssEase ?? timing._ease, timing._delay + offset];
-  return { _key: key, _unit: from._unit, _segments, _duration: last._end, _identity };
+  return { _key: key, _segments, _duration: last._end, _identity };
 }
 
 export function nativeEase(path: Program): string | undefined {
-  if (path._identity === null || path._segments.length !== 1 || path._unit === 'color') return;
+  if (path._identity === null || path._segments.length !== 1) return;
   const first = path._segments[0]!;
+  if (first._unit === 'color') return;
   if (path._key === 'opacity' && !(Math.min(first._from[0]!, first._to[0]!) >= 0 && Math.max(first._from[0]!, first._to[0]!) <= 1)) return;
   return first._timing._spring ? materialize(first)?.[0] : first._timing._cssEase;
 }
@@ -123,7 +124,7 @@ export const zeroVelocity: readonly number[] = [];
 
 const basis: MutableSpringBasis = { _value: 0, _valueV0: 0, _velocity: 0, _velocityV0: 0 };
 const springSample = { value: 0, velocity: 0 };
-export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1): void {
+export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1): string {
   const _segments = program._segments;
   // Terminal time selects the final segment through the same endpoint path.
   let end = _segments.length, at = time >= program._duration ? end - 1 : 0;
@@ -136,7 +137,7 @@ export function sample(program: Program, time: number, value: number[], velocity
   const _elapsed = Math.max(0, time - segment._at), duration = segment._end - segment._at;
   if (time >= segment._end) {
     for (let i = 0; i < segment._to.length; i++) { value[i] = segment._to[i]!; velocity[i] = 0; }
-    return;
+    return segment._unit;
   }
   let p = duration === 0 ? 1 : Math.min(1, _elapsed / duration), dp = 0;
   const artifact = materialize(segment);
@@ -162,4 +163,5 @@ export function sample(program: Program, time: number, value: number[], velocity
     if (rate !== 1) velocity[i] = rate === 0 ? 0 : velocity[i]! * rate;
     if (!Number.isFinite(value[i]) || !Number.isFinite(velocity[i])) failMotion('Переполнение при sample');
   }
+  return segment._unit;
 }

@@ -96,6 +96,7 @@ type ControlAction = 'pause' | 'play' | 'seek' | 'stop' | 'finish' | ControlOper
 // A prepared binding is the same object that will become the live track.
 export interface Draft { _group: Surface; readonly _program: Program; readonly _reduced: boolean }
 interface Track extends Draft {
+  _unit: string;
   _value: number[];
   _velocity: number[];
   _owner: Run | undefined;
@@ -225,7 +226,7 @@ class Surface {
   }
   _read(key: string): Point & { readonly _velocity: readonly number[] } {
     const track = this._track(key);
-    if (track) return { _coordinates: [...track._value], _unit: track._program._unit, _velocity: [...track._velocity] };
+    if (track) return { _coordinates: [...track._value], _unit: track._unit, _velocity: [...track._velocity] };
     if (this._transforms) return { _coordinates: [this._transforms[key]!], _unit: '', _velocity: zeroVelocity };
     const text = this._engine._host.styles(this._element).getPropertyValue(key);
     return { ...point(key, key === 'opacity' ? text === '' ? 1 : Number(text) : text || 0), _velocity: zeroVelocity };
@@ -253,7 +254,7 @@ class Surface {
     } finally { this._lock(false); }
   }
   _sample(track: Track): void {
-    sample(track._program, track._elapsed, track._value, track._velocity,
+    track._unit = sample(track._program, track._elapsed, track._value, track._velocity,
       track._paused ? 0 : this._native?.playbackRate ?? track._rate);
   }
   _ended(track: Track): boolean {
@@ -275,7 +276,7 @@ class Surface {
       return identity ? 'none' : transform(state, translationOnly);
     }
     const track = this._tracks[0]!;
-    return format(this._key, coordinates(track, at), track._program._unit);
+    return format(this._key, coordinates(track, at), track._unit);
   }
   _render(): void {
     if (this._busy) failMotion('style: повторная запись');
