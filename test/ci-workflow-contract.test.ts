@@ -481,7 +481,7 @@ function assertShards(parts: BrowserShard[]) {
   expect(parts.every(part => ['chromium', 'firefox', 'webkit'].includes(part.browser))).toBe(true);
 }
 
-function assertNativeGraph(files: Map<string, string>) {
+function assertNativeGraph(files: Map<string, string>, playwrightRelease = playwrightVersion) {
   assertPinned(files);
   const workflows = new Map([...files].map(([name, source]) => [name, parse(source) as Workflow]));
   expect([...workflows].filter(([, w]) => events(w.on).some(event => candidateEvents.has(event)))
@@ -551,8 +551,11 @@ function assertNativeGraph(files: Map<string, string>) {
   expect(browser.on).toEqual({ workflow_call: null });
   const conformance = browser.jobs.conformance!;
   preparation(conformance);
-  const image = /^mcr\.microsoft\.com\/playwright:v([^@]+)-noble@sha256:[a-f0-9]{64}$/.exec(conformance.container!.image);
-  expect(image?.[1]).toBe(playwrightVersion);
+  // Playwright's Docker driver keeps its browser revisions across patch releases.
+  const browserLine = /^(\d+\.\d+)\.\d+$/.exec(playwrightRelease)?.[1];
+  expect(browserLine, 'Use an exact Playwright release').toBeDefined();
+  const image = /^mcr\.microsoft\.com\/playwright:v(\d+\.\d+)\.\d+-noble@sha256:[a-f0-9]{64}$/.exec(conformance.container!.image);
+  expect(image?.[1], `Playwright ${playwrightRelease} requires a digest-pinned v${browserLine}.x-noble image`).toBe(browserLine);
   expect(conformance.container!.options).toBe('--user 1001');
   expect(conformance.strategy!['fail-fast']).toBe(false);
   assertShards(conformance.strategy!.matrix.include!);
@@ -681,6 +684,12 @@ curl() { printf "%s" "$RESPONSE"; return "$STATUS"; }
 
 describe('CI: подготовка и полнота проверок', () => {
   it('сохраняет обязательные проверки и потребительские границы', () => assertNativeGraph(sources()));
+  it('принимает patch Playwright, но требует образ для другой линии браузеров', () => {
+    const [major, minor, patch] = playwrightVersion.split('.').map(Number);
+    assertNativeGraph(sources(), `${major}.${minor}.${patch + 1}`);
+    const nextMinor = `${major}.${minor + 1}.0`;
+    expect(() => assertNativeGraph(sources(), nextMinor)).toThrow(`Playwright ${nextMinor} requires`);
+  });
   it.each(['missing-runtime', 'different-runtime', 'browser-download', 'system-install'] as const)(
     'reader использует готовый browser runtime без повторной установки: %s', mutation => {
       const files = sources();
