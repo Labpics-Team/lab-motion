@@ -1,4 +1,4 @@
-/** Исполняемые примеры берутся из docs/recipes.md, не копируются в стенд. */
+/** Исполняемые примеры берутся из документации установленного пакета. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -61,10 +61,16 @@ export function packScopeRecipePackage(root, directory, suppliedTarball) {
   if (pkg.name !== candidate.name || pkg.version !== candidate.version) {
     throw new Error('scope-recipes: packed identity differs from the candidate');
   }
-  const cookbook = readFileSync(join(packageRoot, 'docs/recipes.md'));
-  if (!cookbook.equals(readFileSync(join(root, 'docs/recipes.md')))) {
-    throw new Error('scope-recipes: cookbook изменился между pack и readback');
-  }
+  const packedDoc = (file) => {
+    const path = join('docs', file);
+    const contents = readFileSync(join(packageRoot, path));
+    if (!contents.equals(readFileSync(join(root, path)))) {
+      throw new Error(`scope-recipes: ${file} изменился между pack и readback`);
+    }
+    return contents;
+  };
+  const cookbook = packedDoc('recipes.md');
+  packedDoc('getting-started.md');
   return { packageRoot, tarball, receipt: {
     schema: 'scope-recipes-package-v1', package: { name: pkg.name, version: pkg.version },
     tarball: { filename: basename(tarball), sha256: hash(bytes), integrity },
@@ -73,9 +79,17 @@ export function packScopeRecipePackage(root, directory, suppliedTarball) {
   } };
 }
 
+export function rootRecipe(guide) {
+  const example = /<!-- motion-component-example -->\s*```typescript\r?\n([^]*?)\r?\n```/.exec(guide)?.[1];
+  if (!example) throw new Error('Нет примера root-компонента в установленном пакете');
+  return example.replaceAll('\r\n', '\n');
+}
+
 export function writeScopeRecipeSources(root, directory) {
   const book = readFileSync(join(root, 'docs/recipes.md'), 'utf8');
-  for (const [id, file] of [['animate-scope-vanilla', 'card-motion.ts'],
+  const guide = readFileSync(join(root, 'docs/getting-started.md'), 'utf8');
+  writeFileSync(join(directory, 'card-motion.ts'), rootRecipe(guide));
+  for (const [id, file] of [
     ['animate-scope-react', 'react-card.ts'], ['animate-scope-solid', 'solid-card.ts'],
     ['compositor-sheet', 'compositor-sheet.ts'], ['compositor-pager', 'compositor-pager.ts'],
     ['presence-dialog', 'presence-dialog.ts']]) {
@@ -99,7 +113,6 @@ export async function buildScopeRecipes(root, out, tmp, suppliedTarball) {
     import { render } from 'solid-js/web';
     import { ScopedCard } from './react-card.js';
     import { SolidScopedCard } from './solid-card.js';
-    export { mountCardMotion } from './card-motion.js';
     export { mountCompositorSheet } from './compositor-sheet.js';
     export { mountCompositorPager } from './compositor-pager.js';
     export { bindAnimatedDialog } from './presence-dialog.js';

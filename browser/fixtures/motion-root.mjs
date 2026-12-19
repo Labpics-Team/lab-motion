@@ -2,13 +2,7 @@ import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { packScopeRecipePackage } from './scope-recipes.mjs';
-
-export function rootRecipe(guide) {
-  const example = /<!-- motion-component-example -->\s*```typescript\r?\n([^]*?)\r?\n```/.exec(guide)?.[1];
-  if (!example) throw new Error('Нет примера root-компонента в установленном пакете');
-  return example.replaceAll('\r\n', '\n');
-}
+import { packScopeRecipePackage, rootRecipe } from './scope-recipes.mjs';
 
 /** Root API и пример документации собираются из того же tarball, что остальные consumers. */
 export async function buildMotionRoot(root, out, work, tarball) {

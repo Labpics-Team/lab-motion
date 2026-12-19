@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import ts from 'typescript';
 import ts5 from 'typescript5';
-import { rootRecipe } from '../browser/fixtures/motion-root.mjs';
+import { rootRecipe } from '../browser/fixtures/scope-recipes.mjs';
 
 let work = '', installed: string;
 beforeAll(() => {
