@@ -64,6 +64,7 @@ test('literal recipes используют manifest и байты фактиче
   expect(receipt.recipesSha256).toMatch(/^[a-f0-9]{64}$/);
   expect(receipt.bundleSha256).toMatch(/^[a-f0-9]{64}$/);
   expect(receipt.manifest.fileCount).toBeGreaterThan(100);
+  expect(receipt.motionInputs).toContain('dist/motion/index.js');
   expect(receipt.motionInputs).toContain('dist/compositor/index.js');
   expect(receipt.motionInputs).toContain('dist/animate/index.js');
   expect(receipt.motionInputs.every((path: string) => path.startsWith('dist/'))).toBe(true);
@@ -79,7 +80,7 @@ test('actual tarball: React SSR → hydration сохраняет DOM, StrictMode
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.evaluate(async ({ url, html }) => {
     const recipes = await import(url);
-    document.body.innerHTML = '<div id="hydration"></div><div class="motion-target" id="outside">Сосед</div>';
+    document.body.innerHTML = '<div id="hydration"></div><div class="item" id="outside">Сосед</div>';
     const host = document.querySelector<HTMLElement>('#hydration')!; host.innerHTML = html;
     const w = window as any; w.serverNode = host.firstElementChild; w.starts = 0;
     const original = Element.prototype.animate;
@@ -92,10 +93,10 @@ test('actual tarball: React SSR → hydration сохраняет DOM, StrictMode
     };
     w.hydrated = recipes.mountReact(host, true);
   }, { url: recipeUrl, html });
-  await expect.poll(() => page.locator('#hydration .motion-target').evaluate(el => el.getAnimations().length)).toBe(2);
+  await expect.poll(() => page.locator('#hydration .item').evaluate(el => el.getAnimations().length)).toBe(2);
   const result = await page.evaluate(() => {
     const w = window as any;
-    const target = document.querySelector<HTMLElement>('#hydration .motion-target')!;
+    const target = document.querySelector<HTMLElement>('#hydration .item')!;
     const button = document.querySelector<HTMLButtonElement>('#hydration button')!;
     const same = document.querySelector('#hydration')!.firstElementChild === w.serverNode;
     const outside = document.querySelector('#outside')!.getAnimations().length;

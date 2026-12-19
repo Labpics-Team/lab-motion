@@ -26,7 +26,6 @@ interface CompositorRecipeControls {
   destroy(): void;
 }
 
-export declare function mountCardMotion(root: HTMLElement): () => void;
 export declare function mountCompositorSheet(root: HTMLElement, options: CompositorRecipeOptions & {
   snapPoints: readonly number[];
 }): CompositorRecipeControls & { resize(next: readonly number[]): void };

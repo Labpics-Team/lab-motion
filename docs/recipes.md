@@ -833,77 +833,45 @@ export function mountPagedCarousel(root: HTMLElement): () => void {
 
 ## Анимации, принадлежащие компоненту
 
-При каждом монтировании создавайте `createAnimateScope` из `./animate`.
-Селекторы выбирают текущих потомков корня; сам корень или внешний элемент передавайте
-явно. В примере нужны кнопка `[data-replay]` и `.motion-target`.
-Сохраните общий код в `card-motion.ts`; `animate` проверяет `prefers-reduced-motion`
-при каждом запуске.
-
-<!-- recipe:animate-scope-vanilla -->
-```typescript
-import { createAnimateScope } from '@labpics/motion/animate';
-
-export function mountCardMotion(root: HTMLElement): () => void {
-  const button = root.querySelector<HTMLButtonElement>('[data-replay]');
-  if (!button) throw new Error('Компоненту нужна кнопка [data-replay]');
-  const scope = createAnimateScope(root);
-  const replay = () => {
-    scope.animate('.motion-target', { x: [0, 24], opacity: [0, 1] });
-  };
-  const dispose = () => {
-    button.removeEventListener('click', replay);
-    scope.destroy();
-  };
-  try {
-    button.addEventListener('click', replay);
-    replay();
-    return dispose;
-  } catch (error) {
-    try { dispose(); } catch { /* исходная ошибка setup остаётся причиной */ }
-    throw error;
-  }
-}
-```
-
-После создания DOM вызовите `const dispose = mountCardMotion(root)`, перед удалением —
-`dispose()`. Обработчики снимает компонент; область учитывает только свои анимации.
+Сохраните [общий `mountMotion`](getting-started.md#компонент-и-очистка)
+как `card-motion.ts`.
 
 ### React: очистка эффекта
 
-`react-card.ts` использует общий `card-motion.ts`. Создавайте новую область внутри
-эффекта, включая повторный запуск StrictMode; покадровый React state не требуется.
+Создавайте область внутри эффекта, включая повторный запуск в StrictMode.
+Покадровый React state не нужен.
 
 <!-- recipe:animate-scope-react -->
 ```typescript
 import { createElement, useEffect, useRef } from 'react';
-import { mountCardMotion } from './card-motion.js';
+import { mountMotion } from './card-motion.js';
 
 export function ScopedCard() {
   const root = useRef<HTMLElement>(null);
-  useEffect(() => mountCardMotion(root.current!), []);
+  useEffect(() => mountMotion(root.current!), []);
   return createElement('section', { ref: root },
     createElement('button', { 'data-replay': '', type: 'button' }, 'Повторить'),
-    createElement('div', { className: 'motion-target' }, 'Карточка'),
+    createElement('div', { className: 'item' }, 'Карточка'),
   );
 }
 ```
 
 ### Solid: область принадлежит компоненту
 
-`solid-card.ts` импортирует `card-motion.ts` и возвращает DOM-узел для `render` из
-`solid-js/web`. Создание области откладывается до `onMount`, очистка — в `onCleanup`.
+Фабрика возвращает DOM-узел для `render` из `solid-js/web`. Подключите
+движение в `onMount`, очистку передайте в `onCleanup`.
 
 <!-- recipe:animate-scope-solid -->
 ```typescript
 import { onCleanup, onMount } from 'solid-js';
-import { mountCardMotion } from './card-motion.js';
+import { mountMotion } from './card-motion.js';
 
 export function SolidScopedCard(): HTMLElement {
   const root = document.createElement('section');
   root.innerHTML = '<button data-replay type="button">Повторить</button>' +
-    '<div class="motion-target">Карточка</div>';
+    '<div class="item">Карточка</div>';
   onMount(() => {
-    const dispose = mountCardMotion(root);
+    const dispose = mountMotion(root);
     onCleanup(dispose);
   });
   return root;
@@ -912,18 +880,6 @@ export function SolidScopedCard(): HTMLElement {
 
 Solid-фабрика вызывается только на клиенте; для SSR нужна разметка вашего компонента.
 React-пример допускает серверный рендеринг: эффект там не запускается.
-Импорт `./animate` сам по себе не читает DOM.
-
-### Границы уборки
-
-`destroy()` запрещает новые запуски и пытается отменить незавершённые анимации,
-включая паузу и задержку. Поздний вызов получает завершённый неактивный контроллер. Очистка
-сохраняет текущую позу и не отменяет переход, которым уже владеет другая область.
-Для нового монтирования создайте новую область.
-Синхронные ошибки очистки выбрасываются; ошибки финального прохода сообщаются через
-`globalThis.reportError` при его наличии. При неисправном окружении отмена не гарантирует откат.
-Порядок очистки и точные исходы — в
-[контракте `createAnimateScope`](api.md#область-анимаций-компонента).
 
 ## Каскад состояний взаимодействия без гонок
 
