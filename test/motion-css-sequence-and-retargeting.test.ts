@@ -19,6 +19,38 @@ it('последовательные CSS-шаги получают разреш�
   }
 });
 
+it('явные CSS-шаги сохраняют единицы своей позы при удержании, перемотке и перехвате', async () => {
+  const h = harness();
+  const run = h.runtime.sequence([
+    [h.element, { width: [0, 120] }, linear],
+    [h.element, { width: ['30%', '75%'] }, { ...linear, at: 160 }],
+  ]);
+  run.pause();
+  let next: Playback | undefined;
+  try {
+    for (const [time, width] of [[50, '60px'], [145, '120px'], [185, '41.25%'], [160, '30%'], [50, '60px']] as const) {
+      run.seek(time); expect(h.values.get('width')).toBe(width);
+    }
+    next = h.runtime.animate(h.element, { width: 160 }, linear);
+    expect(h.values.get('width')).toBe('60px');
+    next.seek(50); expect(h.values.get('width')).toBe('110px');
+    expect(await run.finished).toEqual({ status: 'stopped' });
+    next.finish(); expect(h.values.get('width')).toBe('160px');
+  } finally { run.stop(); next?.stop(); }
+});
+
+it('несовместимые типы CSS в одной дорожке не отменяют текущее движение', () => {
+  const h = harness(); const active = h.runtime.animate(h.element, { '--value': [0, 100] }, linear);
+  try {
+    active.seek(40);
+    expect(() => h.runtime.sequence([
+      [h.element, { '--value': ['#f00', '#00f'] }, linear],
+      [h.element, { '--value': [20, 40] }, linear],
+    ])).toThrow('Разные единицы from/to');
+    active.seek(60); expect(h.values.get('--value')).toBe('60');
+  } finally { active.stop(); }
+});
+
 it('sequence сохраняет ранний канал для обратной перемотки и не наследует обычный timeline', async () => {
   const h = harness(); const first = h.runtime.animate(h.element, { x: 100 }, linear);
   let run: Playback | undefined;

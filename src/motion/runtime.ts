@@ -96,6 +96,7 @@ type ControlAction = 'pause' | 'play' | 'seek' | 'stop' | 'finish' | ControlOper
 // A prepared binding is the same object that will become the live track.
 export interface Draft { _group: Surface; readonly _program: Program; readonly _reduced: boolean }
 interface Track extends Draft {
+  _unit: string;
   _value: number[];
   _velocity: number[];
   _owner: Run | undefined;
@@ -225,7 +226,7 @@ class Surface {
   }
   _read(key: string): Point & { readonly _velocity: readonly number[] } {
     const track = this._track(key);
-    if (track) return { _coordinates: [...track._value], _unit: track._program._unit, _velocity: [...track._velocity] };
+    if (track) return { _coordinates: [...track._value], _unit: track._unit, _velocity: [...track._velocity] };
     if (this._transforms) return { _coordinates: [this._transforms[key]!], _unit: '', _velocity: zeroVelocity };
     const text = this._engine._host.styles(this._element).getPropertyValue(key);
     return { ...point(key, key === 'opacity' ? text === '' ? 1 : Number(text) : text || 0), _velocity: zeroVelocity };
@@ -253,7 +254,7 @@ class Surface {
     } finally { this._lock(false); }
   }
   _sample(track: Track): void {
-    sample(track._program, track._elapsed, track._value, track._velocity,
+    track._unit = sample(track._program, track._elapsed, track._value, track._velocity,
       track._paused ? 0 : this._native?.playbackRate ?? track._rate);
   }
   _ended(track: Track): boolean {
@@ -275,7 +276,7 @@ class Surface {
       return identity ? 'none' : transform(state, translationOnly);
     }
     const track = this._tracks[0]!;
-    return format(this._key, coordinates(track, at), track._program._unit);
+    return format(this._key, coordinates(track, at), track._unit);
   }
   _render(): void {
     if (this._busy) failMotion('style: повторная запись');
@@ -510,9 +511,7 @@ export class Runtime {
     if (!groups) { groups = Object.create(null) as Record<string, Surface>; this._surfaces.set(element, groups); }
     const name = isTransform(key) ? 'transform' : key;
     // Allocation is now pure: clock is captured before registry lookup.
-    const group = groups[name] ??= prepared ?? new Surface(this, element, name, now);
-    group._refresh();
-    return group;
+    return groups[name] ??= prepared ?? new Surface(this, element, name, now);
   }
   private _resolveValue(element: Element, key: string, value: MotionScalar): MotionScalar {
     if (!isVariable(value)) return value;
@@ -541,7 +540,10 @@ export class Runtime {
         for (let j = 0; j < props.length; j++) {
           const property = props[j]!;
           const group = this._surface(element, property._key, now ??= number(this._host.now(), 'clock'));
-          if (!synced.has(group)) { synced.add(group); if (group._tracks.length) group._sync(now); }
+          if (!synced.has(group)) {
+            group._refresh(); synced.add(group);
+            if (group._tracks.length) group._sync(now);
+          }
           // Первый элемент уже содержит по одному Program на каждое свойство.
           // Явная литеральная траектория не зависит от элемента; состояние Track остаётся отдельным.
           if (i && property._authored && property._literal && !clock._stagger) {
@@ -567,6 +569,7 @@ export class Runtime {
     try {
       for (const draft of drafts) {
         const group = this._surface(draft._group._element, draft._program._key, now ??= number(this._host.now(), 'clock'), draft._group);
+        group._refresh();
         const existing = group._track(draft._program._key);
         const equal = !draft._reduced && existing && !existing._reduced && draft._program._identity && existing._program._identity &&
           draft._program._identity.every((v, i) => Object.is(v, existing._program._identity![i]));

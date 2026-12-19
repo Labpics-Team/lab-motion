@@ -103,6 +103,8 @@ export interface SegmentValue {
 
 /** Опции для createTimeline(). */
 export interface TimelineOptions {
+  /** The default clock advances automatically until playback ends. */
+  readonly clock?: 'internal';
   /**
    * Конфигурации сегментов. Не может быть пустым.
    * @throws MotionParamError если пусто или содержит невалидные значения.
@@ -175,6 +177,23 @@ export interface TimelineControls {
     onfulfilled?: ((value: void) => TResult1 | PromiseLike<TResult1>) | null | undefined,
     onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null | undefined,
   ): Promise<TResult1 | TResult2>;
+}
+
+/** A timeline positioned by its caller rather than by a frame scheduler. */
+export interface ExternalTimelineOptions extends Omit<TimelineOptions, 'clock' | 'requestFrame'> {
+  readonly clock: 'external';
+  readonly requestFrame?: never;
+}
+
+export interface ExternalTimelineControls {
+  readonly totalDuration: number;
+  readonly time: number;
+  readonly progress: number;
+  /** Render a time or label. The end is a reversible position, even for +Infinity. */
+  seek(t: number | string): void;
+  label(name: string, at?: number | string): void;
+  /** Ignore subsequent seeks, leaving the last rendered pose in place. */
+  cancel(): void;
 }
 
 // ─── Внутренняя скомпилированная структура сегмента ─────────────────────────
@@ -321,12 +340,16 @@ function computeSegmentAt(seg: ComputedSegment, t: number): number {
  * Начинает воспроизведение немедленно. Для старта на паузе вызовите
  * `pause()` сразу после создания (до первого raf-колбэка).
  *
- * Возвращаемый хендл thenable: `await createTimeline(opts)` резолвится при
- * завершении таймлайна.
+ * В обычном режиме `await createTimeline(opts)` ждёт завершения воспроизведения.
+ * С `clock: 'external'` позицию задаёт только `seek`: нет кадрового цикла
+ * и ожидания завершения, конец можно перемотать назад.
  *
  * @throws MotionParamError если segments пустой или содержит невалидные значения.
  */
-export function createTimeline(opts: TimelineOptions): TimelineControls {
+export function createTimeline(opts: ExternalTimelineOptions): ExternalTimelineControls;
+export function createTimeline(opts: TimelineOptions): TimelineControls;
+export function createTimeline(opts: TimelineOptions | ExternalTimelineOptions): TimelineControls | ExternalTimelineControls;
+export function createTimeline(opts: TimelineOptions | ExternalTimelineOptions): TimelineControls | ExternalTimelineControls {
   const { segments: segConfigs, onStep: globalOnStep, matchMedia, labels: initialLabelsRaw } = opts;
 
   // ── Валидация массива сегментов ───────────────────────────────────────────
@@ -360,38 +383,9 @@ export function createTimeline(opts: TimelineOptions): TimelineControls {
   // ── Reduced-motion policy ─────────────────────────────────────────────────
   const reduce = prefersReducedMotion(matchMedia);
 
-  // ── Platform frame scheduler ──────────────────────────────────────────────
-  const scheduleFrame: (cb: (ts?: number) => void) => number =
-    opts.requestFrame ??
-    ((cb) =>
-      typeof requestAnimationFrame !== 'undefined'
-        ? requestAnimationFrame(cb)
-        : (setTimeout(cb, FIXED_DT_S * 1000) as unknown as number));
-
-  // ── Изменяемое состояние ──────────────────────────────────────────────────
-
-  /** Текущее виртуальное время (секунды). */
   let _vt = 0;
-  /** Реальный timestamp последнего кадра. undefined = сбрасывается при паузе/seek. */
   let _lastRealTs: number | undefined;
-  /** true — воспроизведение на паузе. */
-  let _paused = false;
-  /** true — таймлайн завершён (settled). Все последующие вызовы — no-op. */
   let _settled = false;
-  /** true — loop запущен (tick уже запланирован или выполняется). */
-  let _loopRunning = false;
-  /** Ре-энтрантный guard тела tick. */
-  let _tickActive = false;
-  /** true — использовать setTimeout-fallback вместо scheduleFrame. */
-  let _useTimeoutFallback = false;
-  /** Счётчик кадров (safety cap). */
-  let _frameCount = 0;
-
-  // ── Promise ───────────────────────────────────────────────────────────────
-  let _resolve!: () => void;
-  const _promise = new Promise<void>((res) => {
-    _resolve = res;
-  });
 
   // ── Вычисление и эмит (оптимизированный hot path: zero-alloc per frame) ────
 
@@ -427,6 +421,74 @@ export function createTimeline(opts: TimelineOptions): TimelineControls {
     if (globalOnStep) globalOnStep(values);
   }
 
+  const label = (name: string, at?: number | string): void => {
+    if (!name || typeof name !== 'string') return;
+    let t: number;
+    if (at === undefined) {
+      t = _vt;
+    } else if (typeof at === 'number') {
+      t = Number.isFinite(at) ? Math.max(0, at) : _vt;
+    } else if (typeof at === 'string') {
+      t = _labels.has(at) ? _labels.get(at)! : _vt;
+    } else {
+      t = _vt;
+    }
+    _labels.set(name, t);
+  };
+
+  function seekPosition(t: number | string): void {
+    if (_settled) return;
+    const target = typeof t === 'string' ? _labels.get(t) : t;
+    if (target === undefined || Number.isNaN(target)) return;
+    _vt = Math.max(0, Math.min(_totalDuration, target));
+    _lastRealTs = undefined;
+    emit(_vt);
+  }
+
+  if (opts.clock === 'external') {
+    // Keep the existing reduced-motion pose without starting a player.
+    if (_totalDuration <= 0 || reduce) {
+      _vt = _totalDuration;
+      _settled = true;
+      emit(Infinity);
+    }
+    return {
+      get totalDuration() { return _totalDuration; },
+      get time() { return _vt; },
+      get progress() { return _totalDuration <= 0 ? 1 : _vt / _totalDuration; },
+      seek: seekPosition,
+      label,
+      cancel() { _settled = true; },
+    };
+  }
+
+  // ── Platform frame scheduler ──────────────────────────────────────────────
+  const scheduleFrame: (cb: (ts?: number) => void) => number =
+    opts.requestFrame ??
+    ((cb) =>
+      typeof requestAnimationFrame !== 'undefined'
+        ? requestAnimationFrame(cb)
+        : (setTimeout(cb, FIXED_DT_S * 1000) as unknown as number));
+
+  // ── Изменяемое состояние ──────────────────────────────────────────────────
+
+  /** true — воспроизведение на паузе. */
+  let _paused = false;
+  /** true — loop запущен (tick уже запланирован или выполняется). */
+  let _loopRunning = false;
+  /** Ре-энтрантный guard тела tick. */
+  let _tickActive = false;
+  /** true — использовать setTimeout-fallback вместо scheduleFrame. */
+  let _useTimeoutFallback = false;
+  /** Счётчик кадров (safety cap). */
+  let _frameCount = 0;
+
+  // ── Promise ───────────────────────────────────────────────────────────────
+  let _resolve!: () => void;
+  const _promise = new Promise<void>((res) => {
+    _resolve = res;
+  });
+
   // ── Settlement ────────────────────────────────────────────────────────────
 
   /**
@@ -457,21 +519,6 @@ export function createTimeline(opts: TimelineOptions): TimelineControls {
       _resolve();
     }
   }
-
-  const label = (name: string, at?: number | string): void => {
-    if (!name || typeof name !== 'string') return;
-    let t: number;
-    if (at === undefined) {
-      t = _vt;
-    } else if (typeof at === 'number') {
-      t = Number.isFinite(at) ? Math.max(0, at) : _vt;
-    } else if (typeof at === 'string') {
-      t = _labels.has(at) ? _labels.get(at)! : _vt;
-    } else {
-      t = _vt;
-    }
-    _labels.set(name, t);
-  };
 
   // ── Frame loop ────────────────────────────────────────────────────────────
 
@@ -597,26 +644,8 @@ export function createTimeline(opts: TimelineOptions): TimelineControls {
     },
 
     seek(t: number | string): void {
-      if (_settled) return;
-      let target: number;
-      if (typeof t === 'string') {
-        if (_labels.has(t)) {
-          target = _labels.get(t)!;
-        } else {
-          return; // unknown label - no-op
-        }
-      } else {
-        if (Number.isNaN(t)) return; // NaN: тихо проигнорировать
-        if (t === Infinity) {
-          controls.complete();
-          return;
-        }
-        target = t;
-      }
-      // Зажать target в [0, totalDuration]
-      _vt = Math.max(0, Math.min(_totalDuration, target));
-      _lastRealTs = undefined; // сброс, чтобы следующий dt не прыгнул
-      emit(_vt);
+      if (t === Infinity) controls.complete();
+      else seekPosition(t);
     },
 
     label,

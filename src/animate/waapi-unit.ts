@@ -125,7 +125,7 @@ export class WaapiUnit implements GroupOwner {
 
   constructor(opts: WaapiUnitOptions) {
     this._o = opts;
-    this._emit(opts._delayMs, opts._artifact);
+    this._emit(opts._delayMs, opts._artifact, opts._numeric);
   }
 
   // ── GroupOwner ────────────────────────────────────────────────────────────
@@ -235,18 +235,7 @@ export class WaapiUnit implements GroupOwner {
       });
       return;
     }
-    const artifact = this._tryReseedFromSnapshot();
-    if (!artifact) {
-      this._handoffToLive(false);
-      return;
-    }
-    this._transaction(() => {
-      // До успешной установки effect wrapper остаётся paused: это отличает
-      // повторяемый replay от active seek, уже снявшего прежний effect.
-      this._emit(0, artifact);
-      this._paused = false;
-    });
-    this._commit();
+    if (!this._restartFromSnapshot()) this._handoffToLive(false);
   }
 
   /** Перемотка к времени прогона: на паузе фиксирует позу, иначе продолжает. */
@@ -267,17 +256,7 @@ export class WaapiUnit implements GroupOwner {
       this._transaction(() => this._holdInline());
       return;
     }
-    const artifact = this._tryReseedFromSnapshot();
-    if (!artifact) {
-      this._handoffToLive(false);
-      return;
-    }
-    this._transaction(() => {
-      this._clearTimer();
-      this._cancelAnim();
-      this._emit(0, artifact);
-    });
-    this._commit();
+    if (!this._restartFromSnapshot()) this._handoffToLive(false);
   }
 
   /** Стоп в текущей позиции: инлайн-фиксация ДО cancel (без отката к базе). */
@@ -300,7 +279,7 @@ export class WaapiUnit implements GroupOwner {
   // ── Приватное ─────────────────────────────────────────────────────────────
 
   /** Коммит плана в Element.animate (канон _emitCompositor CompositorSpring). */
-  private _emit(delayMs: number, artifact: SpringExecutionArtifactTuple): void {
+  private _emit(delayMs: number, artifact: SpringExecutionArtifactTuple, numeric: NumericChannel[]): void {
     const o = this._o!;
     const explicit = requiresExplicitSpringKeyframes();
     const samples = artifact[1];
@@ -313,14 +292,11 @@ export class WaapiUnit implements GroupOwner {
       const progress = samples[sample + 1]!;
       frames[i] = {
         offset: samples[sample]! / 100,
-        [o._group]: this._valueAt(progress),
+        [o._group]: this._valueAt(progress, numeric),
       };
     }
-    this._startDelay = delayMs;
-    this._durationMs = durationMs;
-    this._samples = samples;
     try {
-      this._startTime = o._now();
+      const startTime = o._now();
       this._anim = o._el.animate(frames, {
         duration: durationMs,
         easing: explicit ? 'linear' : artifact[0],
@@ -344,6 +320,10 @@ export class WaapiUnit implements GroupOwner {
       } else {
         this._armCompletion(deadline, verify ? 0 : -1);
       }
+      this._startTime = startTime;
+      this._startDelay = delayMs;
+      this._durationMs = durationMs;
+      this._samples = samples;
     } catch (error) {
       // Element.animate уже мог запустить compositor-прогон, а setTimer —
       // бросить после частичного планирования. В обоих случаях снимаем effect;
@@ -359,14 +339,14 @@ export class WaapiUnit implements GroupOwner {
   }
 
   /** Строка/число группы при прогрессе p (края — точные from/to каналов). */
-  private _valueAt(p: number): string | number {
+  private _valueAt(p: number, numeric: NumericChannel[]): string | number {
     const o = this._o!;
     if (o._group === 'transform') {
       const state = o._transform!;
-      for (const ch of o._numeric) state[ch._key] = channelAt(ch, p);
+      for (const ch of numeric) state[ch._key] = channelAt(ch, p);
       return buildTransform(state);
     }
-    return channelAt(o._numeric[0]!, p);
+    return channelAt(numeric[0]!, p);
   }
 
   /** Снимок каналов при времени WAAPI (мс) из actual serialized curve. */
@@ -411,20 +391,28 @@ export class WaapiUnit implements GroupOwner {
    * Пере-сев кривой из снимка: каналы продолжают from=значение снимка.
    * Разошедшиеся v0 не сжимаются в одну кривую — caller переведёт группу в live.
    */
-  private _tryReseedFromSnapshot(): SpringExecutionArtifactTuple | undefined {
+  private _restartFromSnapshot(): boolean {
     const o = this._o!;
     const rebased = rebaseNumericChannels(o._numeric);
     const v0 = sharedV0(rebased);
-    if (v0 === undefined) return undefined;
+    if (v0 === undefined) return false;
     const artifact = tryCompileSpringExecutionArtifactTupleUnchecked(
       o._spring,
       v0,
       DEFAULT_TOLERANCE,
     );
-    if (!artifact) return undefined;
-    o._numeric.length = 0;
-    o._numeric.push(...rebased);
-    return artifact;
+    if (!artifact) return false;
+    this._transaction(() => {
+      this._clearTimer();
+      this._cancelAnim();
+      // Пока host не принял replay, на паузе остаётся прежняя кривая.
+      this._emit(0, artifact, rebased);
+      o._numeric.length = 0;
+      o._numeric.push(...rebased);
+      this._paused = false;
+    });
+    this._commit();
+    return true;
   }
 
   /**

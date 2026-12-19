@@ -5,10 +5,10 @@ import { sample, type Program, type Segment } from '../src/motion/program.js';
 const clock = timing({ duration: 10, ease: 'linear' });
 function trajectory(count: number, gap = 0) {
   const segments: Segment[] = Array.from({ length: count }, (_, index) => ({
-    _at: index * (10 + gap), _end: index * (10 + gap) + 10,
+    _at: index * (10 + gap), _end: index * (10 + gap) + 10, _unit: '',
     _from: [index], _to: [index + 1], _velocity: [0], _timing: clock, _artifact: undefined,
   }));
-  const program: Program = { _key: 'x', _unit: '', _segments: segments,
+  const program: Program = { _key: 'x', _segments: segments,
     _duration: segments.at(-1)!._end, _identity: null };
   return { segments, program };
 }

@@ -361,16 +361,28 @@ try {
 
 ## Скролл-прогресс → таймлайн
 
+Прокрутка задаёт позицию целиком. С `clock: 'external'` таймлайн не идёт сам: из конца можно прокрутить обратно. Если пользователь предпочитает меньше движения, карточки сразу занимают конечную позицию.
+
 ```typescript
 import { createScrollObserver, scrubBinding } from '@labpics/motion/scroll';
 import { createTimeline } from '@labpics/motion/timeline';
 
-const tl = createTimeline({ segments: [{ from: 0, to: 1, duration: 2 }] });
+const cards = document.querySelectorAll<HTMLElement>('.card');
+const tl = createTimeline({
+  clock: 'external',
+  matchMedia: (query) => window.matchMedia(query),
+  segments: [{ from: 0, to: 100, duration: 2, onStep: (x) => {
+    for (const card of cards) card.style.transform = x ? `translateX(${x}px)` : 'none';
+  } }],
+});
 const observer = createScrollObserver({ onProgress: scrubBinding(tl) });
-window.addEventListener('scroll', (e) => observer.update({
-  pos: scrollY, contentLength: document.body.scrollHeight,
-  viewportLength: innerHeight, t: e.timeStamp / 1000,
-}));
+const sync = () => observer.update({
+  pos: scrollY, contentLength: document.documentElement.scrollHeight,
+  viewportLength: innerHeight,
+});
+window.addEventListener('scroll', sync, { passive: true });
+window.addEventListener('resize', sync);
+sync();
 ```
 
 ## Value-mapping (utils)
