@@ -77,3 +77,20 @@ it('ошибка регистрации события не удерживает
   expect(() => area.on(target as unknown as EventTarget, 'click', () => {})).toThrow('listen failed');
   expect(target.removeEventListener).toHaveBeenCalledOnce(); area.dispose();
 });
+
+it('scope closed during child options cannot return a live child', async () => {
+  const clock = clocks(), root = document.querySelector('main')!;
+  const area = scope(root);
+  const target = document.createElement('button');
+  root.appendChild(target);
+  try {
+    const child = area.scope(root, {
+      get duration() { area.dispose(); return 500; },
+    });
+    const run = child.animate(target, { opacity: [.2, 1] }, { ease: 'linear' });
+    expect(child.disposed).toBe(true);
+    expect(target.style.opacity).toBe('');
+    expect(await run.finished).toEqual({ status: 'stopped' });
+    expect(clock.jobs.size).toBe(0);
+  } finally { target.remove(); area.dispose(); }
+});
