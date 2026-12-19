@@ -89,9 +89,11 @@ describe('animate: единый pause -> seek -> play', () => {
     expect(target.animateCalls).toHaveLength(1);
     expect(target.cancels).toBe(1);
 
-    controls.seek(200);
+    for (const ms of [200, 30, 200, 0, 120, 200]) {
+      controls.seek(ms);
+      expect(translateXSeries(target.writes).at(-1)).toBeCloseTo(executionValue(ms), 9);
+    }
     const sought = executionValue(200);
-    expect(translateXSeries(target.writes).at(-1)).toBeCloseTo(sought, 9);
     expect(target.animateCalls).toHaveLength(1);
     expect(target.cancels).toBe(1);
 
@@ -105,6 +107,22 @@ describe('animate: единый pause -> seek -> play', () => {
     const resumed = String(target.animateCalls[1]!.keyframes[0]!['transform']);
     expect(readTranslateX(resumed)).toBeCloseTo(sought, 9);
     controls.cancel();
+  });
+
+  it('Cancelling a paused scrub keeps the selected pose after wall time advances', async () => {
+    const target = fakeEl({}, true);
+    const timer = makeTimer();
+    let now = 0;
+    const controls = animateFull(target.el, { x: [0, 100] }, {
+      spring: SPRING, now: () => now, setTimer: timer.setTimer,
+    });
+    controls.pause();
+    controls.seek(180);
+    now = 800;
+    controls.cancel();
+    await controls.finished;
+    expect(translateXSeries(target.writes).at(-1)).toBeCloseTo(executionValue(180), 9);
+    expect(target.cancels).toBe(1);
   });
 
   it.each([
