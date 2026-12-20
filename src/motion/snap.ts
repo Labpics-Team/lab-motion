@@ -1,12 +1,11 @@
-import { createInputVelocityTracker, type InputVelocityTracker } from '../internal/velocity-tracker.js';
+import { bindPointer, remember, type PointerPoint } from './pointer.js';
 import { failMotion, number } from './model.js';
 import { settle, SETTLE_MS } from './settle.js';
 import type { Disposable } from './types.js';
 
-const installed = /* @__PURE__ */ new WeakMap<HTMLElement, () => void>();
-
 type Stop = 0 | 1;
 type Pair = readonly [number, number];
+type Locate = (coordinate: number) => number;
 export type SnapLayer = readonly [Element, {
   readonly x?: Pair;
   readonly y?: Pair;
@@ -24,19 +23,17 @@ export interface Snap extends Disposable {
   to(stop: Stop): void;
 }
 
+const VELOCITY_RATE = 25; // Отклик за 40 мс
+
 interface Grip {
-  _id: number;
-  _type: string;
   _start: number;
   _cross: number;
-  _from: number;
-  _distance: number;
-  _curve: number;
+  _progress: Locate;
+  _coordinate: number;
   _moved: boolean;
-  _direction: number;
+  _velocity: number;
   _peak: number;
   _time: number;
-  _tracker: InputVelocityTracker;
 }
 
 function frames([, pose]: SnapLayer): Keyframe[] {
@@ -54,6 +51,16 @@ function frames([, pose]: SnapLayer): Keyframe[] {
   });
 }
 
+// На краю не копим лишний ход. Разворот сразу ведёт компонент назад.
+function travel(origin: number, span: number, invert?: (t: number) => number): Locate {
+  return (coordinate: number) => {
+    const raw = (coordinate - origin) / span;
+    const t = Math.min(1, Math.max(0, raw));
+    if (t !== raw) origin = coordinate - t * span;
+    return invert && t > 0 && t < 1 ? invert(t) : t;
+  };
+}
+
 /** Перетащить компонент между двумя позами и подхватить его во время перехода. */
 export function snap(
   handle: HTMLElement,
@@ -65,29 +72,32 @@ export function snap(
   if (!layers.length || (axis !== 'x' && axis !== 'y') || (initial !== 0 && initial !== 1)
     || (distance !== undefined && !number(distance, 'distance'))) failMotion('snap: layers, axis, initial, distance');
   const horizontal = axis === 'x';
-  const client = horizontal ? 'clientX' : 'clientY';
-  const cross = horizontal ? 'clientY' : 'clientX';
+  const client = axis;
+  const cross = horizontal ? 'y' : 'x';
   const edge = horizontal ? 'left' : 'top';
   const size = horizontal ? 'width' : 'height';
   const poses = layers.map(frames);
   // Сначала проверяем новую раскладку, затем возвращаем исходный CSS до его снимка.
-  installed.get(handle)?.();
+  const input = bindPointer(handle, {
+    axis, pointerDown: down, pointerMove: move, pointerUp: up,
+    pointerCancel(_, event) {
+      if (grip) go(event?.type === 'pointermove' && grip._moved ? (position() >= .5 ? 1 : 0) : goal, 0);
+    },
+    stop() {
+      grip = undefined;
+      clock.onfinish = clock.oncancel = null;
+      rest();
+    },
+  });
+  const { signal, dispose } = input;
   const restore: Array<() => void> = [];
-  function remember(style: CSSStyleDeclaration, key: string): void {
-    const value = style.getPropertyValue(key), priority = style.getPropertyPriority(key);
-    restore.push(() => style.setProperty(key, value, priority));
-  }
   const parts = layers.map(([target], i) => {
     const style = (target as HTMLElement).style, pose = poses[i]!;
-    for (const key of Object.keys(pose[0]!)) remember(style, key);
+    for (const key of Object.keys(pose[0]!)) restore.push(remember(style, key));
     const effect = new KeyframeEffect(target, pose, { duration: SETTLE_MS, fill: 'both' });
     return { _target: target, _style: style, _pose: pose, _animation: new Animation(effect, handle.ownerDocument.timeline) };
   });
   const clock = parts[0]!._animation;
-  const events = new AbortController();
-  const { signal } = events;
-  remember(handle.style, 'touch-action');
-  handle.style.touchAction = horizontal ? 'pan-y pinch-zoom' : 'pan-x pinch-zoom';
   let goal = initial, dragged = false;
   let grip: Grip | undefined;
   let flight: ReturnType<typeof settle> | undefined;
@@ -113,20 +123,11 @@ export function snap(
   function seek(p: number): void {
     for (const { _animation: animation } of parts) animation.currentTime = p * SETTLE_MS;
   }
-  const host = handle.ownerDocument.defaultView;
-  function cancel(): void { if (grip) go(goal, 0); }
-  function release(): void {
-    const id = grip?._id;
-    grip = undefined;
-    if (id !== undefined) {
-      host?.removeEventListener('blur', cancel);
-      if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
-    }
-  }
   function go(stop: Stop, velocity?: number): void {
     if (signal.aborted || (stop === goal && !grip)) return;
     if (stop !== 0 && stop !== 1) failMotion('snap: 0 | 1');
-    release();
+    grip = undefined;
+    input.cancel();
     const p = position();
     const changed = goal !== stop;
     goal = stop;
@@ -144,44 +145,61 @@ export function snap(
     if (changed) onChange?.(stop);
   }
 
-  // У растущей обложки каждая точка проходит свой путь. Читаем геометрию
-  // только при захвате и возвращаем позу до того, как браузер нарисует кадр.
-  function travel(target: Element, start: number, p: number): Pair {
-    if (distance !== undefined) return [distance, 0];
+  // Путь точки под пальцем — многочлен. Каждый масштаб предка
+  // увеличивает степень на один. Читаем геометрию только при захвате.
+  function path(target: Element, start: number, p: number): Locate {
+    if (distance !== undefined) return travel(start - p * distance, distance);
     const before = target.getBoundingClientRect();
     const fraction = before[size] ? (start - before[edge]) / before[size] : 0;
-    function slope(step: number): number {
-      seek(p + step);
-      const after = target.getBoundingClientRect();
-      return (after[edge] - before[edge] + fraction * (after[size] - before[size])) / step;
+    function project(t: number): number {
+      if (p === t) return start;
+      seek(t);
+      const rect = target.getBoundingClientRect();
+      return rect[edge] + fraction * rect[size];
     }
-    const step = p < .5 ? 1 - p : -p;
-    const path = slope(step);
-    // Масштаб предка умножается на перемещение потомка. Для квадратичного
-    // пути хватает одной дополнительной точки, если он не меняет направление.
-    if (parts.some(part => part._pose[0]!.scale !== part._pose[1]!.scale
-      && part._target !== target && part._target.contains(target))) {
-      const curve = 2 * (path - slope(step / 2)) / step;
-      const tangent = path - curve * step;
-      if ((tangent - 2 * curve * p) * path > 0 && (tangent + 2 * curve * (1 - p)) * path > 0) {
+    let n = 1;
+    for (const part of parts) {
+      if (part._pose[0]!.scale !== part._pose[1]!.scale
+        && part._target !== target && part._target.contains(target)) n++;
+    }
+    if (n > 1) {
+      // Узлы Чебышёва сдерживают ошибку округления экранных координат.
+      const nodes = Array.from({ length: n + 1 }, (_, i) => (1 - Math.cos(Math.PI * i / n)) / 2);
+      const x = nodes.map(project);
+      const origin = x[0]!, span = x[n]! - origin;
+      if (Math.abs(span) >= 1 && x.every((v, i) => !i || (v - x[i - 1]!) * span >= 0)) {
         seek(p);
-        return [tangent, curve];
+        // Разделённые разности Ньютона. Во время движения обращаем
+        // монотонный участок в памяти, не заставляя браузер считать раскладку.
+        for (let k = 1; k <= n; k++) {
+          for (let j = n; j >= k; j--) x[j] = (x[j]! - x[j - 1]!) / (nodes[j]! - nodes[j - k]!);
+        }
+        return travel(origin, span, q => {
+          let low = 0, high = 1;
+          for (let i = 0; i < 20; i++) {
+            const t = (low + high) / 2;
+            let v = 0;
+            for (let j = n; j > 0; j--) v = (v + x[j]!) * (t - nodes[j - 1]!);
+            if (v / span < q) low = t;
+            else high = t;
+          }
+          return (low + high) / 2;
+        });
       }
     }
+    const end = p < .5 ? 1 : 0;
+    let span = (project(end) - start) / (end - p);
     seek(p);
-    const main = parts[0]!._target;
-    if (Math.abs(path) < 1 && target !== main) return travel(main, start, p);
-    return [Math.abs(path) >= 1 ? path : before[size] || 1, 0];
-  }
-  function down(event: PointerEvent): void {
-    if (!event.isPrimary || event.button !== 0) return;
-    if (grip) {
-      if (grip._type !== event.pointerType && handle.hasPointerCapture(grip._id)) return;
-      release();
+    if (Math.abs(span) < 1) {
+      const main = parts[0]!._target;
+      if (target !== main) return path(main, start, p);
+      span = before[size] || 1;
     }
+    return travel(start - p * span, span);
+  }
+  function down(point: PointerPoint): void {
     dragged = false;
-    handle.setPointerCapture(event.pointerId);
-    const from = position(), start = event[client];
+    const from = position(), start = point[client];
     if (flight) {
       for (const { _animation: animation } of parts) {
         animation.pause();
@@ -190,73 +208,47 @@ export function snap(
       flight = undefined;
     }
     seek(from);
-    host?.addEventListener('blur', cancel);
-    const tracker = createInputVelocityTracker();
-    const time = event.timeStamp / 1000;
-    tracker.push(from, time);
-    const [path, curve] = travel(event.target as Element, start, from);
     grip = {
-      _id: event.pointerId, _type: event.pointerType, _start: start, _cross: event[cross], _from: from, _distance: path, _curve: curve,
-      _tracker: tracker, _moved: false, _direction: 0, _time: time, _peak: from,
+      _start: start, _cross: point[cross], _coordinate: start,
+      _progress: path(point.event.target as Element, start, from),
+      _moved: false, _velocity: 0, _time: point.t, _peak: from,
     };
   }
-  function move(event: PointerEvent): void {
-    if (!grip || grip._id !== event.pointerId) return;
-    // После отпускания вне окна первым может прийти движение без нажатия.
-    if (event.type === 'pointermove' && event.pointerType && !event.buttons) {
-      return go(grip._moved ? (position() >= .5 ? 1 : 0) : goal, 0);
-    }
-    const delta = event[client] - grip._start;
+  function move(point: PointerPoint): void {
+    if (!grip) return;
+    const delta = point[client] - grip._start;
     if (!grip._moved && Math.abs(delta) < 4) {
-      if (Math.abs(event[cross] - grip._cross) >= 4) dragged = true;
+      if (Math.abs(point[cross] - grip._cross) >= 4) dragged = true;
       return;
     }
     dragged = grip._moved = true;
-    const a = grip._distance, b = grip._curve;
-    const raw = grip._from + (b
-      ? 2 * delta / (a + Math.sign(a) * Math.sqrt(Math.max(0, a * a + 4 * b * delta)))
-      : delta / a);
-    const p = Math.min(1, Math.max(0, raw));
-    // На краю не копим лишний ход. Разворот сразу ведёт компонент назад.
-    if (raw !== p) {
-      const step = p - grip._from;
-      grip._start = event[client] - step * (a + b * step);
-    }
-    const advance = p - grip._peak, time = event.timeStamp / 1000;
-    if (advance * grip._direction < 0 && Math.abs(advance * grip._distance) >= 4) {
-      grip._tracker = createInputVelocityTracker();
-      grip._tracker.push(grip._peak, grip._time);
-      grip._direction = 0;
-    }
-    if (advance * grip._direction >= 0) {
-      if (advance) grip._direction = Math.sign(advance);
-      grip._peak = p;
-      grip._time = time;
-    }
-    grip._tracker.push(p, time);
+    const p = grip._progress(point[client]);
     seek(p);
+    const step = p - grip._peak;
+    if (step * grip._velocity < 0) {
+      if (Math.abs(point[client] - grip._coordinate) < 4) return;
+      grip._velocity = 0;
+    }
+    // Интегрируем скорость между соседними точками. При совпадении времён
+    // предел (1 − exp(−k·dt)) / dt равен k. Историю событий хранить не нужно.
+    const dt = point.t - grip._time;
+    const keep = Math.exp(-VELOCITY_RATE * dt);
+    grip._velocity = grip._velocity * keep + step * (dt > 0 ? (1 - keep) / dt : VELOCITY_RATE);
+    grip._peak = p;
+    grip._time = point.t;
+    grip._coordinate = point[client];
   }
-  function up(event: PointerEvent): void {
-    if (!grip || grip._id !== event.pointerId) return;
-    if (event.type !== 'pointerup') return go(goal, 0);
-    move(event);
+  function up(point: PointerPoint): void {
+    if (!grip) return;
     if (!grip._moved) return go(dragged ? goal : goal ? 0 : 1, 0);
-    const v = grip._tracker.velocity();
+    const v = grip._velocity * Math.exp(-VELOCITY_RATE * (point.t - grip._time));
     go(position() + v * .18 >= .5 ? 1 : 0, v);
   }
 
-  rest(goal);
+  if (!signal.aborted) rest(goal);
   clock.onfinish = clock.oncancel = () => {
     if (flight && (clock.playState === 'finished' || clock.playState === 'idle')) rest(goal);
   };
-  const pointer = (kind: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'lostpointercapture',
-    listener: (event: PointerEvent) => void) => handle.addEventListener(kind, listener, { signal });
-  pointer('pointerdown', down);
-  pointer('pointermove', move);
-  pointer('pointerup', up);
-  pointer('pointercancel', up);
-  pointer('lostpointercapture', up);
-  handle.addEventListener('dragstart', event => { if (grip) event.preventDefault(); }, { signal });
   handle.addEventListener('click', event => {
     if (!event.detail) go(goal ? 0 : 1);
     else if (dragged) {
@@ -264,14 +256,5 @@ export function snap(
       event.stopImmediatePropagation();
     }
   }, { signal, capture: true });
-  function dispose(): void {
-    if (signal.aborted) return;
-    events.abort();
-    installed.delete(handle);
-    release();
-    clock.onfinish = clock.oncancel = null;
-    rest();
-  }
-  installed.set(handle, dispose);
   return { to: stop => go(stop), dispose };
 }

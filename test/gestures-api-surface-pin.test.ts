@@ -37,13 +37,13 @@ describe('gestures-api-surface-pin: формы возвращаемых конт
 
   it('PanRecognizer', () => {
     expect(Object.keys(createPan()).sort()).toEqual(
-      ['panning', 'pointerCancel', 'pointerDown', 'pointerMove', 'pointerUp'],
+      ['axis', 'panning', 'pointerCancel', 'pointerDown', 'pointerMove', 'pointerUp'],
     );
   });
 
   it('DragControls', () => {
     expect(Object.keys(createDrag()).sort()).toEqual(
-      ['dragging', 'gliding', 'pointerCancel', 'pointerDown', 'pointerMove', 'pointerUp', 'stop', 'x', 'y'],
+      ['axis', 'dragging', 'gliding', 'pointerCancel', 'pointerDown', 'pointerMove', 'pointerUp', 'stop', 'x', 'y'],
     );
   });
 });

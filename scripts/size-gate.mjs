@@ -46,7 +46,8 @@ export const BESPOKE_SUBPATH_GATES = {
 
 export const IMPORT_COST_SCENARIOS = [
   { name: 'root reveal', gate: 1000, code: `import { reveal } from '%DIST%/../motion/index.js'; reveal('.card', { stagger: 35 });` },
-  { name: 'root snap', gate: 2800, code: `import { snap } from '%DIST%/../motion/index.js'; snap(handle, [[panel, { y: [320, 0] }]]);` },
+  { name: 'root bindPointer', gate: 1024, code: `import { bindPointer } from '%DIST%/../motion/index.js'; bindPointer(handle, drag);` },
+  { name: 'root snap', gate: 3072, code: `import { snap } from '%DIST%/../motion/index.js'; snap(handle, [[panel, { y: [320, 0] }]]);` },
   {
     name: 'root playback',
     gate: 16_000,

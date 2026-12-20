@@ -5,7 +5,7 @@
 | Прервать анимацию | [Вернуть уведомление](#вернуть-уведомление) · [Снова открыть диалог](#диалог-с-прерываемым-закрытием) |
 | Работать со списком | [Показать по очереди](getting-started.md#покажите-список) · [Переместить карточки](#независимые-цели-для-группы-элементов) · [Изменить порядок](#перестановка-списка-или-сетки) |
 | Реагировать на прокрутку | [Появление в окне](#появление-в-окне) · [Привязка к прокрутке](#движение-при-прокрутке) |
-| Управлять жестом | [Плеер](getting-started.md#потяните-панель) · [Слежение](#слежение-за-указателем) · [Инерция](#перетаскивание-с-инерцией) · [Панель и карусель](#прямой-ввод-панель-и-карусель) |
+| Управлять жестом | [Плеер](getting-started.md#потяните-панель) · [Слежение](#слежение-за-указателем) · [Инерция](#перетаскивание-с-инерцией) · [Панель и карусель](#панель-и-карусель) |
 | Связать с компонентом | [React и Solid](#анимации-принадлежащие-компоненту) · [Загрузка файла](#карточка-загрузки-одна-модель-разные-движения) · [Навигация](#навигация-выбор-и-клавиатурный-фокус-независимы) |
 
 ## Вернуть уведомление
@@ -218,63 +218,26 @@ export function followPointer(marker: HTMLElement) {
 
 ## Перетаскивание с инерцией
 
-Бросьте карточку вдоль оси X и перехватите на ходу. Она движется в пределах
-300 пикселей. Стиль `touch-action: pan-y` оставит вертикальную прокрутку странице.
-
-Подключите жест через `const stop = dragCard(card)`.
-При удалении карточки вызовите `stop()`.
-
-<details>
-<summary>Код dragCard</summary>
+Бросьте карточку и поймайте на ходу. Она движется в пределах 300 пикселей
+по горизонтали. Вертикальная прокрутка остаётся у страницы.
 
 ```typescript
-import { createDrag } from '@labpics/motion/gestures';
+import { bindPointer } from '@labpics/motion'
+import { createDrag } from '@labpics/motion/gestures'
 
 export function dragCard(card: HTMLElement) {
-  const events = new AbortController();
-  const { signal } = events;
   const drag = createDrag({
-    axis: 'x', bounds: { x: { min: 0, max: 300 } }, rubberBand: 0,
-    matchMedia: window.matchMedia.bind(window),
-    requestFrame: requestAnimationFrame.bind(window),
-    onStep: x => { card.style.translate = x + 'px'; },
-  });
-  const point = (e: PointerEvent) => ({ x: e.clientX, y: e.clientY, t: e.timeStamp / 1000 });
-  let active: number | undefined;
-  card.addEventListener('pointerdown', e => {
-    if (!e.isPrimary || e.button !== 0 || active !== undefined) return;
-    card.setPointerCapture(e.pointerId);
-    active = e.pointerId;
-    drag.pointerDown(point(e));
-  }, { signal });
-  card.addEventListener('pointermove', e => {
-    if (e.pointerId !== active) return;
-    if (e.pointerType && !e.buttons) cancel(e);
-    else drag.pointerMove(point(e));
-  }, { signal });
-  card.addEventListener('pointerup', e => {
-    if (e.pointerId !== active) return;
-    active = undefined;
-    drag.pointerUp(point(e));
-  }, { signal });
-  const cancel = (e: PointerEvent) => {
-    if (e.pointerId !== active) return;
-    active = undefined;
-    if (card.hasPointerCapture(e.pointerId)) card.releasePointerCapture(e.pointerId);
-    drag.pointerCancel();
-  };
-  card.addEventListener('pointercancel', cancel, { signal });
-  card.addEventListener('lostpointercapture', cancel, { signal });
-
-  return () => {
-    events.abort();
-    if (active !== undefined && card.hasPointerCapture(active)) card.releasePointerCapture(active);
-    drag.pointerCancel();
-  };
+    axis: 'x',
+    bounds: { x: { min: 0, max: 300 } },
+    rubberBand: 0,
+    onStep: x => { card.style.translate = x + 'px' },
+  })
+  return bindPointer(card, drag)
 }
 ```
 
-</details>
+Вызовите `const gesture = dragCard(card)`. При удалении карточки
+`gesture.dispose()` остановит и бросок, и активное перетаскивание.
 
 ## Изменить размер карточки
 
@@ -562,7 +525,7 @@ export function bindInteractionScale(element: HTMLElement) {
 `button.destroy()` вернёт исходный `scale`.
 [Как меняется приоритет состояний](behaviors.md#каскад-визуальных-намерений).
 
-## Прямой ввод: панель и карусель
+## Панель и карусель
 
 Если у панели два положения, вложите кнопку `handle` в панель и задайте высоту хода.
 Теперь панель можно открыть нажатием, потянуть и поймать на полпути.
@@ -575,12 +538,12 @@ closeButton.onclick = () => sheet.to(0)
 ```
 
 [Добавьте обложку](getting-started.md#потяните-панель), чтобы она росла вместе с панелью.
-Для нескольких остановок можно [выбрать цель по скорости броска](compositor.md).
+Для нескольких остановок можно [выбрать цель по скорости броска](#панель-с-несколькими-остановками).
 
 | Пример | Что нужно в разметке |
 | --- | --- |
-| `mountSnapPanel(root)` | Внутри `[data-panel]` разместите `[data-handle]` с `touch-action: none` и кнопку `[data-close]`. Кнопку `[data-open]` поставьте снаружи |
-| `mountPagedCarousel(root)` | Внутри `[data-viewport]` с `overflow: hidden` расположите ленту `[data-track]` с `touch-action: pan-y`. Рядом добавьте кнопки `[data-previous]`, `[data-next]` и подпись `[data-page-status]` с `role="status"` |
+| `mountSnapPanel(root)` | Внутри `[data-panel]` разместите `[data-handle]` и кнопку `[data-close]`. Кнопку `[data-open]` поставьте снаружи |
+| `mountPagedCarousel(root)` | Внутри `[data-viewport]` с `overflow: hidden` расположите ленту `[data-track]`. Рядом добавьте кнопки `[data-previous]`, `[data-next]` и подпись `[data-page-status]` с `role="status"` |
 
 У панели три положения — 0, 160 и 320 пикселей. Страницы в ленте идут в ряд
 и занимают всю ширину окна карусели. При удалении компонента вызовите
@@ -591,46 +554,22 @@ closeButton.onclick = () => sheet.to(0)
 
 <!-- compositor-follow-recipes:start -->
 ```typescript
+import { bindPointer } from '@labpics/motion';
 import { createCompositorFollow, type CompositorFollow } from '@labpics/motion/compositor/follow';
 
 function pointerInput(
-  handle: HTMLElement, motion: CompositorFollow, axis: 'clientX' | 'clientY',
+  handle: HTMLElement, motion: CompositorFollow, axis: 'x' | 'y',
   limit: (value: number) => number,
   release: (value: number, t: number, cancelled: boolean) => void,
 ) {
-  const events = new AbortController();
-  let active: { id: number; coordinate: number; origin: number } | undefined;
-  const cancel = () => {
-    const id = active?.id;
-    active = undefined;
-    if (id !== undefined && handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
-  };
-  const valueAt = (e: PointerEvent) => limit(active!.origin + e[axis] - active!.coordinate);
-  handle.addEventListener('pointerdown', (e) => {
-    if (active || !e.isPrimary || e.button !== 0) return;
-    active = { id: e.pointerId, coordinate: e[axis], origin: motion.beginFollow(e.timeStamp / 1000) };
-    handle.setPointerCapture(e.pointerId);
-  }, { signal: events.signal });
-  handle.addEventListener('dragstart', (e) => {
-    if (active) e.preventDefault();
-  }, { signal: events.signal });
-  const finish = (e: PointerEvent) => {
-    if (e.pointerId !== active?.id) return;
-    const t = e.timeStamp / 1000;
-    const cancelled = e.type !== 'pointerup';
-    if (!cancelled) motion.follow(valueAt(e), t);
-    cancel();
-    release(motion.value, t, cancelled);
-  };
-  handle.ownerDocument.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== active?.id) return;
-    if (e.pointerType && !e.buttons) finish(e);
-    else motion.follow(valueAt(e), e.timeStamp / 1000);
-  }, { signal: events.signal });
-  handle.ownerDocument.addEventListener('pointerup', finish, { signal: events.signal });
-  handle.ownerDocument.addEventListener('pointercancel', finish, { signal: events.signal });
-  handle.addEventListener('lostpointercapture', finish, { signal: events.signal });
-  return { cancel, destroy() { events.abort(); cancel(); motion.destroy(); } };
+  let offset = 0;
+  return bindPointer(handle, {
+    axis,
+    pointerDown(p) { offset = motion.beginFollow(p.t) - p[axis]; },
+    pointerMove(p) { motion.follow(limit(p[axis] + offset), p.t); },
+    pointerUp(p) { release(motion.value, p.t, false); },
+    pointerCancel(t) { release(motion.value, t, true); },
+  });
 }
 
 export function mountSnapPanel(root: HTMLElement): () => void {
@@ -638,7 +577,6 @@ export function mountSnapPanel(root: HTMLElement): () => void {
   const open = root.querySelector<HTMLButtonElement>('[data-open]')!;
   const close = root.querySelector<HTMLButtonElement>('[data-close]')!;
   const handle = root.querySelector<HTMLElement>('[data-handle]')!;
-  const events = new AbortController();
   const snaps = [0, 160, 320];
   let target = 320;
   panel.style.transform = 'translateY(320px)';
@@ -657,7 +595,7 @@ export function mountSnapPanel(root: HTMLElement): () => void {
     panel.inert = next === 320;
   };
   present(target);
-  const input = pointerInput(handle, motion, 'clientY', (y) => Math.max(0, Math.min(320, y)),
+  const input = pointerInput(handle, motion, 'y', (y) => Math.max(0, Math.min(320, y)),
     (value, t, cancelled) => {
       const next = cancelled ? target : snaps.reduce((a, b) => Math.abs(b - value) < Math.abs(a - value) ? b : a);
       present(next);
@@ -665,11 +603,11 @@ export function mountSnapPanel(root: HTMLElement): () => void {
     });
   open.addEventListener('click', () => {
     input.cancel(); present(0); motion.retarget(0); close.focus();
-  }, { signal: events.signal });
+  }, { signal: input.signal });
   close.addEventListener('click', () => {
     input.cancel(); open.focus(); present(320); motion.retarget(320);
-  }, { signal: events.signal });
-  return () => { events.abort(); input.destroy(); };
+  }, { signal: input.signal });
+  return () => { input.dispose(); motion.destroy(); };
 }
 
 export function mountPagedCarousel(root: HTMLElement): () => void {
@@ -678,7 +616,6 @@ export function mountPagedCarousel(root: HTMLElement): () => void {
   const previous = root.querySelector<HTMLButtonElement>('[data-previous]')!;
   const next = root.querySelector<HTMLButtonElement>('[data-next]')!;
   const status = root.querySelector<HTMLElement>('[data-page-status]')!;
-  const events = new AbortController();
   const width = viewport.clientWidth;
   const count = track.children.length;
   let page = 0;
@@ -696,15 +633,15 @@ export function mountPagedCarousel(root: HTMLElement): () => void {
     previous.disabled = page === 0; next.disabled = page === count - 1;
   };
   present(0);
-  const input = pointerInput(track, motion, 'clientX', (x) => Math.max(-(count - 1) * width, Math.min(0, x)),
+  const input = pointerInput(track, motion, 'x', (x) => Math.max(-(count - 1) * width, Math.min(0, x)),
     (value, t, cancelled) => {
       present(cancelled ? page : Math.round(-value / width));
       motion.settle(-page * width, t);
     });
   const go = (index: number) => { input.cancel(); present(index); motion.retarget(-page * width); };
-  previous.addEventListener('click', () => go(page - 1), { signal: events.signal });
-  next.addEventListener('click', () => go(page + 1), { signal: events.signal });
-  return () => { events.abort(); input.destroy(); };
+  previous.addEventListener('click', () => go(page - 1), { signal: input.signal });
+  next.addEventListener('click', () => go(page + 1), { signal: input.signal });
+  return () => { input.dispose(); motion.destroy(); };
 }
 ```
 <!-- compositor-follow-recipes:end -->
@@ -727,8 +664,8 @@ const sheet = mountCompositorSheet(root, {
 sheet.select(1);
 ```
 
-Добавьте в `[data-sheet-panel]` кнопку `[data-sheet-handle]` с
-`touch-action: none`. Стрелки вверх и вниз выбирают соседнюю остановку,
+Добавьте в `[data-sheet-panel]` кнопку `[data-sheet-handle]`.
+Стрелки вверх и вниз выбирают соседнюю остановку,
 Home и End — крайние. Дополнительные кнопки `[data-sheet-snap="0"]`,
 `[data-sheet-snap="1"]` выбирают остановку по индексу.
 
@@ -742,6 +679,7 @@ Home и End — крайние. Дополнительные кнопки `[data
 
 <!-- recipe:compositor-sheet -->
 ```typescript
+import { bindPointer } from '@labpics/motion';
 import { CompositorSpring } from '@labpics/motion/compositor';
 import { createDecay } from '@labpics/motion/decay';
 
@@ -762,7 +700,7 @@ export function mountCompositorSheet(root: HTMLElement, options: {
     return copy;
   };
   let points = check(options.snapPoints), selected = 0, paused = false;
-  let pointer: number | undefined, anchor = 0, coordinate = 0;
+  let anchor = 0, coordinate = 0;
   let live: ReturnType<CompositorSpring['handoffToLive']> | undefined;
   const events = new AbortController();
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -791,14 +729,10 @@ export function mountCompositorSheet(root: HTMLElement, options: {
     matchMedia: () => ({ matches: quiet() }), requestFrame: options.requestFrame,
   });
   const bounded = (value: number) => Math.max(points[0]!, Math.min(points.at(-1)!, value));
-  const releaseCapture = () => {
-    const id = pointer; pointer = undefined;
-    if (id !== undefined && handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
-  };
   const select = (index: number) => {
     if (events.signal.aborted) return;
     if (!Number.isInteger(index) || index < 0 || index >= points.length) throw new RangeError('Нет такого snap');
-    releaseCapture(); live = undefined; selected = index;
+    live = undefined; input.cancel(); selected = index;
     if (!paused) {
       if (quiet()) motion.handoffToLive(points[index]!).snapTo(points[index]!);
       else motion.handoffToCompositor(points[index]!);
@@ -806,34 +740,28 @@ export function mountCompositorSheet(root: HTMLElement, options: {
     const onSelect = options.onSelect;
     if (!events.signal.aborted && selected === index && onSelect != null) Reflect.apply(onSelect, options, [index]);
   };
-  const follow = (event: PointerEvent) => {
-    if (pointer !== event.pointerId || !live) return;
-    coordinate = event.clientY;
-    const goal = bounded(anchor + coordinate);
-    if (quiet()) live.snapTo(goal); else live.setTarget(goal);
-  };
-  const finish = (event: PointerEvent, cancelled: boolean) => {
-    if (pointer !== event.pointerId || !live) return;
-    if (!cancelled) follow(event);
-    const rest = createDecay({ from: live.value, velocity: live.velocity }).rest;
-    const next = cancelled ? selected : points.reduce((best, value, index) =>
-      Math.abs(value - rest) < Math.abs(points[best]! - rest) ? index : best, 0);
-    select(next);
-  };
-  handle.addEventListener('pointerdown', event => {
-    if (paused || pointer !== undefined || !event.isPrimary || event.button !== 0) return;
-    event.preventDefault(); handle.focus({ preventScroll: true });
-    live = motion.handoffToLive();
-    coordinate = event.clientY; anchor = live.value - coordinate; pointer = event.pointerId;
-    handle.setPointerCapture(event.pointerId);
-  }, { signal: events.signal });
-  handle.addEventListener('pointermove', event => {
-    if (event.pointerType && !event.buttons) finish(event, true);
-    else follow(event);
-  }, { signal: events.signal });
-  handle.addEventListener('pointerup', event => finish(event, false), { signal: events.signal });
-  handle.addEventListener('pointercancel', event => finish(event, true), { signal: events.signal });
-  handle.addEventListener('lostpointercapture', event => finish(event, true), { signal: events.signal });
+  const input = bindPointer(handle, {
+    axis: 'y',
+    pointerDown(p) {
+      if (paused) return false;
+      p.event.preventDefault(); handle.focus({ preventScroll: true });
+      live = motion.handoffToLive();
+      coordinate = p.y; anchor = live.value - coordinate;
+    },
+    pointerMove(p) {
+      if (!live) return;
+      coordinate = p.y;
+      const goal = bounded(anchor + coordinate);
+      if (quiet()) live.snapTo(goal); else live.setTarget(goal);
+    },
+    pointerUp() {
+      if (!live) return;
+      const rest = createDecay({ from: live.value, velocity: live.velocity }).rest;
+      select(points.reduce((best, value, index) =>
+        Math.abs(value - rest) < Math.abs(points[best]! - rest) ? index : best, 0));
+    },
+    pointerCancel() { if (live && !paused) select(selected); },
+  });
   handle.addEventListener('keydown', event => {
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? points.length - 1
@@ -845,7 +773,7 @@ export function mountCompositorSheet(root: HTMLElement, options: {
     if (button && root.contains(button)) select(Number(button.dataset.sheetSnap));
   }, { signal: events.signal });
   reduced.addEventListener('change', () => {
-    if (live && pointer !== undefined) live.snapTo(bounded(anchor + coordinate));
+    if (live && input.active) live.snapTo(bounded(anchor + coordinate));
     else select(selected);
   }, { signal: events.signal });
   return {
@@ -853,17 +781,17 @@ export function mountCompositorSheet(root: HTMLElement, options: {
     resize(next: readonly number[]) {
       if (events.signal.aborted) return;
       points = check(next); selected = Math.min(selected, points.length - 1);
-      if (pointer !== undefined && live) {
+      if (input.active && live) {
         anchor = live.value - coordinate;
         const goal = bounded(live.value);
         if (quiet()) live.snapTo(goal); else live.setTarget(goal);
       } else select(selected);
     },
-    pause() { if (!events.signal.aborted) { releaseCapture(); paused = true; (live ?? motion.handoffToLive()).stop(); live = undefined; } },
+    pause() { if (!events.signal.aborted) { paused = true; input.cancel(); (live ?? motion.handoffToLive()).stop(); live = undefined; } },
     resume() { if (!events.signal.aborted) { paused = false; select(selected); } },
     destroy() {
       if (events.signal.aborted) return;
-      events.abort(); releaseCapture(); live = undefined; motion.destroy();
+      events.abort(); live = undefined; input.dispose(); motion.destroy();
       if (originalTransform) panel.style.setProperty('transform', originalTransform, originalTransformPriority);
       else panel.style.removeProperty('transform');
       let active: Element | null = focused();
@@ -878,7 +806,7 @@ export function mountCompositorSheet(root: HTMLElement, options: {
 
 <a id="pager-страницы-и-rtl-принадлежат-компоненту"></a>
 
-## Карусель с поддержкой RTL
+## Карусель для LTR и RTL
 
 ```typescript
 const pager = mountCompositorPager(root);
@@ -888,7 +816,7 @@ pager.select(1);
 - В `[data-pager-viewport]` с `overflow: hidden` добавьте ленту
   `[data-pager-track]` с `display: flex`. Её дочерние элементы
   `[data-page]` занимают по одной странице через `flex: 0 0 100%`.
-- Задайте кнопке `[data-pager-handle]` стиль `touch-action: none`.
+- Чтобы тянуть ленту за ручку, добавьте кнопку `[data-pager-handle]`.
   Стрелки влево и вправо учитывают `direction`. Также работают Home, End,
   PageUp и PageDown.
 - Кнопки `[data-page-index="0"]`, `[data-page-index="1"]` сразу выбирают страницу.
@@ -901,6 +829,7 @@ pager.select(1);
 
 <!-- recipe:compositor-pager -->
 ```typescript
+import { bindPointer } from '@labpics/motion';
 import { CompositorSpring } from '@labpics/motion/compositor';
 import { createDecay } from '@labpics/motion/decay';
 
@@ -920,7 +849,7 @@ export function mountCompositorPager(root: HTMLElement, options: {
     return { width, count, sign: getComputedStyle(viewport).direction === 'rtl' ? 1 : -1 };
   };
   let geometry = measure(), selected = 0, paused = false;
-  let pointer: number | undefined, anchor = 0, coordinate = 0;
+  let anchor = 0, coordinate = 0;
   let live: ReturnType<CompositorSpring['handoffToLive']> | undefined;
   const events = new AbortController();
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -951,14 +880,10 @@ export function mountCompositorPager(root: HTMLElement, options: {
     format, apply: value => { track.style.transform = String(value); },
     matchMedia: () => ({ matches: quiet() }), requestFrame: options.requestFrame,
   });
-  const releaseCapture = () => {
-    const id = pointer; pointer = undefined;
-    if (id !== undefined && handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
-  };
   const select = (index: number) => {
     if (events.signal.aborted) return;
     if (!Number.isInteger(index) || index < 0 || index >= geometry.count) throw new RangeError('Нет такой страницы');
-    releaseCapture(); live = undefined; selected = index;
+    live = undefined; input.cancel(); selected = index;
     if (!paused) {
       if (quiet()) motion.handoffToLive(offset(index)).snapTo(offset(index));
       else motion.handoffToCompositor(offset(index));
@@ -966,33 +891,27 @@ export function mountCompositorPager(root: HTMLElement, options: {
     const onSelect = options.onSelect;
     if (!events.signal.aborted && selected === index && onSelect != null) Reflect.apply(onSelect, options, [index]);
   };
-  const follow = (event: PointerEvent) => {
-    if (pointer !== event.pointerId || !live) return;
-    coordinate = event.clientX;
-    const goal = bounded(anchor + coordinate);
-    if (quiet()) live.snapTo(goal); else live.setTarget(goal);
-  };
-  const finish = (event: PointerEvent, cancelled: boolean) => {
-    if (pointer !== event.pointerId || !live) return;
-    if (!cancelled) follow(event);
-    const rest = createDecay({ from: live.value, velocity: live.velocity }).rest;
-    select(cancelled ? selected : Math.max(0, Math.min(geometry.count - 1,
-      Math.round(rest / (geometry.sign * geometry.width)))));
-  };
-  handle.addEventListener('pointerdown', event => {
-    if (paused || pointer !== undefined || !event.isPrimary || event.button !== 0) return;
-    event.preventDefault(); handle.focus({ preventScroll: true });
-    live = motion.handoffToLive();
-    coordinate = event.clientX; anchor = live.value - coordinate; pointer = event.pointerId;
-    handle.setPointerCapture(event.pointerId);
-  }, { signal: events.signal });
-  handle.addEventListener('pointermove', event => {
-    if (event.pointerType && !event.buttons) finish(event, true);
-    else follow(event);
-  }, { signal: events.signal });
-  handle.addEventListener('pointerup', event => finish(event, false), { signal: events.signal });
-  handle.addEventListener('pointercancel', event => finish(event, true), { signal: events.signal });
-  handle.addEventListener('lostpointercapture', event => finish(event, true), { signal: events.signal });
+  const input = bindPointer(handle, {
+    axis: 'x',
+    pointerDown(p) {
+      if (paused) return false;
+      p.event.preventDefault(); handle.focus({ preventScroll: true });
+      live = motion.handoffToLive();
+      coordinate = p.x; anchor = live.value - coordinate;
+    },
+    pointerMove(p) {
+      if (!live) return;
+      coordinate = p.x;
+      const goal = bounded(anchor + coordinate);
+      if (quiet()) live.snapTo(goal); else live.setTarget(goal);
+    },
+    pointerUp() {
+      if (!live) return;
+      const rest = createDecay({ from: live.value, velocity: live.velocity }).rest;
+      select(Math.max(0, Math.min(geometry.count - 1, Math.round(rest / (geometry.sign * geometry.width)))));
+    },
+    pointerCancel() { if (live && !paused) select(selected); },
+  });
   handle.addEventListener('keydown', event => {
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     const step = event.key === 'ArrowRight' ? -geometry.sign : event.key === 'ArrowLeft' ? geometry.sign
@@ -1006,7 +925,7 @@ export function mountCompositorPager(root: HTMLElement, options: {
     if (button && root.contains(button)) select(Number(button.dataset.pageIndex));
   }, { signal: events.signal });
   reduced.addEventListener('change', () => {
-    if (live && pointer !== undefined) live.snapTo(bounded(anchor + coordinate));
+    if (live && input.active) live.snapTo(bounded(anchor + coordinate));
     else select(selected);
   }, { signal: events.signal });
   return {
@@ -1014,17 +933,17 @@ export function mountCompositorPager(root: HTMLElement, options: {
     resize() {
       if (events.signal.aborted) return;
       geometry = measure(); selected = Math.min(selected, geometry.count - 1);
-      if (pointer !== undefined && live) {
+      if (input.active && live) {
         anchor = live.value - coordinate;
         const goal = bounded(live.value);
         if (quiet()) live.snapTo(goal); else live.setTarget(goal);
       } else select(selected);
     },
-    pause() { if (!events.signal.aborted) { releaseCapture(); paused = true; (live ?? motion.handoffToLive()).stop(); live = undefined; } },
+    pause() { if (!events.signal.aborted) { paused = true; input.cancel(); (live ?? motion.handoffToLive()).stop(); live = undefined; } },
     resume() { if (!events.signal.aborted) { paused = false; select(selected); } },
     destroy() {
       if (events.signal.aborted) return;
-      events.abort(); releaseCapture(); live = undefined; motion.destroy();
+      events.abort(); live = undefined; input.dispose(); motion.destroy();
       if (originalTransform) track.style.setProperty('transform', originalTransform, originalTransformPriority);
       else track.style.removeProperty('transform');
       let active: Element | null = focused();
@@ -1084,6 +1003,7 @@ const dispose = mountReorder(
 <!-- reorder-component-recipe:start -->
 ```typescript
 import { createReorder, type ReorderSession, type ReorderStep } from '@labpics/motion/behaviors/reorder';
+import { bindPointer } from '@labpics/motion';
 import { createPan } from '@labpics/motion/gestures';
 import { createDomProjection } from '@labpics/motion/projection';
 
@@ -1094,7 +1014,6 @@ export function mountReorder(root: HTMLElement, status: HTMLElement): () => void
   let keys = Array.from(slots.keys());
   let disposed = false, dirty = false;
   let session: ReorderSession | undefined;
-  let pointer: number | undefined;
   let startX = 0, startY = 0;
   const media = win.matchMedia('(prefers-reduced-motion: reduce)');
   const projection = createDomProjection({ radius: false, matchMedia: () => media });
@@ -1120,17 +1039,14 @@ export function mountReorder(root: HTMLElement, status: HTMLElement): () => void
   const markDirty = () => { dirty = true; };
   const refresh = () => { if (dirty) { state.update(measure()); dirty = false; } };
   function finish(): void {
-    const captured = pointer; pointer = undefined;
     session?.end(); session = undefined;
     for (const node of slots.values()) node.querySelector('[data-grip]')!.setAttribute('aria-pressed', 'false');
-    if (captured !== undefined && root.hasPointerCapture(captured)) root.releasePointerCapture(captured);
   }
   const pan = createPan({
     threshold: 4,
     onPan(event) { refresh(); session?.move({ x: startX + event.dx, y: startY + event.dy }); },
     onPanEnd: finish,
   });
-  const point = (e: PointerEvent) => ({ x: e.clientX, y: e.clientY, t: e.timeStamp / 1000 });
   const slotFor = (e: Event) => {
     const node = (e.target as Element).closest<HTMLElement>('[data-key]');
     return node?.parentElement === root ? node : undefined;
@@ -1142,30 +1058,28 @@ export function mountReorder(root: HTMLElement, status: HTMLElement): () => void
       try { handler(e); } catch (error) { cleanup(); throw error; }
     }) as EventListener, { signal: listeners.signal });
   };
-  listen<PointerEvent>('pointerdown', e => {
-    const node = slotFor(e);
-    if (!node || !(e.target as Element).closest('[data-grip]') || e.button !== 0 || pointer !== undefined) return;
-    finish(); state.update(measure()); dirty = false;
-    session = state.start(node.dataset.key!);
-    if (!session) return;
-    e.preventDefault();
-    const r = node.getBoundingClientRect(); startX = r.x + r.width / 2; startY = r.y + r.height / 2;
-    pointer = e.pointerId; root.setPointerCapture(pointer); pan.pointerDown(point(e));
-    node.querySelector<HTMLElement>('[data-grip]')!.focus({ preventScroll: true });
-    node.querySelector('[data-grip]')!.setAttribute('aria-pressed', 'true');
+  const input = bindPointer(root, {
+    pointerDown(p) {
+      const node = slotFor(p.event);
+      if (!node || !(p.event.target as Element).closest('[data-grip]')) return false;
+      finish(); state.update(measure()); dirty = false;
+      session = state.start(node.dataset.key!);
+      if (!session) return false;
+      p.event.preventDefault();
+      const r = node.getBoundingClientRect(); startX = r.x + r.width / 2; startY = r.y + r.height / 2;
+      pan.pointerDown(p);
+      const grip = node.querySelector<HTMLElement>('[data-grip]')!;
+      grip.focus({ preventScroll: true });
+      grip.setAttribute('aria-pressed', 'true');
+    },
+    pointerMove(p) { pan.pointerMove(p); },
+    pointerUp(p) { pan.pointerUp(p); finish(); },
+    pointerCancel() { pan.pointerCancel(); finish(); },
   });
-  listen<PointerEvent>('pointermove', e => {
-    if (e.pointerId !== pointer) return;
-    if (e.pointerType && !e.buttons) cancelPointer(e);
-    else pan.pointerMove(point(e));
-  });
-  listen<PointerEvent>('pointerup', e => { if (e.pointerId === pointer) { pan.pointerUp(point(e)); finish(); } });
-  const cancelPointer = (e: PointerEvent) => { if (e.pointerId === pointer) { pan.pointerCancel(); finish(); } };
-  listen('pointercancel', cancelPointer); listen('lostpointercapture', cancelPointer);
   const directions: Record<string, ReorderStep> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'first', End: 'last' };
   listen<KeyboardEvent>('keydown', e => {
     const node = slotFor(e);
-    if (!node || !(e.target as Element).matches('[data-grip]') || pointer !== undefined) return;
+    if (!node || !(e.target as Element).matches('[data-grip]') || input.active) return;
     if (session?.active && state.activeKey !== node.dataset.key) finish();
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault(); if (e.repeat) return;
@@ -1184,7 +1098,7 @@ export function mountReorder(root: HTMLElement, status: HTMLElement): () => void
     const action = button.dataset.move;
     if (action !== 'previous' && action !== 'next') return;
     button.focus({ preventScroll: true });
-    pan.pointerCancel(); finish(); state.update(measure()); dirty = false;
+    input.cancel(); finish(); state.update(measure()); dirty = false;
     session = state.start(node.dataset.key!); session?.step(action); finish();
   });
   const resize = new ResizeObserver(markDirty); resize.observe(root);
@@ -1195,7 +1109,7 @@ export function mountReorder(root: HTMLElement, status: HTMLElement): () => void
   function cleanup(): void {
     if (disposed) return;
     disposed = true; listeners.abort(); resize.disconnect(); media.removeEventListener('change', reduced);
-    pan.pointerCancel(); finish(); state.destroy(); projection.cancel();
+    input.dispose(); finish(); state.destroy(); projection.cancel();
   }
   return cleanup;
 }

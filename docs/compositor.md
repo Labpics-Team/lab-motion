@@ -7,17 +7,16 @@
 Для двух положений достаточно [`snap`](getting-started.md#потяните-панель).
 Здесь разберём, как выбирать между несколькими остановками.
 
-## Прямой ввод
+## Панель с тремя остановками
 
 У панели три положения по вертикали с шагом 160 пикселей.
-Передавайте события захваченного указателя в `begin`, `move` и `release`.
+Отпустите ручку между ними. Панель доедет до ближайшей остановки.
 
 ```typescript
-import {
-  createCompositorFollow,
-} from '@labpics/motion/compositor/follow';
+import { bindPointer } from '@labpics/motion'
+import { createCompositorFollow } from '@labpics/motion/compositor/follow'
 
-export function trackPanel(panel: HTMLElement) {
+export function trackPanel(panel: HTMLElement, handle: HTMLElement) {
   const motion = createCompositorFollow({
     target: panel, property: 'transform', from: 0, to: 0,
     spring: { mass: 1, stiffness: 170, damping: 26 },
@@ -26,20 +25,18 @@ export function trackPanel(panel: HTMLElement) {
     matchMedia: window.matchMedia.bind(window),
   });
 
-  let offset = 0;
-  function begin(e: PointerEvent) {
-    offset = motion.beginFollow(e.timeStamp / 1000) - e.clientY;
-  }
-  function move(e: PointerEvent) {
-    const y = Math.max(0, Math.min(320, e.clientY + offset));
-    motion.follow(y, e.timeStamp / 1000);
-  }
-  function release(e: PointerEvent) {
-    move(e);
-    const stop = Math.round(motion.value / 160) * 160;
-    motion.settle(stop, e.timeStamp / 1000);
-  }
-  return { begin, move, release, destroy: () => motion.destroy() };
+  let offset = 0, stop = 0;
+  return bindPointer(handle, {
+    axis: 'y',
+    pointerDown({ y, t }) { offset = motion.beginFollow(t) - y; },
+    pointerMove({ y, t }) { motion.follow(Math.max(0, Math.min(320, y + offset)), t); },
+    pointerUp({ t }) {
+      stop = Math.round(motion.value / 160) * 160;
+      motion.settle(stop, t);
+    },
+    pointerCancel(t) { motion.settle(stop, t); },
+    stop() { motion.destroy(); },
+  });
 }
 ```
 
@@ -51,10 +48,11 @@ export function trackPanel(panel: HTMLElement) {
   отпускания, даже если палец стоял на месте. Тогда панель не унаследует
   скорость давно закончившегося взмаха.
 
-Время в этих трёх вызовах — **секунды** из одного источника. Оно может
-повторяться, последнее положение на эту отметку заменит предыдущее.
-При отмене жеста можно передать в `settle` прежнюю цель. Системное уменьшение
-движения сохраняет прямой ввод и сразу завершает переход после отпускания.
+`bindPointer` передаёт координаты в пикселях и время в секундах. Когда
+браузер отменяет жест, панель возвращается к прежней цели.
+При удалении компонента вызовите `dispose()` на результате `trackPanel`.
+
+[Пример с кнопками и управлением фокусом](recipes.md#панель-и-карусель)
 
 ## Смена цели на ходу
 

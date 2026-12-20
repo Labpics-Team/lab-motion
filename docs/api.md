@@ -152,6 +152,29 @@ const player = snap(handle, [
 `player.to(0)` и `player.to(1)` меняют цель из кода.
 `player.dispose()` снимает обработчики и возвращает исходные стили.
 
+## `bindPointer(handle, gesture)`
+
+Разрешите карточке двигаться по горизонтали. Пользователь по-прежнему
+сможет прокручивать страницу по вертикали.
+
+```js
+import { bindPointer } from '@labpics/motion'
+import { createDrag } from '@labpics/motion/gestures'
+
+const input = bindPointer(card, createDrag({
+  axis: 'x',
+  onStep(x) { card.style.translate = x + 'px' },
+}))
+```
+
+Отпустите карточку за краем окна и вернитесь к ней. Её можно сразу
+перетащить снова. `input.cancel()` прерывает текущий жест. При удалении
+карточки `input.dispose()` останавливает и инерцию.
+
+Привязка работает с `createDrag`, `createPan` и [собственными жестами](compositor.md#панель-с-тремя-остановками).
+Новое подключение к той же ручке снимает прежнее, в том числе `snap`.
+Для связанных обработчиков можно использовать `input.signal`.
+
 ## `playhead(playback)`
 
 Добавляет управление скоростью к результату `animate`, `sequence` или

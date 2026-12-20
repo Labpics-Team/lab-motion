@@ -33,7 +33,7 @@ it('установленный пакет предоставляет один ro
       import assert from 'node:assert/strict';
       import {createRequire} from 'node:module';
       const require=createRequire(import.meta.url);
-      const keys=['MotionError','animate','layout','playhead','reveal','scope','sequence','snap','value'];
+      const keys=['MotionError','animate','bindPointer','layout','playhead','reveal','scope','sequence','snap','value'];
       for (const module of [await import('@labpics/motion'),require('@labpics/motion')]) {
         assert.deepEqual(Object.keys(module).sort(),keys);
         const c=module.animate([], {}, {duration:10});
@@ -54,8 +54,14 @@ it('установленный пакет предоставляет один ro
     `);
     const child = spawnSync(process.execPath, ['probe.mjs'], { cwd: work, encoding: 'utf8', timeout: 15_000 });
     expect(child.status, child.stdout + child.stderr).toBe(0);
-    const source = `import {animate, reveal, snap, scope, sequence, layout, value, playhead, type Playback, type MotionPlayback, type MotionResult} from '@labpics/motion';
+    const source = `import {animate, reveal, snap, bindPointer, scope, sequence, layout, value, playhead, type Playback, type MotionPlayback, type MotionResult} from '@labpics/motion';
+import {createDrag, createPan, createPress} from '@labpics/motion/gestures';
 const element=document.createElement('div');
+bindPointer(element, createDrag({axis: 'x'})).dispose();
+bindPointer(element, createPan()).dispose();
+bindPointer(element, createPress()).dispose();
+// @ts-expect-error a custom recognizer has to handle cancellation
+bindPointer(element, {pointerDown() {}, pointerMove() {}, pointerUp() {}});
 const a:Playback=animate(element,{x:[0,100,0]},{duration:200,ease:'ease-out'});
 const cards = reveal('.card', {stagger:35});
 cards.dispose();

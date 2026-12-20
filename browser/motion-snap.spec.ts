@@ -62,7 +62,7 @@ test('release follows the last deliberate turn, including after an overdrag', as
       const top = el.getBoundingClientRect().top;
       for (const [i, [y, timeStamp]] of points.entries()) {
         const type = i === 0 ? 'pointerdown' : i === points.length - 1 ? 'pointerup' : 'pointermove';
-        const event = new PointerEvent(type, { clientY: y, isPrimary: true, pointerId: 1 });
+        const event = new PointerEvent(type, { clientY: y, isPrimary: true, pointerId: 1, buttons: type === 'pointerup' ? 0 : 1 });
         Object.defineProperty(event, 'timeStamp', { value: timeStamp });
         el.dispatchEvent(event);
         events.push(el.getBoundingClientRect().top - top);
@@ -99,7 +99,7 @@ test('catching a horizontal throw freezes the visible pose through the next fram
     animation.currentTime = 87;
     const before = read();
     const pointer = (kind: string, dx: number) => button.dispatchEvent(new PointerEvent(kind, {
-      clientX: before + dx, pointerId: 3, isPrimary: true,
+      clientX: before + dx, pointerId: 3, isPrimary: true, buttons: kind === 'pointercancel' ? 0 : 1,
     }));
     pointer('pointerdown', 0);
     const pressed = read();
@@ -171,7 +171,7 @@ test('the grabbed point follows a moving child of a scaling parent, with no seco
     const sheet = snap(button, [[panel, { scale: [.6, 1] }], [button, { y: [0, 300] }]]);
     const start = center();
     const send = (type: string, delta: number) => button.dispatchEvent(new PointerEvent(type, {
-      clientY: start + delta, isPrimary: true,
+      clientY: start + delta, isPrimary: true, buttons: type === 'pointerup' ? 0 : 1,
     }));
     send('pointerdown', 0);
     const errors = [39, 78, 156, 234, 280].map(delta => {
@@ -277,4 +277,43 @@ test('a missed pointerup outside the window cannot lock the next drag', async ({
     return { hover, blur, next, pen };
   });
   expect(positions).toEqual({ hover: [400, 0], blur: [400, 0], next: [0, 0], pen: [400, 0] });
+});
+
+test('multiple changing scales keep the grabbed point under the finger without reading layout on move', async ({ page }) => {
+  const traces = await page.evaluate(async () => {
+    const { snap } = await import('/dist/motion/index.js');
+    return [2, 3, 7].map(depth => {
+      const layers: [HTMLElement, { scale: [number, number] }][] = [];
+      let root = document.body;
+      for (let i = 0; i < depth; i++) {
+        root = root.appendChild(document.createElement('div'));
+        root.style.transformOrigin = 'top left';
+        layers.push([root, { scale: [.5, 1] }]);
+      }
+      const el = root.appendChild(document.createElement('button'));
+      el.style.cssText = 'height:100px;display:block';
+      el.setPointerCapture = () => {};
+      const sheet = snap(el, [...layers, [el, { y: [0, 300] }]]);
+      const rect = el.getBoundingClientRect.bind(el);
+      const center = () => rect().top + rect().height / 2;
+      const start = center();
+      const send = (type: string, delta: number) => el.dispatchEvent(new PointerEvent(type, {
+        pointerId: 7, isPrimary: true, clientY: start + delta, buttons: 1,
+      }));
+      send('pointerdown', 0);
+      let reads = 0, error = 0;
+      el.getBoundingClientRect = () => { reads++; return rect(); };
+      for (const delta of [15, 75, 120, 173, 260, 210, 45]) {
+        send('pointermove', delta);
+        error = Math.max(error, Math.abs(center() - start - delta));
+      }
+      sheet.dispose();
+      layers[0]![0].remove();
+      return { reads, error };
+    });
+  });
+  for (const trace of traces) {
+    expect(trace.reads).toBe(0);
+    expect(trace.error).toBeLessThan(.1);
+  }
 });
