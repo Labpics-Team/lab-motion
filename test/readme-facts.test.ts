@@ -24,7 +24,12 @@ describe('Опубликованная документация', () => {
   it('не копирует динамический инвентарь и таблицы размеров в стартовую страницу', () => {
     expect(readme).not.toMatch(/Корневой экспорт \+ \d+/);
     expect(readme).not.toContain('полная таблица всех');
-    expect(readme).toContain('pnpm size');
+  });
+
+  it('показывает в методике измерений, как проверить размер пакета', () => {
+    const benchmark = readFileSync(new URL('../docs/benchmark.md', import.meta.url), 'utf8');
+    expect(benchmark).toMatch(/^pnpm size$/m);
+    expect(pkg.scripts.size).toBeTruthy();
   });
 });
 

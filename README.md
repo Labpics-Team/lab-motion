@@ -1,36 +1,56 @@
 # Lab Motion
 
-Анимации для веб-интерфейсов на JavaScript и TypeScript. Lab Motion поддерживает
-пружины, жесты и переходы между состояниями. Для работы не нужны другие библиотеки.
+Анимации для веб-интерфейсов на JavaScript и TypeScript без зависимостей.
 
-[![npm](https://img.shields.io/npm/v/%40labpics%2Fmotion)](https://www.npmjs.com/package/@labpics/motion)
-[![CI](https://github.com/Labpics-Team/lab-motion/actions/workflows/ci.yml/badge.svg)](https://github.com/Labpics-Team/lab-motion/actions/workflows/ci.yml)
-[![license](https://img.shields.io/npm/l/%40labpics%2Fmotion)](LICENSE)
+Элементу можно задать новую цель прямо в движении. Пружина подхватит
+его текущее положение и скорость. Если компонент снова передаст ту же
+цель с теми же настройками, анимация продолжится без перезапуска.
 
-## Установка
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.png">
+  <img src="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.gif" alt="Подсветка переключателя периода разворачивается на пути к кнопке «Год» и останавливается под кнопкой «Неделя».">
+</picture>
 
-```bash
+## Подсветка выбранного периода
+
+Пока подсветка едет к кнопке «Год», вы нажимаете «Неделя».
+Она разворачивается на ходу и подстраивается под ширину новой кнопки.
+
+```sh
 pnpm add @labpics/motion
 ```
 
+При выборе периода передайте в `highlight` элемент подсветки и выбранную кнопку.
+
+```js
+import { animate } from '@labpics/motion'
+
+function highlight(indicator, button) {
+  animate(indicator, {
+    x: button.offsetLeft,
+    width: button.offsetWidth,
+  })
+}
+```
+
+У кнопок и подсветки общий контейнер с `position: relative`.
+Подсветка лежит за кнопками у левого края контейнера (`position: absolute`, `left: 0`).
+
+Сравнивать новый выбор с предыдущим и отменять переход вручную не нужно.
+Если в системе включено уменьшение движения, подсветка сразу займёт своё место.
+
+## Что ещё можно сделать
+
+- [Снова открыть диалог, пока он закрывается](docs/recipes.md#диалог-с-прерываемым-закрытием)
+- [Перетаскивать карточки с инерцией](docs/recipes.md#drag-с-инерцией)
+- [Плавно переставить элементы списка или сетки](docs/recipes.md#перестановка-списка-или-сетки)
+- [Связать несколько движений одной временной шкалой](docs/getting-started.md#раскладка-и-последовательности)
+- [Остановить анимации и снять обработчики при удалении компонента](docs/getting-started.md#компонент-и-очистка)
+- [Подключить анимации в React и Solid](docs/recipes.md#анимации-принадлежащие-компоненту)
+
+[Справочник API](docs/api.md) и [переход с предыдущих версий](docs/migration.md).
+
 Для браузера нужны ES2022 и `WeakRef`, для сервера — Node.js 22 или новее.
-В пакет входят ESM, CommonJS и типы TypeScript. Если используете привязку
-к фреймворку, установите сам фреймворк отдельно.
+[Пакет](https://www.npmjs.com/package/@labpics/motion) поддерживает ESM и CommonJS и включает типы TypeScript.
 
-## Подключение
-
-- [Запустить анимацию и остановить её при удалении компонента](docs/getting-started.md)
-- [Связать анимацию с состоянием приложения](docs/bindings.md)
-- [Анимировать появление и удаление элементов](docs/presence.md)
-- [Найти параметры и методы управления](docs/api.md)
-- [Перейти с прежней версии](docs/migration.md)
-
-## Разработка
-
-[Как выполняется анимация](docs/architecture.md) ·
-[Методика измерений и команда `pnpm size`](docs/benchmark.md)
-
-[Запустить проект и тесты](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md#запустить-проект) ·
-[Сообщить об уязвимости](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md).
-
-MIT. Labpics.
+[MIT](LICENSE)
