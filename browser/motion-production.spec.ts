@@ -36,6 +36,35 @@ for (const spring of [false, true]) test(`единый animate: геометри
   expect(result.final).toEqual({ x: 200, opacity: 1, effects: 0 });
 });
 
+test('смена цели на каждом кадре не замораживает движение', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { animate } = await import('/browser/.artifacts/motion-root.js');
+    const el = document.body.appendChild(document.createElement('div'));
+    el.style.cssText = 'width:40px;height:20px;background:blue';
+    const frame = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
+    const update = (i: number) => animate(el, { x: 200, y: 10 * i, opacity: 1 - i / 10 }, { duration: 1000, ease: 'linear' });
+    await frame();
+    const first = update(1);
+    let last = first;
+    try {
+      for (let i = 2; i <= 6; i++) {
+        await frame();
+        last = update(i);
+      }
+      const style = getComputedStyle(el);
+      const { m41: x, m42: y } = new DOMMatrixReadOnly(style.transform);
+      const opacity = Number(style.opacity);
+      last.finish();
+      return { x, y, opacity, first: await first.finished, last: await last.finished };
+    } finally { last.stop(); el.remove(); }
+  });
+  expect(result.x).toBeGreaterThan(0);
+  expect(result.y).toBeGreaterThan(0);
+  expect(result.opacity).toBeLessThan(1);
+  expect(result.first).toEqual({ status: 'stopped' });
+  expect(result.last).toEqual({ status: 'finished' });
+});
+
 test('перехват одной оси сохраняет другую; старый controller безопасно освобождается', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { animate } = await import('/browser/.artifacts/motion-root.js');

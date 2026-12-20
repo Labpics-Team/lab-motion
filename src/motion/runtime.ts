@@ -210,6 +210,7 @@ class Surface {
   _stamp: number;
   _busy = false;
   _native: Animation | undefined;
+  private _interruptedAtStart = false;
   private _written: string | undefined;
   private _token: Promise<Animation> | undefined;
   constructor(readonly _engine: Runtime, readonly _element: Element, readonly _key: string, stamp: number) {
@@ -289,9 +290,12 @@ class Surface {
     }
     finally { this._lock(false); }
   }
-  _detach(): void {
+  _detach(retarget?: boolean): void {
     const previous = this._native;
     if (!previous) return;
+    // Повторная смена цели может отменять каждый новый эффект до первого шага.
+    // Доводим такое движение в общем цикле, пока работают его каналы.
+    if (retarget && this._tracks[0]!._elapsed === 0) this._interruptedAtStart = true;
     this._native = this._token = undefined;
     try { this._render(); }
     catch (error) {
@@ -312,6 +316,7 @@ class Surface {
     if (this._tracks.includes(track)) this._tracks = this._tracks.filter(current => current !== track);
     if (this._transforms) this._transforms[track._program._key] = track._value[0]!;
     if (this._tracks.length === 0) {
+      this._interruptedAtStart = false;
       try { this._engine._idle(this); } catch (error) { failure ??= { _error: error }; }
     }
     owner._settle(track, natural, failure);
@@ -330,7 +335,8 @@ class Surface {
     const active = this._tracks;
     if (this._native || !active.some(moving)) { this._engine._idle(this); return; }
     const first = active[0]!, seg = first._program._segments[0]!;
-    const _nativeEase = this._key === 'transform' || this._key === 'opacity' ? nativeEase(first._program) : undefined;
+    const _nativeEase = !this._interruptedAtStart && (this._key === 'transform' || this._key === 'opacity')
+      ? nativeEase(first._program) : undefined;
     const canNative = first._rate > 0 && _nativeEase !== undefined && typeof this._element.animate === 'function' && this._engine._host.supports(_nativeEase) &&
       active.every(track => !track._paused && track._rate === first._rate && nativeEase(track._program) === _nativeEase &&
         track._program._duration === first._program._duration && track._program._segments[0]!._at === seg._at && track._elapsed === first._elapsed);
@@ -575,7 +581,7 @@ export class Runtime {
           draft._program._identity.every((v, i) => Object.is(v, existing._program._identity![i]));
         if (equal) { run._own(existing!); continue; }
         if (!draft._reduced) for (const segment of draft._program._segments) materialize(segment);
-        if (!touched.has(group)) { group._sync(now); group._detach(); touched.add(group); }
+        if (!touched.has(group)) { group._sync(now); group._detach(true); touched.add(group); }
         const first = draft._program._segments[0]!._from;
         const track = draft as Track;
         track._group = group; track._value = first.slice(); track._velocity = first.slice();
