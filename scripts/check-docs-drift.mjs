@@ -26,17 +26,8 @@ export function subpathSrcErrors(subpaths, root = ROOT) {
 }
 
 /** Зарегистрированные биндинги должны иметь публичные точки входа. */
-export function bindingErrors(inv, root = ROOT) {
+export function bindingErrors(inv) {
   const errs = [];
-  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const m = (pkg.description ?? '').match(/(\d+)\s+framework bindings/);
-  if (!m) {
-    errs.push('package.json description не заявляет «N framework bindings»');
-  } else if (Number(m[1]) !== inv.bindings.length) {
-    errs.push(
-      `description заявляет ${m[1]} framework bindings, факт (BINDINGS ∩ exports) = ${inv.bindings.length}`,
-    );
-  }
   for (const b of BINDINGS) {
     if (!inv.subpaths.includes(`./${b}`)) {
       errs.push(`биндинг из канон-реестра не экспортируется: ./${b}`);
@@ -153,7 +144,7 @@ export function auditRepo(root = ROOT) {
   const text = readFileSync(namingPath, 'utf8');
 
   errors.push(...subpathSrcErrors(inv.subpaths, root));
-  errors.push(...bindingErrors(inv, root));
+  errors.push(...bindingErrors(inv));
   const section = deviationsSection(text);
   if (!section) {
     errors.push('docs/NAMING.md: нет раздела «Известные отступления»');

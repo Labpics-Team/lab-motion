@@ -1,14 +1,14 @@
-/**
- * Единый оракул сжатия для размерного гейта и сравнительного S6.
- *
- * Gzip обязан быть одинаковым на всех поддерживаемых Node, поэтому его кодек и
- * параметры закреплены здесь. Brotli остаётся системной метрикой: publish-стенд
- * связывает её с точным Node executable и требует победы в обоих представлениях.
- */
-
+/** Одинаковый gzip на всех версиях Node. Для Brotli используем системный кодек. */
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import { gzip } from 'pako';
-import { CANONICAL_GZIP_OPTIONS } from './compression-policy.mjs';
+
+export const CANONICAL_GZIP_OPTIONS = Object.freeze({
+  level: 9,
+  windowBits: 15,
+  memLevel: 8,
+  strategy: 0,
+  legacyHash: false,
+});
 
 export const canonicalGzip = (bytes) => gzip(bytes, CANONICAL_GZIP_OPTIONS);
 

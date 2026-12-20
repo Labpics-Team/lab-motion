@@ -23,7 +23,6 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseBenchmarkDocumentationState } from '../bench/compare/report-contract.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
@@ -322,24 +321,6 @@ try {
     ) {
       failed = true;
       log(`FAIL: ${file} в артефакте расходится с исходником`);
-    }
-  }
-
-  const installedBenchmark = join(installedRoot, 'docs', 'benchmark.md');
-  const installedMotionContract = join(installedRoot, 'docs', 'motion-conformance.md');
-  if (existsSync(installedMotionContract)
-    && readFileSync(installedMotionContract, 'utf8') !== readFileSync(join(ROOT, 'docs', 'motion-conformance.md'), 'utf8')) {
-    failed = true;
-    log('FAIL: docs/motion-conformance.md в артефакте расходится с контрактом исходников');
-  }
-  if (existsSync(installedBenchmark)) {
-    const benchmarkDocument = readFileSync(installedBenchmark, 'utf8');
-    try {
-      const evidence = parseBenchmarkDocumentationState(benchmarkDocument, installedPackage);
-      log(`benchmark evidence: ${evidence.kind === 'none' ? 'claims отсутствуют' : evidence.stem} ✓`);
-    } catch (error) {
-      failed = true;
-      log(`FAIL: пакетная методология: ${error?.message ?? String(error)}`);
     }
   }
 

@@ -5,10 +5,8 @@
  * pan (порог+оси), drag (границы + rubber-band + инерция через ./decay).
  *
  * Архитектура: распознаватели — ЧИСТЫЕ машины состояний, питающиеся
- * структурными точками {x, y, t}. DOM-событий здесь нет — потребитель
- * (биндинг/приложение) сам транслирует PointerEvent → GesturePoint
- * (`{x: e.clientX, y: e.clientY, t: e.timeStamp / 1000}`). Это даёт
- * бит-в-бит детерминизм в тестах и SSR-безопасность без гвардов.
+ * структурными точками {x, y, t}. В браузере bindPointer переводит
+ * события в точки. Вне DOM их можно передавать напрямую.
  *
  * Инварианты пакета:
  *   G1. CSS-safe: все эмитимые числа конечны (clampFinite на каждом выходе).
@@ -266,6 +264,7 @@ export interface PanOptions {
 
 /** Машина состояний панорамирования. */
 export interface PanRecognizer {
+  readonly axis: GestureAxis | 'both';
   pointerDown(p: GesturePoint): void;
   pointerMove(p: GesturePoint): void;
   pointerUp(p: GesturePoint): void;
@@ -305,14 +304,17 @@ export function createPan(options?: PanOptions): PanRecognizer {
   };
 
   const end = (p: GesturePoint, velocity: { vx: number; vy: number }): void => {
-    if (state === 'panning') options?.onPanEnd?.(makeEvent(p, velocity.vx, velocity.vy));
+    const event = state === 'panning' ? makeEvent(p, velocity.vx, velocity.vy) : undefined;
     state = 'idle';
+    lastPoint = undefined;
     tracker.reset();
+    if (event) options?.onPanEnd?.(event);
   };
 
-  let lastPoint: GesturePoint = { x: 0, y: 0, t: 0 };
+  let lastPoint: GesturePoint | undefined;
 
   return {
+    axis: axis ?? 'both',
     pointerDown(p: GesturePoint): void {
       if (state !== 'idle') return;
       state = 'pending';
@@ -333,6 +335,7 @@ export function createPan(options?: PanOptions): PanRecognizer {
         if (dist2 >= threshold * threshold) {
           state = 'panning';
           options?.onPanStart?.();
+          if (state !== 'panning' || lastPoint !== p) return;
         } else {
           return;
         }
@@ -346,7 +349,7 @@ export function createPan(options?: PanOptions): PanRecognizer {
       end(p, tracker.velocity());
     },
     pointerCancel(): void {
-      if (state === 'idle') return;
+      if (!lastPoint) return;
       end(lastPoint, { vx: 0, vy: 0 });
     },
     get panning(): boolean {
@@ -429,8 +432,15 @@ function pickupV(v: number | undefined): number {
   return typeof v === 'number' && Number.isFinite(v) ? v + 0 : 0;
 }
 
+/** Привязка передаёт окружение элемента при отпускании. */
+interface DragView {
+  requestAnimationFrame: RequestFrameFn;
+  matchMedia: MatchMediaLike;
+}
+
 /** Контроллер перетаскивания. */
 export interface DragControls {
+  readonly axis: GestureAxis | 'both';
   /**
    * Захват. `pickup` — внешний прайор скорости летящего элемента (#93,
    * compositor→gesture): явная передача АВТОРИТЕТНА и замещает внутренний
@@ -439,7 +449,7 @@ export interface DragControls {
    */
   pointerDown(p: GesturePoint, pickup?: DragPickup): void;
   pointerMove(p: GesturePoint): void;
-  pointerUp(p: GesturePoint): void;
+  pointerUp(p: GesturePoint, view?: DragView | null): void;
   pointerCancel(): void;
   /** Заглушить активный глайд без onRest (аналог cancel). */
   stop(): void;
@@ -488,7 +498,7 @@ export function createDrag(options?: DragOptions): DragControls {
   // Fail-fast как у всех пружинных входов ядра: невалидная пружина не должна
   // дожить до первого касания границы (там она молча зациклила бы глайд).
   if (snapBack !== undefined) validateSpringForFrameLoop(snapBack);
-  const requestFrame: RequestFrameFn | undefined = options?.requestFrame;
+  const scheduleFrame = options?.requestFrame;
   const onStep = options?.onStep;
   const onRest = options?.onRest;
 
@@ -542,9 +552,10 @@ export function createDrag(options?: DragOptions): DragControls {
   };
 
   /** Инерционный глайд после отпускания: decay по каждой оси, hard-clamp на границах. */
-  const startGlide = (vx: number, vy: number): void => {
+  const startGlide = (vx: number, vy: number, view?: DragView | null): void => {
     const inertiaOpts = inertia === false ? undefined : inertia;
-    const mm = options?.matchMedia;
+    const mm = options?.matchMedia ?? view?.matchMedia.bind(view);
+    const requestFrame = scheduleFrame ?? view?.requestAnimationFrame.bind(view);
 
     // Модели затухания по осям (ось заморожена → скорость 0 → rest = from).
     const dx = createDecay({
@@ -677,6 +688,7 @@ export function createDrag(options?: DragOptions): DragControls {
   };
 
   return {
+    axis: axis ?? 'both',
     pointerDown(p: GesturePoint, pickup?: DragPickup): void {
       // Прайор скорости нового жеста: явный внешний (compositor→gesture, #93)
       // авторитетен и замещает внутренний целиком; иначе — скорость глайда.
@@ -713,7 +725,7 @@ export function createDrag(options?: DragOptions): DragControls {
       dispY = applyBounds('y', rawY, rubberBand);
       emit();
     },
-    pointerUp(p: GesturePoint): void {
+    pointerUp(p: GesturePoint, view?: DragView | null): void {
       if (!dragging) return;
       dragging = false;
       tracker.push(p);
@@ -726,7 +738,7 @@ export function createDrag(options?: DragOptions): DragControls {
         settle();
         return;
       }
-      startGlide(v.vx, v.vy);
+      startGlide(v.vx, v.vy, view);
     },
     pointerCancel(): void {
       // Единая семантика «системный перехват указателя»: осесть где стоишь

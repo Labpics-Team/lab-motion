@@ -17,8 +17,6 @@ const workflow = readFileSync(workflowUrl, 'utf8').replace(
   /\r\n?/g,
   '\n',
 );
-const ciWorkflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
-  .replace(/\r\n?/g, '\n');
 const releasePackage = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ) as { version: string };
@@ -302,9 +300,9 @@ function runBlocks(): string[] {
 }
 
 describe('release workflow: граница тега и npm OIDC', () => {
-  it('CI загружает историю для проверки provenance-предка', () => {
-    const ci = parse(ciWorkflow) as { jobs: { verify: { steps: { uses?: string; with?: Record<string, unknown> }[] } } };
-    const checkout = ci.jobs.verify.steps.find(item => item.uses?.startsWith('actions/checkout@'));
+  it('проверка предка релиза получает полную историю', () => {
+    const release = parse(workflow) as { jobs: { verify: { steps: { uses?: string; with?: Record<string, unknown> }[] } } };
+    const checkout = release.jobs.verify.steps.find(item => item.uses?.startsWith('actions/checkout@'));
     expect(checkout?.with?.['fetch-depth']).toBe(0);
   });
 

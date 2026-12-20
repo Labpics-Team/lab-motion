@@ -14,7 +14,6 @@ reports
 scripts/.compiler-acceptance-tmp
 peer_b.json
 scratchpad
-/bench/compare/results/
 test-results
 playwright-report
 blob-report
@@ -23,5 +22,4 @@ browser/.artifacts
 docs/.vitepress/dist
 docs/.vitepress/cache
 
-# Historical benchmark runs are available in Git history.
 /bench/evidence/

@@ -33,7 +33,7 @@ it('установленный пакет предоставляет один ro
       import assert from 'node:assert/strict';
       import {createRequire} from 'node:module';
       const require=createRequire(import.meta.url);
-      const keys=['MotionError','animate','layout','playhead','scope','sequence','value'];
+      const keys=['MotionError','animate','bindPointer','layout','playhead','reveal','scope','sequence','snap','value'];
       for (const module of [await import('@labpics/motion'),require('@labpics/motion')]) {
         assert.deepEqual(Object.keys(module).sort(),keys);
         const c=module.animate([], {}, {duration:10});
@@ -54,9 +54,22 @@ it('установленный пакет предоставляет один ro
     `);
     const child = spawnSync(process.execPath, ['probe.mjs'], { cwd: work, encoding: 'utf8', timeout: 15_000 });
     expect(child.status, child.stdout + child.stderr).toBe(0);
-    const source = `import {animate, scope, sequence, layout, value, playhead, type Playback, type MotionPlayback, type MotionResult} from '@labpics/motion';
+    const source = `import {animate, reveal, snap, bindPointer, scope, sequence, layout, value, playhead, type Playback, type MotionPlayback, type MotionResult} from '@labpics/motion';
+import {createDrag, createPan, createPress} from '@labpics/motion/gestures';
 const element=document.createElement('div');
+bindPointer(element, createDrag({axis: 'x'})).dispose();
+bindPointer(element, createPan()).dispose();
+bindPointer(element, createPress()).dispose();
+// @ts-expect-error a custom recognizer has to handle cancellation
+bindPointer(element, {pointerDown() {}, pointerMove() {}, pointerUp() {}});
 const a:Playback=animate(element,{x:[0,100,0]},{duration:200,ease:'ease-out'});
+const cards = reveal('.card', {stagger:35});
+cards.dispose();
+const sheet = snap(document.createElement('button'), [[element, { y:[526,0] }]]);
+sheet.to(1);
+// @ts-expect-error exactly two poses
+sheet.to(2);
+sheet.dispose();
 const b:MotionPlayback=playhead(animate(element,{x:200},{spring:{response:280,bounce:.1}}));
 const position:number|undefined=b.time;const speed:number|undefined=b.timeScale;
 b.timeScale=0.5;b.reverse();void position;void speed;

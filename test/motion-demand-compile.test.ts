@@ -5,18 +5,19 @@ import { program, sample, materialize } from '../src/motion/program.js';
 import { harness } from './fixtures/motion-runtime.js';
 
 const work = vi.hoisted(() => ({ builds: 0 }));
-vi.mock('../src/internal/solver.js', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/internal/solver.js')>();
+vi.mock('../src/compositor/segmenter.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/compositor/segmenter.js')>();
   return { ...actual,
-    makeSpringValueSampler(...args: Parameters<typeof actual.makeSpringValueSampler>) {
-      work.builds++;
-      return actual.makeSpringValueSampler(...args);
+    tryBuildSpringNodes(...args: Parameters<typeof actual.tryBuildSpringNodes>) {
+      const result = actual.tryBuildSpringNodes(...args);
+      if (result?.[0]) work.builds++;
+      return result;
     },
   };
 });
 const spring = { mass: 1, stiffness: 173, damping: 26 };
 
-it('cold playable spring actually builds a grid while terminal projection does not', () => {
+it('cold playable spring actually builds a curve while terminal projection does not', () => {
   const before = work.builds;
   const clock = timing({ spring: { mass: 1, stiffness: 123.456, damping: 20 } });
   const from = { _coordinates: [0], _unit: 'px' };
@@ -43,7 +44,7 @@ it('terminal projection preserves the exact validated horizon without building o
     }
 });
 
-it.each(['always', 'system'] as const)('reduced %s never constructs a spring grid and completes synchronously', async mode => {
+it.each(['always', 'system'] as const)('reduced %s never constructs a spring curve and completes synchronously', async mode => {
   const hosts = Array.from({ length: 64 }, () => harness(true));
   const h = hosts[0]!;
   if (mode === 'system') h.host.reduced = () => true;
@@ -95,7 +96,7 @@ it('a reduced first step followed by a playable step still uses its serialized s
   } finally { run.stop(); }
 });
 
-it.each(['reduced', 'missing', 'unsupported'])('layout commits once without a spring grid for %s transitions', async mode => {
+it.each(['reduced', 'missing', 'unsupported'])('layout commits once without a spring curve for %s transitions', async mode => {
   const { layout } = await import('../src/motion/layout.js');
   const h = harness();
   const root = Object.assign(h.element, {

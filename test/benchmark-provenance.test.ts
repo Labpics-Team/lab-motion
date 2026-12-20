@@ -17,14 +17,13 @@ import {
   assertFileHashesUnchanged,
   assertCheckoutUnchanged,
   assertInstalledPackageTreesUnchanged,
-  formatProvenanceMarkdown,
   hashFileTree,
   prepareBenchmarkCheckout,
   captureBenchmarkEnvironment,
   readCheckoutState,
   revisionFingerprint,
   sha256File,
-} from '../bench/compare/provenance.mjs';
+} from '../bench/provenance.mjs';
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -70,9 +69,7 @@ afterEach(() => {
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'lab-motion-provenance-'));
   cleanup.push(root);
-  const benchDirectory = path.join(root, 'bench', 'compare');
   const distDirectory = path.join(root, 'dist', 'animate');
-  mkdirSync(benchDirectory, { recursive: true });
   mkdirSync(distDirectory, { recursive: true });
   writeFileSync(path.join(root, 'package.json'), JSON.stringify({
     name: 'root',
@@ -83,8 +80,6 @@ function fixture() {
     },
   }));
   writeFileSync(path.join(root, 'pnpm-lock.yaml'), 'root-lock');
-  writeFileSync(path.join(benchDirectory, 'package.json'), '{"name":"bench"}');
-  writeFileSync(path.join(benchDirectory, 'pnpm-lock.yaml'), 'bench-lock');
   writeFileSync(path.join(distDirectory, 'index.js'), 'stale');
   const state = {
     revision: 'a'.repeat(40),
@@ -93,7 +88,7 @@ function fixture() {
     dirty: false,
     worktreeSha256: 'b'.repeat(64),
   };
-  return { root, benchDirectory, distDirectory, state };
+  return { root, distDirectory, state };
 }
 
 function checkoutFixture(autocrlf = false) {
@@ -120,8 +115,8 @@ function checkoutFixture(autocrlf = false) {
   mkdirSync(path.join(root, 'dist', 'animate'), { recursive: true });
   writeFileSync(path.join(root, 'dist', 'animate', 'index.js'), 'runtime');
   return { root, git: (args: string[]) => git(root, args), prepare: {
-    root, benchDirectory: root, requiredDist: ['dist/animate/index.js'],
-    captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', packages: {} }),
+    root, requiredDist: ['dist/animate/index.js'],
+    captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', rootPackages: {} }),
   } };
 }
 
@@ -366,59 +361,17 @@ describe('Происхождение измеряемого бенчмарком
     expect(() => prepareBenchmarkCheckout({ ...f.prepare, build() {} })).toThrow(/tracked mixed файл.js/);
   });
 
-  it('отклоняет requiredDist и точки входа бенчмарка вне опубликованных exports', () => {
+  it('до сборки проверяет наличие каждого пути в exports', () => {
     const f = fixture();
-    writeFileSync(path.join(f.root, 'package.json'), JSON.stringify({
-      exports: {
-        './animate': {
-          import: { default: './dist/animate/index.js' },
-          require: { default: './dist/animate/index.cjs' },
-        },
-      },
-    }));
-    const entry = path.join(f.benchDirectory, 'entry.mjs');
-    writeFileSync(entry, "import { animate } from '../../dist/animate/index.js';\n");
-
     expect(() => assertBenchmarkExportSurface({
-      root: f.root,
-      requiredDist: ['dist/animate/index.js'],
-      requiredEntries: [['bench/entry.mjs', entry]],
+      root: f.root, requiredDist: ['dist/animate/index.js'],
     })).not.toThrow();
-    expect(() => assertBenchmarkExportSurface({
-      root: f.root,
-      requiredDist: [],
-      requiredEntries: [['bench/entry.mjs', entry]],
-    })).toThrow(/animate\/index.*requiredDist/i);
-    expect(() => assertBenchmarkExportSurface({
-      root: f.root,
-      requiredDist: ['dist/animate/native/index.js'],
-      requiredEntries: [],
-    })).toThrow(/requiredDist.*animate\/native.*export/i);
-
-    writeFileSync(entry, "import { springTo } from '../../dist/animate/native/index.js';\n");
-    expect(() => assertBenchmarkExportSurface({
-      root: f.root,
-      requiredDist: ['dist/animate/index.js'],
-      requiredEntries: [['bench/entry.mjs', entry]],
-    })).toThrow(/bench\/entry\.mjs.*export.*animate\/native/i);
-  });
-
-  it('проверяет exports до дорогой сборки бенчмарка', () => {
-    const f = fixture();
-    const entry = path.join(f.benchDirectory, 'entry.mjs');
-    writeFileSync(entry, "import { springTo } from '../../dist/animate/native/index.js';\n");
-    let builds = 0;
-
+    const build = vi.fn();
     expect(() => prepareBenchmarkCheckout({
-      root: f.root,
-      benchDirectory: f.benchDirectory,
-      requiredDist: ['dist/animate/index.js'],
-      requiredEntries: [['bench/entry.mjs', entry]],
-      build: () => { builds++; },
-      readState: () => f.state,
-      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', packages: {} }),
-    })).toThrow(/bench\/entry\.mjs.*animate\/native/i);
-    expect(builds).toBe(0);
+      root: f.root, requiredDist: ['dist/animate/native/index.js'],
+      readState: () => f.state, build,
+    })).toThrow(/requiredDist.*animate\/native.*export/i);
+    expect(build).not.toHaveBeenCalled();
   });
 
   it('включает symlink target в tree fingerprint, не следуя за ним наружу', () => {
@@ -440,7 +393,6 @@ describe('Происхождение измеряемого бенчмарком
     let builds = 0;
     const prepared = prepareBenchmarkCheckout({
       root: f.root,
-      benchDirectory: f.benchDirectory,
       requiredDist: ['dist/animate/index.js'],
       build() {
         builds++;
@@ -450,7 +402,7 @@ describe('Происхождение измеряемого бенчмарком
         writeFileSync(path.join(f.distDirectory, 'index.d.ts'), 'declare const x: 1');
       },
       readState: () => f.state,
-      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', packages: {} }),
+      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', rootPackages: {} }),
     });
 
     expect(builds).toBe(1);
@@ -459,8 +411,8 @@ describe('Происхождение измеряемого бенчмарком
     );
     expect(prepared.distRuntime.files).toBe(2);
     expect(prepared.inputs['root/package.json']).toBe(sha256File(path.join(f.root, 'package.json')));
-    expect(prepared.inputs['bench/pnpm-lock.yaml']).toBe(
-      sha256File(path.join(f.benchDirectory, 'pnpm-lock.yaml')),
+    expect(prepared.inputs['root/pnpm-lock.yaml']).toBe(
+      sha256File(path.join(f.root, 'pnpm-lock.yaml')),
     );
   });
 
@@ -468,11 +420,10 @@ describe('Происхождение измеряемого бенчмарком
     const f = fixture();
     expect(() => prepareBenchmarkCheckout({
       root: f.root,
-      benchDirectory: f.benchDirectory,
       requiredDist: ['dist/native/index.js'],
       build() {},
       readState: () => f.state,
-      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', packages: {} }),
+      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', rootPackages: {} }),
     })).toThrow(/сборка не создала обязательный файл/);
   });
 
@@ -480,18 +431,16 @@ describe('Происхождение измеряемого бенчмарком
     const f = fixture();
     expect(() => prepareBenchmarkCheckout({
       root: f.root,
-      benchDirectory: f.benchDirectory,
       build() {},
       readState: () => f.state,
-      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', packages: {} }),
+      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', rootPackages: {} }),
     })).not.toThrow();
     expect(() => prepareBenchmarkCheckout({
       root: f.root,
-      benchDirectory: f.benchDirectory,
-      requiredInputs: [['bench/methodology.mjs', path.join(f.benchDirectory, 'missing.mjs')]],
+      requiredInputs: [['bench/order.mjs', path.join(f.root, 'missing.mjs')]],
       build() {},
       readState: () => f.state,
-      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', packages: {} }),
+      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', rootPackages: {} }),
     })).toThrow(/missing\.mjs/);
   });
 
@@ -500,17 +449,15 @@ describe('Происхождение измеряемого бенчмарком
     let builds = 0;
     expect(() => prepareBenchmarkCheckout({
       root: f.root,
-      benchDirectory: f.benchDirectory,
       build: () => { builds++; },
       readState: () => ({ ...f.state, dirty: true, revisionLabel: `${f.state.shortRevision}-dirty` }),
-      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', packages: {} }),
+      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', rootPackages: {} }),
     })).toThrow(/clean checkout/);
     expect(builds).toBe(0);
 
     let reads = 0;
     expect(() => prepareBenchmarkCheckout({
       root: f.root,
-      benchDirectory: f.benchDirectory,
       build: () => { builds++; },
       readState: () => reads++ === 0 ? f.state : {
         ...f.state,
@@ -518,7 +465,7 @@ describe('Происхождение измеряемого бенчмарком
         revisionLabel: `${f.state.shortRevision}-dirty`,
         worktreeSha256: 'c'.repeat(64),
       },
-      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', packages: {} }),
+      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', rootPackages: {} }),
     })).toThrow(/изменила checkout/);
   });
 
@@ -527,48 +474,22 @@ describe('Происхождение измеряемого бенчмарком
     const dirty = { ...f.state, dirty: true, revisionLabel: `${f.state.shortRevision}-dirty` };
     expect(() => prepareBenchmarkCheckout({
       root: f.root,
-      benchDirectory: f.benchDirectory,
       requireClean: false,
       build() {},
       readState: () => dirty,
-      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', packages: {} }),
+      captureEnvironment: () => ({ node: 'v24.0.0', pnpm: '11.11.0', rootPackages: {} }),
     })).not.toThrow();
   });
 
-  it('закрепляет Node/pnpm и хеширует установленные пакеты бенчмарка', () => {
+  it('проверяет версии Node и pnpm', () => {
     const f = fixture();
     writeFileSync(path.join(f.root, 'package.json'), JSON.stringify({ packageManager: 'pnpm@11.11.0' }));
-    writeFileSync(path.join(f.benchDirectory, 'package.json'), JSON.stringify({
-      packageManager: 'pnpm@11.11.0',
-      devDependencies: { vendor: '1.2.3' },
-    }));
-    const vendor = path.join(f.benchDirectory, 'node_modules', 'vendor');
-    mkdirSync(vendor, { recursive: true });
-    writeFileSync(path.join(vendor, 'package.json'), JSON.stringify({ name: 'vendor', version: '1.2.3' }));
-    writeFileSync(path.join(vendor, 'index.js'), 'export const x = 1;');
-
-    const env = captureBenchmarkEnvironment(f.root, f.benchDirectory, ['vendor'], {
-      nodeVersion: 'v24.9.0',
-      pnpmVersion: '11.11.0',
-    });
-    expect(env.node).toBe('v24.9.0');
-    expect(env.pnpm).toBe('11.11.0');
-    expect(env.packages.vendor.version).toBe('1.2.3');
-    expect(env.packages.vendor.sha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(() => captureBenchmarkEnvironment(f.root, f.benchDirectory, ['vendor'], {
+    expect(() => captureBenchmarkEnvironment(f.root, {
       nodeVersion: 'v26.0.0', pnpmVersion: '11.11.0',
     })).toThrow(/Node 24/);
-    expect(() => captureBenchmarkEnvironment(f.root, f.benchDirectory, ['vendor'], {
+    expect(() => captureBenchmarkEnvironment(f.root, {
       nodeVersion: 'v24.9.0', pnpmVersion: '11.7.0',
     })).toThrow(/pnpm 11\.11\.0/);
-
-    writeFileSync(path.join(f.benchDirectory, 'package.json'), JSON.stringify({
-      packageManager: 'pnpm@11.10.0',
-      devDependencies: { vendor: '1.2.3' },
-    }));
-    expect(() => captureBenchmarkEnvironment(f.root, f.benchDirectory, ['vendor'], {
-      nodeVersion: 'v24.9.0', pnpmVersion: '11.11.0',
-    })).toThrow(/packageManager.*bench/i);
   });
 
   it('фиксирует exact root-кодек и отвергает подмену его версии или дерева', () => {
@@ -576,9 +497,6 @@ describe('Происхождение измеряемого бенчмарком
     writeFileSync(path.join(f.root, 'package.json'), JSON.stringify({
       packageManager: 'pnpm@11.11.0',
       devDependencies: { pako: '3.0.1' },
-    }));
-    writeFileSync(path.join(f.benchDirectory, 'package.json'), JSON.stringify({
-      packageManager: 'pnpm@11.11.0',
     }));
     const codec = path.join(f.root, 'node_modules', 'pako');
     mkdirSync(codec, { recursive: true });
@@ -590,19 +508,18 @@ describe('Происхождение измеряемого бенчмарком
       pnpmVersion: '11.11.0',
       requiredRootPackages: ['pako'],
     };
-    expect(() => captureBenchmarkEnvironment(f.root, f.benchDirectory, [], options))
+    expect(() => captureBenchmarkEnvironment(f.root, options))
       .toThrow(/pako.*3\.0\.1.*3\.0\.0/);
 
     writeFileSync(path.join(codec, 'package.json'), JSON.stringify({ name: 'pako', version: '3.0.1' }));
     const prepared = prepareBenchmarkCheckout({
       root: f.root,
-      benchDirectory: f.benchDirectory,
       build() {},
       readState: () => f.state,
       requiredRootPackages: ['pako'],
-      captureEnvironment: (root, benchDirectory) => (
-        captureBenchmarkEnvironment(root, benchDirectory, [], options)
-      ),
+      captureEnvironment: (root, options) => captureBenchmarkEnvironment(root, {
+        ...options, nodeVersion: 'v24.9.0', pnpmVersion: '11.11.0',
+      }),
     });
     expect(prepared.environment.rootPackages.pako).toMatchObject({
       version: '3.0.1',
@@ -642,26 +559,5 @@ describe('Происхождение измеряемого бенчмарком
     writeFileSync(path.join(f.distDirectory, 'index.js'), 'changed-during-benchmark');
     expect(() => assertCheckoutUnchanged(f.root, prepared, () => f.state))
       .toThrow(/checkout или dist изменился/);
-  });
-
-  it('пишет dirty-маркер и хеши dist/адаптеров в отчёт', () => {
-    const f = fixture();
-    const prepared = {
-      ...f.state,
-      dirty: true,
-      revisionLabel: `${f.state.shortRevision}-dirty`,
-      builtAt: '2026-07-12T00:00:00.000Z',
-      inputs: { 'root/package.json': '1'.repeat(64) },
-      distRuntime: { files: 2, sha256: '2'.repeat(64) },
-    };
-    const markdown = formatProvenanceMarkdown(prepared, {
-      lab: { runtimeSha256: '3'.repeat(64), sizeBundleSha256: '4'.repeat(64) },
-    });
-
-    expect(markdown).toContain('**dirty**');
-    expect(markdown).toContain(prepared.revisionLabel);
-    expect(markdown).toContain(prepared.distRuntime.sha256);
-    expect(markdown).toContain('3'.repeat(64));
-    expect(markdown).toContain('4'.repeat(64));
   });
 });

@@ -18,10 +18,10 @@ import {
   measureScenarioOutputGraph,
 } from '../scripts/size-gate.mjs';
 import {
+  CANONICAL_GZIP_OPTIONS,
   canonicalGzip,
   observationalBrotli,
 } from '../scripts/compression-oracle.mjs';
-import { CANONICAL_GZIP_OPTIONS } from '../scripts/compression-policy.mjs';
 import { gzip as pakoGzip } from 'pako';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';

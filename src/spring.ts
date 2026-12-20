@@ -1,21 +1,3 @@
-/**
- * spring.ts — L1 Domain: pure spring physics solver.
- *
- * Pure function of (params, t). No DOM, no clock, no window, no global state.
- * Invariants:
- *   2. CSS-safe: output is always finite (never NaN, never Infinity).
- *   3. Deterministic: identical (params, t) → identical output.
- *   5. Domain purity: no side effects; единственный импорт — внутренние
- *      константы контура кадра (бюджет валидатора выводится из них).
- *
- * Physics model:
- *   Underdamped / critically-damped / overdamped spring from rest (x=0)
- *   toward target (x=1), using the closed-form analytical solution.
- *   Normalized: from=0, to=1. Caller scales to [from, to].
- *
- * Time units: t is in seconds. Typical frame dt ≈ 0.016s (60fps).
- */
-
 import { MotionParamError } from './errors.js';
 import { CONVERGENCE_THRESHOLD, FIXED_DT_S, MAX_FRAMES } from './internal/constants.js';
 import { clampFinite } from './internal/finite.js';
@@ -37,36 +19,15 @@ export interface SpringResult {
   readonly velocity: number;
 }
 
-/**
- * Бюджет времени оседания (аудит 2026-07-03, дыра B): прежние КОРОБОЧНЫЕ полы
- * (ω₀ ≥ 2.0, 0.2 ≤ ζ ≤ 4) были маскировкой лимита MAX_FRAMES под «валидацию» —
- * они отвергали физически валидные пружины ({m:1,k:1,c:1}: ω₀=1, сходится за
- * ~11 с) и запрещали упругие ζ < 0.2 даже при большой ω₀ (rate = ζ·ω₀ высокая,
- * сходимость быстрая). Заменены ОДНИМ выведенным критерием: аналитическая
- * верхняя граница времени оседания медленной моды обязана помещаться в бюджет
- * кадра-капа.
- *
- *   rate  = ζ·ω₀ (underdamped) | ω₀·(ζ − √(ζ²−1)) (overdamped, медленный корень)
- *   amp   = 1/√(1−ζ²) | (ζ+√(ζ²−1))/(2√(ζ²−1))   (пик коэффициентов разложения;
- *           у ζ→1 факторизация вырождается — ζ_eff отводится на ±1e-3, истинный
- *           пик критической ветки ограничен)
- *   t_settle ≤ [ln(1/ε) + max(0, ln ω₀) + ln(max(1, amp))]/rate
- *           (ε — CONVERGENCE_THRESHOLD; ln ω₀ — скоростной критерий |v| < ε·range)
- *
- * Требование: t_settle ≤ MAX_FRAMES·FIXED_DT_S (≈33.3 с). Ноль коробочных
- * констант: бюджет выведен из уже существующих порогов контура кадра.
- */
-const SETTLE_BUDGET_S = MAX_FRAMES * FIXED_DT_S;
-
-/** Канонический бюджет пружины, рождённой в покое; отдельный seam нужен DCE. */
+// Для самой медленной моды с амплитудой A и скоростью затухания r берём
+// t ≥ ln(max(1, A)·max(1, ω₀)/ε)/r. Это учитывает и положение, и скорость.
 export function settleTimeAtRestUpperBound(p: SpringParams): number {
   const omega0 = Math.sqrt(p.stiffness / p.mass);
-  // ζ = c/(2√(km)) = c/(2m·ω₀) — без второго sqrt (тождество √(km) = m·√(k/m)).
-  const zetaRaw = p.damping / (2 * p.mass * omega0);
-  // У ζ = 1 разложение на моды вырождено (см. solver) — отводим на ±1e-3.
-  const zeta =
-    Math.abs(zetaRaw - 1) < 1e-3 ? (zetaRaw < 1 ? 0.999 : 1.001) : zetaRaw;
-  const under = zeta < 1;
+  const zetaRaw = p.damping / p.mass / (2 * omega0);
+  // При c = 2mω деление может дать число чуть меньше 1. Вблизи
+  // критического режима оцениваем время по соседней устойчивой моде.
+  const under = zetaRaw < 1 - Number.EPSILON;
+  const zeta = under ? Math.min(.999, zetaRaw) : Math.max(1.001, zetaRaw);
   const d = Math.sqrt(Math.abs(zeta * zeta - 1)); // √|ζ²−1|: ωd/ω₀ | расщепление корней
   // Медленный корень через тождество ζ−d = 1/(ζ+d): вычитания нет, поэтому
   // форма точна на всём домене. Прямая разность теряет цифры задолго до
@@ -76,19 +37,18 @@ export function settleTimeAtRestUpperBound(p: SpringParams): number {
   const sum = zeta + d;
   const rate = under ? zeta * omega0 : omega0 / sum;
   if (!(rate > 0)) return Infinity; // ζ=0: незатухающая — не оседает никогда
-  // (sum/2)/d вместо sum/(2·d): деление на двойку точное, значение то же.
+  // Амплитуда ≥ 1 в обоих режимах, так как при ζ > 1 всегда ζ ≥ d.
   const amp = (under ? 1 : sum / 2) / d;
   const needLn =
     Math.log(1 / CONVERGENCE_THRESHOLD) +
-    Math.max(0, Math.log(omega0)) +
-    Math.log(Math.max(1, amp));
+    Math.log(Math.max(1, omega0)) +
+    Math.log(amp);
   return needLn / rate;
 }
 
 /**
  * Аналитическая верхняя граница времени оседания (сек) для валидных m/k/c и
- * произвольной нормализованной начальной скорости. Нулевой v0 сохраняет
- * исторический бюджет бит-в-бит; ненулевой учитывает энергию подхвата.
+ * произвольной нормализованной начальной скорости. При подхвате учитываем энергию движения.
  */
 export function settleTimeUpperBound(p: SpringParams, v0 = 0): number {
   if (v0 === 0) return settleTimeAtRestUpperBound(p);
@@ -100,7 +60,7 @@ export function settleTimeUpperBound(p: SpringParams, v0 = 0): number {
   // замкнутый консервативный горизонт без итераций и аллокаций. В
   // передемпфированной ветке r=ω₀²/(α+√(α²−ω₀²)) — устойчивая форма медленного
   // корня без катастрофического вычитания.
-  const alpha = p.damping / (2 * p.mass);
+  const alpha = p.damping / p.mass / 2;
   const omega2 = omega0 * omega0;
   const delta = omega2 - alpha * alpha;
   const split = Math.sqrt(Math.abs(delta));
@@ -192,7 +152,8 @@ export function validateSpringForFrameLoop(p: SpringParams): void {
   if (!Number.isFinite(p.damping) || p.damping < 0) {
     throw new MotionParamError('LM090');
   }
-  if (!(settleTimeAtRestUpperBound(p) <= SETTLE_BUDGET_S)) {
+  // SETTLE_BUDGET_S из ADR 0002. Не вычисляем его при импорте модуля.
+  if (!(settleTimeAtRestUpperBound(p) <= MAX_FRAMES * FIXED_DT_S)) {
     throw new MotionParamError('LM091');
   }
 }

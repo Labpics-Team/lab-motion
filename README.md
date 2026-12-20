@@ -1,36 +1,71 @@
 # Lab Motion
 
-Анимации для веб-интерфейсов на JavaScript и TypeScript. Lab Motion поддерживает
-пружины, жесты и переходы между состояниями. Для работы не нужны другие библиотеки.
+Пружины и жесты для веба. **Меньше 1 КБ gzip** для появления целого списка. Без зависимостей.
 
-[![npm](https://img.shields.io/npm/v/%40labpics%2Fmotion)](https://www.npmjs.com/package/@labpics/motion)
-[![CI](https://github.com/Labpics-Team/lab-motion/actions/workflows/ci.yml/badge.svg)](https://github.com/Labpics-Team/lab-motion/actions/workflows/ci.yml)
-[![license](https://img.shields.io/npm/l/%40labpics%2Fmotion)](LICENSE)
-
-## Установка
-
-```bash
+```sh
 pnpm add @labpics/motion
 ```
 
-Для браузера нужны ES2022 и `WeakRef`, для сервера — Node.js 22 или новее.
-В пакет входят ESM, CommonJS и типы TypeScript. Если используете привязку
-к фреймворку, установите сам фреймворк отдельно.
+```js
+import { reveal } from '@labpics/motion'
 
-## Подключение
+reveal('.card', { stagger: 35 })
+```
 
-- [Запустить анимацию и остановить её при удалении компонента](docs/getting-started.md)
-- [Связать анимацию с состоянием приложения](docs/bindings.md)
-- [Анимировать появление и удаление элементов](docs/presence.md)
-- [Найти параметры и методы управления](docs/api.md)
-- [Перейти с прежней версии](docs/migration.md)
+Карточки поднимаются на своё место с интервалом 35 мс.
+Конечную позицию и прозрачность задаёт ваш CSS.
 
-## Разработка
+В Chromium запуск 12 карточек занял **1,42 мс** — [в **3,6 раза быстрее**](https://github.com/Labpics-Team/lab-motion/pull/628),
+чем у Motion Mini и Anime.js.
 
-[Как выполняется анимация](docs/architecture.md) ·
-[Методика измерений и команда `pnpm size`](docs/benchmark.md)
+## Поймайте плеер на лету
 
-[Запустить проект и тесты](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md#запустить-проект) ·
-[Сообщить об уязвимости](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md).
+<p align="center">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/Labpics-Team/lab-motion/760d8ab41dadeafbab1cb9b73ec04ad4e599d918/docs/images/player.png">
+  <img width="236" src="https://raw.githubusercontent.com/Labpics-Team/lab-motion/760d8ab41dadeafbab1cb9b73ec04ad4e599d918/docs/images/player.webp" alt="Плеер раскрывается вслед за пальцем. На полпути палец ловит растущую обложку и тянет её обратно.">
+</picture>
+</p>
 
-MIT. Labpics.
+Потяните за край обложки. Плеер раскроется, обложка вырастет, а под пальцем останется тот же край. Отпустите и потяните обратно, пока пружина ещё движется.
+
+```js
+import { snap } from '@labpics/motion'
+
+const player = snap(handle, [
+  [panel, { y: [320, 0] }],
+  [cover, { scale: [0.25, 1] }],
+])
+```
+
+Вложите обложку `cover` в кнопку `handle` на панели `panel`.
+Плеер можно раскрыть клавишей Enter или вызовом `player.to(1)`.
+После отпускания панель продолжит движение, даже если JavaScript занят.
+
+[Пример с разметкой](docs/getting-started.md#потяните-панель)
+
+## Переключайте на ходу
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.png">
+  <img src="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.gif" alt="Подсветка переключателя периода разворачивается на пути к кнопке «Год» и останавливается под кнопкой «Неделя».">
+</picture>
+
+Нажмите «Неделя», пока подсветка едет к кнопке «Год».
+Пружина подхватит её положение и скорость в момент нажатия.
+
+```js
+import { animate } from '@labpics/motion'
+
+function highlight(indicator, button) {
+  animate(indicator, {
+    x: button.offsetLeft,
+    width: button.offsetWidth,
+  })
+}
+```
+
+[Начало работы](docs/getting-started.md) · [Рецепты](docs/recipes.md) · [API](docs/api.md) · [Переход с другой библиотеки](docs/migration.md)
+
+[Участие в проекте](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md) ·
+[Безопасность](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md) · [MIT](LICENSE)

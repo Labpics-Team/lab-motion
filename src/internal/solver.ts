@@ -1,15 +1,5 @@
-/**
- * internal/solver.ts — единый аналитический солвер пружины (все три режима),
- * общий для spring.ts (v0=0) и motion-value.ts (smooth pickup, произвольный v0).
- *
- * До выноса ядро несло ДВЕ копии решения ODE — дубль расползался бы при
- * тюнинге одной без другой и стоил ~четверть веса ядра.
- *
- * Нормализованная задача: m·x'' + c·x' + k·x = k, x(0)=0, x'(0)=v0.
- * Возвращает СЫРЫЕ числа без finite-стражей — политика стражей у вызывающих
- * РАЗНАЯ (spring.ts: clampFinite NaN→0; motion-value: value→1, velocity→0)
- * и сохранена на их сторонах бит-в-бит.
- */
+// m·x″ + c·x′ + k·x = k, x(0) = 0, x′(0) = v₀.
+// Вызывающая сторона переводит нормированное решение в единицы свойства.
 import { type SpringParams } from './types.js';
 
 /** Коэффициенты линейного решения по начальной скорости. */
@@ -39,8 +29,8 @@ export function solveSpring(
     }
   } else {
     const omega0 = Math.sqrt(k / m);
-    // ζ = c/(2√(km)) = c/(2m·ω₀): тождество снимает второй sqrt горячего пути.
-    const zeta = c / (2 * m * omega0);
+    // Сначала сократим массу. Произведение 2mω может потерять точность или переполниться.
+    const zeta = c / m / (2 * omega0);
     if (zeta < 1) {
       const omegaD = omega0 * Math.sqrt(1 - zeta * zeta);
       const decay = Math.exp(-zeta * omega0 * t);

@@ -30,17 +30,13 @@ export const DEFAULT_TOLERANCE: number = 1 / 400;
 /** Чередование [percent, progress, ...]; percent — точное число CSS-токена в [0,100]. */
 export type SpringSerializedSamples = Float64Array;
 
-/** Защищённый SSOT фактически исполняемой кривой. */
+/** При перехвате читаем те же округлённые точки, которые получил браузер. */
 export interface SpringExecutionArtifact {
   readonly easing: string;
   readonly samples: SpringSerializedSamples;
 }
 
-/**
- * Внутреннее значение кэша без строковых runtime-полей. Четвёртый слот лениво
- * удерживает совместимый named-facade только если прямой диагностический seam
- * действительно вызван; production execution его не создаёт.
- */
+/** Объект с именованными полями нужен только при запросе самой кривой. */
 export type SpringExecutionArtifactTuple = [
   easing: string,
   samples: SpringSerializedSamples,
@@ -83,7 +79,7 @@ function emitArtifact(
   tolerance: number,
   durationMs: number,
 ): SpringExecutionArtifactTuple {
-  // Raw-кривая доказанно занимает ≤13/16 tolerance. Ещё 1/8 делим поровну:
+  // На округление оставляем 1/8 допуска, поровну на время и положение.
   // округление progress ≤tol/16 и сдвиг времени ≤tol/16. Для кусочно-
   // линейной функции с максимальным наклоном L
   // time-rounding эквивалентен монотонной перепараметризации и даёт ошибку
@@ -125,7 +121,7 @@ function emitArtifact(
 
 /**
  * Валидированная кривая → единый execution artifact. На hit возвращается тот же
- * защищённый объект до построения grid/RDP.
+ * защищённый объект до построения sampling.
  */
 export function compileSpringExecutionArtifactTupleUnchecked(
   spring: SpringParams,
@@ -150,7 +146,7 @@ export function compileSpringExecutionArtifactTupleUnchecked(
 /**
  * Cache hit returns the exact artifact. On a safe miss, defer requests only
  * the canonical horizon; immediate compilation materializes and caches stops.
- * Over-cap returns before grid/RDP.
+ * Over-cap returns before sampling.
  */
 /** Validated cold request, never inserted into the artifact cache. */
 export type SpringExecutionRequest = readonly [easing: undefined, normalizedVelocity: number, durationMs: number, tolerance: number];
@@ -170,8 +166,6 @@ export function tryCompileSpringExecutionArtifactTupleUnchecked(
   defer?: boolean,
 ): SpringExecutionArtifactTuple | SpringExecutionRequest | undefined {
   const { mass, stiffness, damping } = spring;
-  // Единственный production-consumer: inline оставляет functional core отдельно
-  // тестируемым в source, а import-cost ratchet контролирует итоговый артефакт.
   const hit = /* @__INLINE__ */ lookupSpringLinearCache(
     cache,
     mass,

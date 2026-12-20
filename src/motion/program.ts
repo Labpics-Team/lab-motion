@@ -8,21 +8,17 @@ import type { MotionScalar } from './types.js';
 
 export const TRANSFORMS: Readonly<Record<string, number>> = { x: 0, y: 0, rotate: 0, skewX: 0, skewY: 0, scaleX: 1, scaleY: 1 };
 export const isTransform = (key: string): boolean => Object.hasOwn(TRANSFORMS, key);
-const PIXELS = /^(?:width|height|min-width|max-width|min-height|max-height|top|right|bottom|left|margin(?:-.+)?|padding(?:-.+)?|gap|row-gap|column-gap|border(?:-.+)?-width|border(?:-(?:top|bottom)-(?:left|right)|-(?:start|end)-(?:start|end))?-radius|font-size|letter-spacing|outline-width|outline-offset)$/;
+const PIXELS = /^(?:(?:min-|max-)?(?:width|height)|top|right|bottom|left|(?:margin|padding)(?:-.+)?|(?:row-|column-)?gap|border(?:-.+)?-width|border(?:-(?:top|bottom)-(?:left|right)|-(?:start|end)-(?:start|end))?-radius|font-size|letter-spacing|outline-(?:width|offset))$/;
 
 export interface Point { readonly _coordinates: readonly number[]; readonly _unit: string }
 export function point(key: string, input: MotionScalar, reference?: Point): Point {
   if (isTransform(key) || key === 'opacity') return { _coordinates: [number(input, key)], _unit: '' };
   const ast = tryParseValue(input);
-  if (!ast) failMotion(`${key}: неподдерживаемый CSS ${String(input)}`);
-  if (ast.kind === 'unit') return { _coordinates: [ast.value], _unit: typeof input === 'number' && PIXELS.test(key) ? 'px' : ast.unit };
-  if (ast.kind === 'relative') {
-    if (!reference || reference._coordinates.length !== 1 || ast.unit && ast.unit !== reference._unit)
-      failMotion(`${key}: несовместимая единица относительного значения`);
+  if (ast?.kind === 'unit') return { _coordinates: [ast.value], _unit: typeof input === 'number' && PIXELS.test(key) ? 'px' : ast.unit };
+  if (ast?.kind === 'color') return { _coordinates: [ast.r * ast.r, ast.g * ast.g, ast.b * ast.b, ast.a], _unit: 'color' };
+  if (ast?.kind === 'relative' && reference?._coordinates.length === 1 && (!ast.unit || ast.unit === reference._unit))
     return { _coordinates: [reference._coordinates[0]! + (ast.op === '+' ? ast.amount : -ast.amount)], _unit: reference._unit };
-  }
-  if (ast.kind === 'color') return { _coordinates: [ast.r * ast.r, ast.g * ast.g, ast.b * ast.b, ast.a], _unit: 'color' };
-  failMotion(`${key}: неразрешённая CSS-переменная`);
+  failMotion(`${key}: не подходит ${input}`);
 }
 function colorChannel(value: number): number { return Math.sqrt(Math.max(0, Math.min(65025, value))); }
 
@@ -61,12 +57,13 @@ function segment(from: Point, to: Point, velocity: readonly number[], timing: Ti
   if (from._unit !== to._unit || from._coordinates.length !== to._coordinates.length)
     failMotion('Разные единицы from/to');
   let normalized: number | undefined;
-  let extent = 1;
+  let extent = 1, speed = 0;
   for (let i = 0; i < from._coordinates.length; i++) {
     const distance = to._coordinates[i]! - from._coordinates[i]!;
-    if (!Number.isFinite(distance)) failMotion('Диапазон вне Number');
+    number(distance, 'from/to');
     const v = velocity[i] ?? 0;
     extent = Math.max(extent, Math.abs(distance));
+    speed = Math.max(speed, Math.abs(v));
     if (distance === 0) { if (v !== 0) normalized = NaN; }
     else if (normalized === undefined) normalized = v / distance;
     else if (normalized !== v / distance) normalized = NaN;
@@ -75,26 +72,27 @@ function segment(from: Point, to: Point, velocity: readonly number[], timing: Ti
   let length = duration;
   if (timing._spring) {
     if (Number.isFinite(normalized ?? 0)) artifact = tryCompileSpringExecutionArtifactTupleUnchecked(timing._spring, normalized ?? 0, Math.min(0.001, 0.05 / extent), undefined, true);
-    length = artifact?.[2] ?? settleTimeUpperBound(timing._spring, velocity.reduce((max, v) => Math.max(max, Math.abs(v)), 0) / extent) * 1000;
+    length = artifact?.[2] ?? settleTimeUpperBound(timing._spring, speed / extent) * 1000;
   }
-  if (!Number.isFinite(length) || length < 0 || !Number.isFinite(at + length) || length > 0 && at + length === at) failMotion('Непредставимая длительность');
-  return { _at: at, _end: at + length, _unit: from._unit, _from: from._coordinates, _to: to._coordinates, _velocity: velocity, _timing: timing, _artifact: artifact };
+  const end = at + length;
+  if (!Number.isFinite(end) || length < 0 || length > 0 && end === at) failMotion('Непредставимая длительность');
+  return { _at: at, _end: end, _unit: from._unit, _from: from._coordinates, _to: to._coordinates, _velocity: velocity, _timing: timing, _artifact: artifact };
 }
 
 export function program(key: string, from: Point, values: readonly MotionScalar[], authored: boolean, timing: Timing, initialVelocity: readonly number[], offset = 0): Program {
   const start = authored ? 1 : 0, count = values.length - start;
   const times = authored ? timing._times : undefined;
-  if (times && times.length !== count + 1) failMotion('times: другая длина');
+  if (times && times.length !== values.length) failMotion('times: другая длина');
   if (timing._spring && count > 1) failMotion('keyframes: задайте duration/ease');
-  const _segments: Segment[] = [];
+  const _segments = new Array<Segment>(count);
   const duration = timing._duration ?? 0;
   let current = from;
   for (let i = 0; i < count; i++) {
     const next = point(key, values[i + start]!, current);
     const a = times?.[i] ?? i / count;
     const b = times?.[i + 1] ?? (i + 1) / count;
-    _segments.push(segment(current, next, i === 0 ? initialVelocity : zeroVelocity, timing,
-      offset + timing._delay + a * duration, (b - a) * duration));
+    _segments[i] = segment(current, next, i === 0 ? initialVelocity : zeroVelocity, timing,
+      offset + timing._delay + a * duration, (b - a) * duration);
     current = next;
   }
   const last = _segments.at(-1)!;
@@ -139,12 +137,12 @@ export function sample(program: Program, time: number, value: number[], velocity
     for (let i = 0; i < segment._to.length; i++) { value[i] = segment._to[i]!; velocity[i] = 0; }
     return segment._unit;
   }
-  let p = duration === 0 ? 1 : Math.min(1, _elapsed / duration), dp = 0;
-  const artifact = materialize(segment);
+  let p = _elapsed ? Math.min(1, _elapsed / duration) : 0, dp = 0;
+  const artifact = _elapsed && materialize(segment);
   if (artifact) {
     sampleSerializedSpringIntoUnchecked(artifact[1], duration, _elapsed, 0, springSample);
     p = springSample.value; dp = springSample.velocity;
-  } else if (segment._timing._spring) {
+  } else if (_elapsed && segment._timing._spring) {
     sampleSpringBasisUnchecked(segment._timing._spring, _elapsed / 1000, basis);
   } else if (_elapsed > 0 && p < 1) {
     const low = Math.max(0, p - 0.001), high = Math.min(1, p + 0.001);
@@ -152,7 +150,7 @@ export function sample(program: Program, time: number, value: number[], velocity
     dp = (ease(high) - ease(low)) * 1000 / ((high - low) * duration);
     p = ease(p);
   }
-  if (!Number.isFinite(p) || !Number.isFinite(dp)) failMotion('easing: не число');
+  number(p, 'easing'); number(dp, 'easing');
   for (let i = 0; i < segment._from.length; i++) {
     const a = segment._from[i]!, distance = segment._to[i]! - a;
     if (_elapsed === 0) { value[i] = a; velocity[i] = time < segment._at ? 0 : segment._velocity[i] ?? 0; }
@@ -161,7 +159,7 @@ export function sample(program: Program, time: number, value: number[], velocity
       velocity[i] = distance * basis._velocity + (segment._velocity[i] ?? 0) * basis._velocityV0;
     } else { value[i] = a + distance * p; velocity[i] = distance * dp; }
     if (rate !== 1) velocity[i] = rate === 0 ? 0 : velocity[i]! * rate;
-    if (!Number.isFinite(value[i]) || !Number.isFinite(velocity[i])) failMotion('Переполнение при sample');
+    number(value[i], 'value'); number(velocity[i], 'velocity');
   }
   return segment._unit;
 }

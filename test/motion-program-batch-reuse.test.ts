@@ -17,6 +17,7 @@ it('preserves element-major mixed-property drafts and per-element reads', () => 
   expect(drafts).toHaveLength(9);
   expect(drafts.map(draft => draft._group._element)).toEqual([a.element, a.element, a.element, b.element, b.element, b.element, c.element, c.element, c.element]);
   expect(drafts.map(draft => draft._program._key)).toEqual(['x', 'width', 'opacity', 'x', 'width', 'opacity', 'x', 'width', 'opacity']);
+  expect(new Set(drafts.map(draft => draft._program)).size).toBe(3);
   reads.mockRestore();
   const run = a.runtime._execute(drafts);
   try {
@@ -34,6 +35,7 @@ it('preserves distinct initial coordinates across consecutive targets', () => {
   b.element.style.setProperty('transform', 'translate(20px,0px)');
   const drafts = a.runtime._draft([a.element, b.element, c.element, d.element], properties({ x: 100 }), timing(options));
   expect(drafts.map(draft => draft._program._segments[0]!._from[0])).toEqual([0, 20, 0, 0]);
+  expect(new Set(drafts.map(draft => draft._program)).size).toBe(2);
   const run = a.runtime._execute(drafts);
   try {
     run.seek(500);
@@ -48,6 +50,17 @@ it('preserves staggered offsets and the delayed target pose', () => {
   const run = a.runtime._execute(drafts);
   try { run.seek(50); expect(a.x()).toBe(5); expect(b.x()).toBe(0); }
   finally { run.stop(); }
+});
+
+it('relative goals preserve distinct units at equal numeric origins', () => {
+  const a = harness(), b = harness();
+  a.values.set('width', '10px'); b.values.set('width', '10%');
+  const run = a.runtime.animate([a.element, b.element], { width: '+=20' }, options);
+  try {
+    run.seek(500);
+    expect(a.values.get('width')).toBe('20px');
+    expect(b.values.get('width')).toBe('20%');
+  } finally { run.stop(); }
 });
 
 it('captures different real interruption velocities at equal positions', () => {
@@ -83,6 +96,7 @@ it('executes spring, authored, string literal and general CSS channels on each t
   ] as const) {
     const a = harness(), b = harness();
     const drafts = a.runtime._draft([a.element, b.element], props, clock);
+    expect(drafts[0]!._program).toBe(drafts[1]!._program);
     const run = a.runtime._execute(drafts);
     try {
       run.finish();
