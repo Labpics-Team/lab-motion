@@ -527,14 +527,15 @@ export function bindInteractionScale(element: HTMLElement) {
 
 ## Панель и карусель
 
-Если у панели два положения, вложите кнопку `handle` в панель и задайте высоту хода.
-Теперь панель можно открыть нажатием, потянуть и поймать на полпути.
+Вложите кнопку `<button type="button" data-handle>Меню</button>` в панель
+с атрибутом `data-panel`. Нажмите на кнопку или потяните её вверх.
 
 ```js
 import { snap } from '@labpics/motion'
 
-const sheet = snap(handle, [[panel, { y: [320, 0] }]])
-closeButton.onclick = () => sheet.to(0)
+const panel = document.querySelector('[data-panel]')
+const handle = panel.querySelector('[data-handle]')
+snap(handle, [[panel, { y: [320, 0] }]])
 ```
 
 Для нескольких остановок можно [выбрать цель по скорости броска](#панель-с-несколькими-остановками).
