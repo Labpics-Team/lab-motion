@@ -9,13 +9,13 @@ title: Lab Motion
 titleTemplate: false
 ---
 
-# Анимации, которые можно поймать
+# Lab Motion
 
-Потяните за обложку, отпустите и подхватите её на лету.
-Панель, кнопка и обложка движутся вместе от одного жеста.
+Библиотека анимаций для JavaScript и TypeScript без зависимостей. Компилирует пружины в нативные анимации браузера и на лету перестраивает траекторию, сохраняя инерцию.
 
 [Начать](getting-started.md) [Справочник API](api.md)
 
-[Появление списка](getting-started.md#покажите-список) весит меньше 1 КБ gzip.
-
-<AlbumPlayer />
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="./images/period-switch.png">
+  <img src="./images/period-switch.gif" alt="Подсветка переключателя периода разворачивается на пути к кнопке «Год» и останавливается под кнопкой «Неделя».">
+</picture>

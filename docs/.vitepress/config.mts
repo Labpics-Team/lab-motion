@@ -10,7 +10,7 @@ const publishedPages = new Set<string>(pkg.files
 export default defineConfig({
   lang: 'ru-RU',
   title: 'Lab Motion',
-  description: 'Пружины и жесты для веба. Появление целого списка весит меньше 1 КБ gzip.',
+  description: 'Пружинные анимации для JavaScript и TypeScript без зависимостей.',
   base: process.env.DOCS_BASE ?? '/',
   lastUpdated: false,
   srcExclude: readdirSync(new URL('../', import.meta.url), { recursive: true })
