@@ -124,6 +124,7 @@ describe('Compose release boundaries', () => {
         write('native/compose/base.kt', 'original');
         if (scenario !== 'release') {
           write('.github/scripts/source_transition.py', readFileSync(new URL('../.github/scripts/source_transition.py', import.meta.url)));
+          write('.github/scripts/native_compose_inputs.py', readFileSync(new URL('../.github/scripts/native_compose_inputs.py', import.meta.url)));
         }
         const base = commit();
         git('checkout', '-qb', 'author');
@@ -656,36 +657,117 @@ function assertNativeGraph(files: Map<string, string>) {
 }
 
 describe('Main после очереди', () => {
-  const sha = 'a'.repeat(40);
-  const base = 'b'.repeat(40);
-  const success = {
-    head_sha: sha, event: 'merge_group', conclusion: 'success',
-    head_branch: 'gh-readonly-queue/main/pr-42-' + base,
-  };
-  const main = parse(sourceFiles.get('main.yml')!) as Workflow;
-  const program = main.jobs.queue!.steps![0]!.run!;
-  it.each([
-    ['точная проверка', [success], true],
-    ['прямой push', [], false],
-    ['другой коммит', [{ ...success, head_sha: base }], false],
-    ['другая база', [{ ...success, head_branch: 'gh-readonly-queue/main/pr-42-' + sha }], false],
-    ['другая ветка', [{ ...success, head_branch: 'gh-readonly-queue/next/pr-42-' + base }], false],
-    ['только PR', [{ ...success, event: 'pull_request' }], false],
-    ['неуспех', [{ ...success, conclusion: 'failure' }], false],
-    ['недоступный API', null, false],
-  ] as const)('решение по ответу GitHub — %s', (_, runs, verified) => {
-    const stub = `
-GITHUB_OUTPUT=$(mktemp)
-trap 'rm -f "$GITHUB_OUTPUT"' EXIT
-curl() { printf "%s" "$RESPONSE"; return "$STATUS"; }
+  const repository = 'example/motion';
+  const proof = fileURLToPath(new URL('../.github/scripts/merge_queue_reuse.py', import.meta.url));
+  const native = 'Compose SDK compatibility / ';
+  const script = `
+import json, os, runpy, sys
+from pathlib import Path
+responses = json.loads(os.environ["RESPONSES"])
+def fetch(path):
+    if path not in responses:
+        raise OSError("no recorded GitHub response")
+    return responses[path]
+module = runpy.run_path(sys.argv[1])
+print(str(module["verified"](Path.cwd(), os.environ, fetch)).lower())
 `;
-    const result = spawnSync(bash, ['-eo', 'pipefail', '-c', pythonSetup + stub + program + '\ncat "$GITHUB_OUTPUT"'], {
-      encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, GITHUB_SHA: sha, BEFORE: base, GH_TOKEN: '',
-        RESPONSE: JSON.stringify({ workflow_runs: runs ?? [success] }), STATUS: runs ? '0' : '22' },
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim()).toBe(verified ? 'verified=true' : '');
+
+  it.each([
+    ['coalesced', true],
+    ['direct', true],
+    ['final-native', true],
+    ['forced', false],
+    ['preview', false],
+    ['direct-without-run', false],
+    ['not-first-parent', false],
+    ['missing-prior', false],
+    ['missing-native-job', false],
+    ['wrong-attempt', false],
+    ['failed-required', false],
+    ['changed-native-input', false],
+    ['changed-native-contract', false],
+    ['wrong-base', false],
+    ['wrong-repository', false],
+  ] as const)('решение по checked Git и ответам GitHub — %s', (scenario, expected) => {
+    const root = mkdtempSync(join(tmpdir(), 'motion-queue-proof-'));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+    const git = (...args: string[]) => {
+      const result = spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    const write = (path: string, value: string) => {
+      mkdirSync(resolve(root, path, '..'), { recursive: true });
+      writeFileSync(join(root, path), value);
+    };
+    const commit = () => { git('add', '-A'); git('commit', '-qm', 'fixture'); return git('rev-parse', 'HEAD'); };
+    try {
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.name', 'Fixture');
+      git('config', 'user.email', 'fixture@example.invalid');
+      git('config', 'commit.gpgsign', 'false');
+      write('native/compose/model.kt', 'A');
+      const a = commit();
+      write('native/compose/model.kt', 'B');
+      const b = commit();
+      write('src/motion/runtime.ts', 'C');
+      if (scenario === 'changed-native-input') write('native/compose/model.kt', 'C');
+      if (scenario === 'changed-native-contract') write('.github/workflows/native-compose.yml', 'new contract');
+      let c = commit();
+      let pushBefore = ['direct', 'direct-without-run'].includes(scenario) ? b : a;
+      if (scenario === 'not-first-parent') {
+        git('checkout', '-qb', 'side', a);
+        write('docs/side.md', 'side');
+        pushBefore = commit();
+        git('checkout', '-q', 'main');
+        git('merge', '--no-ff', '-m', 'side parent', 'side');
+        c = git('rev-parse', 'HEAD');
+      }
+      const event = join(root, 'push.json');
+      writeFileSync(event, JSON.stringify({
+        before: pushBefore, after: c, ref: 'refs/heads/main',
+        forced: scenario === 'forced', repository: { full_name: repository },
+      }));
+
+      const path = '/repos/' + repository + '/actions';
+      const responses: Record<string, unknown> = {};
+      function record(id: number, head: string, base: string, ranNative: boolean) {
+        const run = {
+          id, workflow_id: 1, path: '.github/workflows/ci.yml', head_sha: head,
+          event: 'merge_group', status: 'completed', conclusion: 'success', run_attempt: 1,
+          head_branch: 'gh-readonly-queue/main/pr-42-' + base,
+          repository: { full_name: repository }, head_repository: { full_name: repository },
+        };
+        if (head === c && scenario === 'wrong-base') run.head_branch = 'gh-readonly-queue/main/pr-42-' + c;
+        if (head === c && scenario === 'wrong-repository') run.head_repository.full_name = 'example/fork';
+        const jobs = ['CI', native + 'inputs', native + 'result', native + 'apple', native + 'desktop-android']
+          .filter(name => !(head === b && scenario === 'missing-native-job' && name === native + 'apple'))
+          .map(name => ({
+            name, head_sha: head, status: 'completed', run_id: id,
+            run_attempt: head === b && scenario === 'wrong-attempt' ? 2 : 1,
+            conclusion: head === c && scenario === 'failed-required' && name === 'CI'
+              ? 'failure' : !ranNative && [native + 'apple', native + 'desktop-android'].includes(name)
+                ? 'skipped' : 'success',
+          }));
+        responses[path + '/workflows/ci.yml/runs?event=merge_group&head_sha=' + head + '&per_page=2'] =
+          { total_count: 1, workflow_runs: [run] };
+        responses[path + '/runs/' + id + '/attempts/1/jobs?per_page=100'] =
+          { total_count: jobs.length, jobs };
+      }
+      if (!['direct', 'missing-prior', 'final-native'].includes(scenario)) record(1, b, a, true);
+      if (scenario !== 'direct-without-run') record(2, c, b, scenario === 'final-native');
+      const result = spawnSync(pythonPath || 'python3', ['-IB', '-c', script, proof], {
+        cwd: root, encoding: 'utf8', timeout: 5000,
+        env: {
+          ...env, RESPONSES: JSON.stringify(responses),
+          GITHUB_EVENT_NAME: scenario === 'preview' ? 'pull_request' : 'push',
+          GITHUB_EVENT_PATH: event, GITHUB_REF: 'refs/heads/main',
+          GITHUB_REPOSITORY: repository, GITHUB_SHA: c,
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim()).toBe(String(expected));
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
 

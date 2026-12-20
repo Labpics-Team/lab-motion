@@ -44,19 +44,7 @@ jobs:
           paths=$(mktemp "$RUNNER_TEMP/compose-paths.XXXXXX")
           trap 'rm -f "$paths"' EXIT
           python3 -I .github/scripts/source_transition.py --format paths > "$paths"
-          changed=false
-          while IFS= read -r -d '' path; do
-            case "$path" in
-              native/compose/*|scripts/sync-motion-defaults.mjs|src/internal/motion-defaults.ts|\
-              src/internal/motion-defaults.json|src/internal/motion-default-values.generated.ts|\
-              src/motion/model.ts|src/motion/types.ts|\
-              .github/workflows/native-compose.yml|.github/workflows/release-compose.yml|.github/workflows/ci.yml|\
-              .github/scripts/source_transition.py)
-                changed=true
-                break
-                ;;
-            esac
-          done < "$paths"
+          changed=$(python3 -I .github/scripts/native_compose_inputs.py < "$paths")
           printf 'value=%s\n' "$changed" >> "$GITHUB_OUTPUT"
 
   desktop-android:
