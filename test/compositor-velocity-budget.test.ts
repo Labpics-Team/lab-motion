@@ -52,11 +52,6 @@ function legacyRestBound(p: SpringParams): number {
   const zetaRaw = p.damping / (2 * p.mass * omega0);
   const zeta = Math.abs(zetaRaw - 1) < 1e-3 ? (zetaRaw < 1 ? 0.999 : 1.001) : zetaRaw;
   const d = Math.sqrt(Math.abs(zeta * zeta - 1));
-  // Оракул считает медленный корень тем же тождеством 1/(ζ+d), что и код: до
-  // этого он воспроизводил прямую разность ζ−d, которая при ζ=5e7 ошибается на
-  // 25.5%, а при 1e8 обнуляется. Пин по-прежнему проверяет, что вход с v0=0
-  // совпадает с законом покоя, но сам закон теперь один и тот же — заодно он
-  // согласован со slowRate() ниже в этом же файле.
   const rate = zeta < 1 ? zeta * omega0 : omega0 / (zeta + d);
   if (!(rate > 0)) return Infinity;
   const amp = zeta < 1 ? 1 / d : (zeta + d) / (2 * d);
@@ -73,11 +68,14 @@ function slowRate(p: SpringParams): number {
   return alpha <= omega ? alpha : (omega * omega) / (alpha + Math.sqrt(alpha * alpha - omega * omega));
 }
 
-describe('compositor: v0 входит в доказанный горизонт и бюджет сетки', () => {
-  it('v0=0 сохраняет прежнюю длительность бит-в-бит', () => {
+describe('compositor: длительность и точность пружины с начальной скоростью', () => {
+  it('оба знака нулевой скорости дают ту же длительность, что и старт из покоя', () => {
     for (const p of CURVE_REGIMES) {
-      expect(settleTimeUpperBound(p, 0)).toBe(legacyRestBound(p));
-      expect(settleTimeUpperBound(p, -0)).toBe(legacyRestBound(p));
+      const rest = settleTimeUpperBound(p);
+      expect(settleTimeUpperBound(p, 0)).toBe(rest);
+      expect(settleTimeUpperBound(p, -0)).toBe(rest);
+      // Сокращение массы до умножения может изменить последние биты ζ.
+      expect(Math.abs(rest - legacyRestBound(p))).toBeLessThanOrEqual(2 * Number.EPSILON * rest);
     }
   });
 
