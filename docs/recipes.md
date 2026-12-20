@@ -1,222 +1,327 @@
-# Рецепты @labpics/motion
+# Рецепты
 
-Для новых компонентов начните с [единого root API](getting-started.md).
-Здесь сохранены специализированные рецепты прямой композиции модулей.
-> Контракты — в [справочнике API](api.md) и тематических документах
-> ([compositor.md](compositor.md),
-> [projection.md](projection.md), [smart.md](smart.md),
-> [behaviors.md](behaviors.md)).
+| Задача | Примеры |
+| --- | --- |
+| Прервать анимацию | [Вернуть уведомление](#вернуть-уведомление) · [Снова открыть диалог](#диалог-с-прерываемым-закрытием) |
+| Работать со списком | [Переместить карточки](#независимые-цели-для-группы-элементов) · [Изменить порядок](#перестановка-списка-или-сетки) |
+| Реагировать на прокрутку | [Появление в окне](#появление-в-окне) · [Привязка к прокрутке](#движение-при-прокрутке) |
+| Управлять жестом | [Слежение](#слежение-за-указателем) · [Инерция](#перетаскивание-с-инерцией) · [Панель и карусель](#прямой-ввод-панель-и-карусель) |
+| Связать с компонентом | [React и Solid](#анимации-принадлежащие-компоненту) · [Загрузка файла](#карточка-загрузки-одна-модель-разные-движения) · [Навигация](#навигация-выбор-и-клавиатурный-фокус-независимы) |
+
+## Вернуть уведомление
+
+Вызывайте `dismiss` по таймеру. Пока уведомление исчезает, вызов `keep`
+при наведении или фокусе вернёт его на место. Удаление отменится.
+
+```typescript
+import { animate } from '@labpics/motion';
+
+export async function dismiss(notice: HTMLElement) {
+  const hide = animate(notice, { opacity: 0, y: 12 });
+  const { status } = await hide.finished;
+  if (status === 'finished') notice.remove();
+}
+
+export function keep(notice: HTMLElement) {
+  return animate(notice, { opacity: 1, y: 0 });
+}
+```
+
+## Независимые цели для группы элементов
+
+Передайте элементы списком, если движение у всех одинаковое. Когда у каждой
+карточки своя точка, сначала вычислите координаты, затем запустите переходы.
+
+```typescript
+import { scope } from '@labpics/motion';
+
+export function arrange(root: HTMLElement) {
+  const ui = scope(root);
+  return {
+    move(items: { card: HTMLElement; x: number; y: number }[]) {
+      for (const { card, x, y } of items) ui.animate(card, { x, y });
+    },
+    dispose: () => ui.dispose(),
+  };
+}
+```
+
+`x` и `y` задают смещение в пикселях. При новом вызове `move` каждая карточка
+сменит цель на ходу. При удалении списка вызовите `dispose()`.
+
+<details>
+<summary>Пример для существующего кода с createAnimateScope</summary>
+
+```typescript
+import { createAnimateScope } from '@labpics/motion/animate';
+
+export function mountGroupMotion(root: HTMLElement) {
+  const motion = createAnimateScope(root);
+  return {
+    move(items: readonly { element: HTMLElement; x: number; y: number }[]) {
+      for (const { element, x, y } of items) {
+        motion.animate(element, { x, y }, { duration: 240, ease: t => t });
+      }
+    },
+    destroy: () => motion.destroy(),
+  };
+}
+```
+
+</details>
+
+## Появление в окне
+
+Начните переход, когда видна половина карточки. Каждая карточка появится один раз.
+
+```typescript
+import { animate } from '@labpics/motion';
+import { inView } from '@labpics/motion/in-view';
+
+const stop = inView('.card', card => {
+  animate(card, { opacity: [0, 1], y: [12, 0] });
+}, { amount: 0.5 });
+```
+
+Чтобы реагировать при каждом входе, верните из обработчика функцию для выхода
+из области видимости. `stop()` прекратит наблюдение за всеми карточками.
+
+## Движение при прокрутке
+
+Прокрутите страницу в обе стороны. Карточки пройдут от 0 до 100 пикселей
+и вернутся вместе с прокруткой. При уменьшении движения они сразу займут
+конечное положение. Вызовите `const stop = followScroll()` после появления
+карточек. Для отключения прокрутки вызовите `stop()`.
+
+<details>
+<summary>Код followScroll</summary>
+
+```typescript
+import { createScrollObserver, scrubBinding } from '@labpics/motion/scroll';
+import { createTimeline } from '@labpics/motion/timeline';
+
+export function followScroll() {
+  const cards = document.querySelectorAll<HTMLElement>('.card');
+  const timeline = createTimeline({
+    clock: 'external',
+    matchMedia: window.matchMedia.bind(window),
+    segments: [{ from: 0, to: 100, duration: 2, onStep: x => {
+      for (const card of cards) card.style.translate = x + 'px';
+    } }],
+  });
+  const observer = createScrollObserver({ onProgress: scrubBinding(timeline) });
+  const sync = () => observer.update({
+    pos: scrollY, contentLength: document.documentElement.scrollHeight,
+    viewportLength: innerHeight,
+  });
+  window.addEventListener('scroll', sync, { passive: true });
+  window.addEventListener('resize', sync);
+  sync();
+
+  return () => {
+    window.removeEventListener('scroll', sync);
+    window.removeEventListener('resize', sync);
+    timeline.cancel();
+  };
+}
+```
+
+</details>
+
+## Анимации, принадлежащие компоненту
+
+Сохраните [`mountMotion`](getting-started.md#компонент-и-очистка) как
+`card-motion.ts`. Функция подключает анимацию списка и кнопку повтора.
+Она возвращает функцию очистки.
+
+### React
+
+Возвращайте функцию очистки из `useEffect`. При повторном монтировании
+в StrictMode каждый запуск получит свою область.
+
+<!-- recipe:animate-scope-react -->
+```typescript
+import { createElement, useEffect, useRef } from 'react';
+import { mountMotion } from './card-motion.js';
+
+export function ScopedCard() {
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => mountMotion(root.current!), []);
+  return createElement('section', { ref: root },
+    createElement('button', { 'data-replay': '', type: 'button' }, 'Повторить'),
+    createElement('div', { className: 'item' }, 'Карточка'),
+  );
+}
+```
+
+### Solid
+
+Подключите движение в `onMount` и передайте очистку в `onCleanup`.
+Этот пример создаёт разметку на клиенте.
+
+<!-- recipe:animate-scope-solid -->
+```typescript
+import { onCleanup, onMount } from 'solid-js';
+import { mountMotion } from './card-motion.js';
+
+export function SolidScopedCard(): HTMLElement {
+  const root = document.createElement('section');
+  root.innerHTML = '<button data-replay type="button">Повторить</button>' +
+    '<div class="item">Карточка</div>';
+  onMount(() => {
+    const dispose = mountMotion(root);
+    onCleanup(dispose);
+  });
+  return root;
+}
+```
 
 ## Слежение за указателем
 
-Один `MotionValue` обслуживает поток целей; новую анимацию на каждое событие
-создавать не нужно. Пространственному движению нужен `clamp: false`, чтобы не
-обрезать инерцию при смене направления. Политика reduced-motion сохраняет результат
-через `snapTo`, а завершение компонента снимает и значение, и обработчики.
+Чтобы метка догоняла указатель по горизонтали, закрепите её в левом краю
+окна через `position: fixed` и `left: 0`. Задайте `pointer-events: none`,
+чтобы метка не мешала нажимать на кнопки.
+
+Вызовите `const stop = followPointer(marker)`. При удалении метки вызовите `stop()`.
+
+<details>
+<summary>Код followPointer</summary>
 
 ```typescript
 import { MotionValue } from '@labpics/motion/driver';
 import { asRequestFrame } from '@labpics/motion/frame';
 
-const card = document.querySelector('.card') as HTMLElement;
-const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-const x = new MotionValue({
-  initial: 0,
-  spring: { mass: 1, stiffness: 200, damping: 20 },
-  clamp: false,
-  requestFrame: asRequestFrame(),
-});
-x.onChange(value => { card.style.translate = `${value}px 0`; });
-let target = 0;
-const follow = () => reduced.matches ? x.snapTo(target) : x.setTarget(target);
-const move = (event: PointerEvent) => { target = event.clientX; follow(); };
-window.addEventListener('pointermove', move);
-reduced.addEventListener('change', follow);
+export function followPointer(marker: HTMLElement) {
+  const x = new MotionValue({
+    initial: 0,
+    spring: { mass: 1, stiffness: 200, damping: 20 },
+    clamp: false,
+    requestFrame: asRequestFrame(),
+  });
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let target = 0;
+  x.onChange(value => { marker.style.translate = value + 'px'; });
+  const follow = () => reduced.matches ? x.snapTo(target) : x.setTarget(target);
+  const move = (e: PointerEvent) => { target = e.clientX; follow(); };
+  window.addEventListener('pointermove', move);
+  reduced.addEventListener('change', follow);
 
-function dispose() {
-  window.removeEventListener('pointermove', move);
-  reduced.removeEventListener('change', follow);
-  x.destroy();
+  return () => {
+    window.removeEventListener('pointermove', move);
+    reduced.removeEventListener('change', follow);
+    x.destroy();
+  };
 }
 ```
 
-Здесь `clientX` и `translate` намеренно иллюстрируют одну числовую ось. В продукте
-приведите координаты указателя к исходной позиции карточки один раз на границе
-измерения; не вызывайте `getBoundingClientRect()` на каждом событии без необходимости.
-`destroy()` останавливает эффект, но не отменяет внешние CSS-изменения приложения.
+</details>
 
-## Карточка загрузки: одна модель, разные движения
+## Перетаскивание с инерцией
 
-Приложение владеет `status`, `progress` и `pressed`, а не фазами твинов. Три
-визуальные роли привязываются один раз. Прогресс не перезапускает нажатие или
-индикатор завершения; меняется только его собственная роль.
+Бросьте карточку вдоль оси X и перехватите на ходу. Она движется в пределах
+300 пикселей. Стиль `touch-action: pan-y` оставит вертикальную прокрутку странице.
 
-```typescript
-import { animate } from '@labpics/motion/animate';
-import { createMotionBinding } from '@labpics/motion/bindings';
+Подключите жест через `const stop = dragCard(card)`.
+При удалении карточки вызовите `stop()`.
 
-export interface UploadMotionModel {
-  readonly pressed: boolean;
-  readonly status: 'idle' | 'uploading' | 'complete';
-  readonly progress: number;
-}
-
-export function bindUploadMotion(
-  parts: { surface: HTMLElement; progress: HTMLElement; complete: HTMLElement },
-) {
-  const spring = { mass: 1, stiffness: 240, damping: 28 };
-  return createMotionBinding(
-    (model: UploadMotionModel) => ({
-      surface: { scale: model.pressed ? 0.97 : 1 },
-      progress: { scaleX: Math.max(0, Math.min(1, model.progress)) },
-      complete: { opacity: model.status === 'complete' ? 1 : 0 },
-    }),
-    {
-      surface: goal => animate(parts.surface, goal, { spring }),
-      progress: goal => animate(parts.progress, goal, { spring }),
-      complete: goal => animate(parts.complete, goal, { spring }),
-    },
-  );
-}
-```
-
-У прогресс-полосы задайте CSS `transform-origin: left center`. Передайте фактическую
-модель через `view.update(model)` после монтирования и вызывайте `view.destroy()`
-при размонтировании. Доступный текст, атрибуты `aria-busy` и `aria-valuenow`, обработку
-клавиатуры и изменение бизнес-данных оставьте компоненту. Системное уменьшенное
-движение обрабатывает обычный `animate`, без второй политики в привязке.
-
-В Solid уже существующий сигнал и его batch остаются владельцами данных:
-
-```typescript
-import { createEffect, onCleanup } from 'solid-js';
-
-// view создан после монтирования; model — аксессор существующего сигнала.
-createEffect(() => view.update(model()));
-onCleanup(view.destroy);
-```
-
-Меняйте чистый рецепт, а не модель приложения: например, стиль нажатия можно
-сделать спокойнее, не переименовывая `pressed` во всём продукте. Общая привязка
-не требует контекста, provider или дополнительного store. Цели описывают состояние,
-а повторяемые события (shake/replay) остаются отдельными явными действиями.
-[Полные правила владения и ошибок](bindings.md).
-
-## Навигация: выбор и клавиатурный фокус независимы
-
-> Роль: практика — два индикатора одной навигации без смешивания выбранной страницы
-> и временного фокуса. Оба элемента имеют CSS `width: 1px; transform-origin: left center`
-> и абсолютное положение `left: 0` в общем контейнере; они не перехватывают события.
-
-Приложение владеет ключом выбранной страницы и фокусом. DOM-адаптер передаёт
-измеренные позиции пунктов относительно контейнера: новые измерения после resize
-или изменения текста — обычный update, не пересоздание привязки. Рецепт связывает
-эти данные с движением, не хранит вторую копию порядка или активной страницы.
-
-```typescript
-import { animate } from '@labpics/motion/animate';
-import { createMotionBinding } from '@labpics/motion/bindings';
-
-interface NavigationMotionModel {
-  selected: string;
-  focused: string | null;
-  items: readonly { key: string; x: number; width: number }[];
-}
-
-export function bindNavigationMotion(targets: {
-  selection: HTMLElement;
-  focus: HTMLElement;
-}) {
-  const spring = { mass: 1, stiffness: 280, damping: 30 };
-  return createMotionBinding(
-    (model: NavigationMotionModel) => {
-      const selected = model.items.find(item => item.key === model.selected);
-      const focused = model.focused === null ? selected
-        : model.items.find(item => item.key === model.focused);
-      if (!selected || !focused) throw new RangeError('Пункт отсутствует в измеренной навигации');
-      return {
-        selection: { x: selected.x, scaleX: selected.width },
-        focus: { x: focused.x, scaleX: focused.width, opacity: model.focused === null ? 0 : 1 },
-      };
-    },
-    {
-      selection: goal => animate(targets.selection, goal, { spring }),
-      focus: goal => animate(targets.focus, goal, { spring }),
-    },
-  );
-}
-```
-
-На focus/blur меняйте только `focused`, на принятую навигацию — `selected`.
-Перемещение клавиатурного фокуса не перезапускает движение выбора. Переход на другую
-страницу не требует знать названия анимаций; ширина индикатора меняется через scale,
-не через покадровый layout. Для RTL передавайте фактические физические позиции:
-порядок текста или массива не подменяет геометрию браузера.
-
-Измеряйте неанимируемые пункты, не сами индикаторы. Ключи пунктов уникальны,
-ширины положительны. Семантика ссылок/кнопок, `aria-current`, видимый focus outline,
-обработка ввода и уведомление о resize остаются у компонента. Декоративный индикатор
-не заменяет доступный фокус. При размонтировании вызовите `view.destroy()`.
-
-## Drag с инерцией
+<details>
+<summary>Код dragCard</summary>
 
 ```typescript
 import { createDrag } from '@labpics/motion/gestures';
 
-const el = document.querySelector('.card') as HTMLElement;
-const drag = createDrag({
-  bounds: { x: { min: 0, max: 300 } },
-  matchMedia: window.matchMedia.bind(window),
-  requestFrame: requestAnimationFrame.bind(window),
-  onStep: (x, y) => { el.style.transform = `translate(${x}px, ${y}px)`; },
-});
-el.addEventListener('pointerdown', (e) => {
-  el.setPointerCapture(e.pointerId);
-  drag.pointerDown({ x: e.clientX, y: e.clientY, t: e.timeStamp / 1000 });
-});
-el.addEventListener('pointermove', (e) => drag.pointerMove({ x: e.clientX, y: e.clientY, t: e.timeStamp / 1000 }));
-el.addEventListener('pointerup', (e) => drag.pointerUp({ x: e.clientX, y: e.clientY, t: e.timeStamp / 1000 }));
+export function dragCard(card: HTMLElement) {
+  const events = new AbortController();
+  const { signal } = events;
+  const drag = createDrag({
+    axis: 'x', bounds: { x: { min: 0, max: 300 } }, rubberBand: 0,
+    matchMedia: window.matchMedia.bind(window),
+    requestFrame: requestAnimationFrame.bind(window),
+    onStep: x => { card.style.translate = x + 'px'; },
+  });
+  const point = (e: PointerEvent) => ({ x: e.clientX, y: e.clientY, t: e.timeStamp / 1000 });
+  let active: number | undefined;
+  card.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0 || active !== undefined) return;
+    card.setPointerCapture(e.pointerId);
+    active = e.pointerId;
+    drag.pointerDown(point(e));
+  }, { signal });
+  card.addEventListener('pointermove', e => {
+    if (e.pointerId === active) drag.pointerMove(point(e));
+  }, { signal });
+  card.addEventListener('pointerup', e => {
+    if (e.pointerId !== active) return;
+    active = undefined;
+    drag.pointerUp(point(e));
+  }, { signal });
+  const cancel = (e: PointerEvent) => {
+    if (e.pointerId !== active) return;
+    active = undefined;
+    drag.pointerCancel();
+  };
+  card.addEventListener('pointercancel', cancel, { signal });
+  card.addEventListener('lostpointercapture', cancel, { signal });
+
+  return () => {
+    events.abort();
+    if (active !== undefined && card.hasPointerCapture(active)) card.releasePointerCapture(active);
+    drag.pointerCancel();
+  };
+}
 ```
 
-Захват элемента, летящего compositor-анимацией: контроллер снимает фактические
-serialized position/right-slope по `Animation.currentTime` без style/layout-read.
-Жест наследует этот импульс, а не аналитическую аппроксимацию:
+</details>
+
+## Изменить размер карточки
+
+Переключите CSS-класс внутри `layout`. Так же можно перенести карточку
+в другой контейнер.
 
 ```typescript
-// ЗАМЕНА pointerdown-обработчика выше (не второй listener): controller —
-// CompositorSpring этого элемента, ведущий его текущую compositor-анимацию.
-el.addEventListener('pointerdown', (e) => {
-  el.setPointerCapture(e.pointerId);
-  const live = controller.handoffToLive(); // отменяет Animation после snapshot
-  const vx = live.velocity;
-  live.destroy();                         // дальше владельцем становится gesture
-  drag.pointerDown({ x: e.clientX, y: e.clientY, t: e.timeStamp / 1000 }, { vx });
-});
+import { layout } from '@labpics/motion';
+
+const card = document.querySelector<HTMLElement>('.card')!;
+layout(card, () => { card.classList.toggle('large'); });
 ```
 
-## FLIP (layout-анимация)
+<details>
+<summary>FLIP по двум измерениям вручную</summary>
+
+Задайте карточке `transform-origin: 0 0`. Снимите первый прямоугольник
+до смены класса, второй — сразу после.
 
 ```typescript
 import { createFlip } from '@labpics/motion/flip';
 
-const el = document.querySelector('.card') as HTMLElement;
-const fl = createFlip({
+const card = document.querySelector<HTMLElement>('.card')!;
+const flip = createFlip({
+  matchMedia: window.matchMedia.bind(window),
   requestFrame: requestAnimationFrame.bind(window),
-  onStep: (t) => { el.style.transform = `translate(${t.tx}px, ${t.ty}px) scale(${t.sx}, ${t.sy})`; },
-  onRest: () => { el.style.transform = ''; },
+  onStep: ({ tx, ty, sx, sy }) => {
+    card.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + sx + ',' + sy + ')';
+  },
+  onRest: () => { card.style.transform = ''; },
 });
-const first = el.getBoundingClientRect();
-// ... DOM переставлен (порядок/размер/класс изменился) ...
-fl.play(first, el.getBoundingClientRect()); // элемент «доезжает» пружиной
+const first = card.getBoundingClientRect();
+card.classList.toggle('large');
+flip.play(first, card.getBoundingClientRect());
 ```
+
+</details>
 
 ## Диалог с прерываемым закрытием
 
-Диалог содержит `[data-panel]` и сам хранит доступность, фокус и модальность через
-нативный `<dialog>`. Адаптер вызывается после монтирования. Кнопка открытия вызывает
-`binding.setPresent(true)`, кнопка закрытия — `binding.setPresent(false)`;
-при размонтировании нужен `binding.destroy()`. Повторное открытие во время ухода
-не сбрасывает позу и не позволяет старому завершению закрыть диалог.
+Укажите внутри `<dialog>` контейнер `[data-panel]`. Вызовите
+`const view = bindAnimatedDialog(dialog)` после создания разметки.
+
+- `view.setPresent(true)` откроет диалог или вернёт его на полпути к закрытию.
+- `view.setPresent(false)` и Escape начнут закрытие. В конце перехода
+  `dialog.close()` вернёт фокус.
+- `view.destroy()` закроет диалог сразу и снимет обработчик Escape.
+
+<details>
+<summary>Код bindAnimatedDialog</summary>
 
 <!-- recipe:presence-dialog -->
 ```typescript
@@ -257,155 +362,371 @@ export function bindAnimatedDialog(dialog: HTMLDialogElement) {
 }
 ```
 
-При обычном exit не вызывайте `dialog.close()` и не удаляйте узел раньше `onGone`:
-иначе браузер не сможет показать выходную анимацию. `destroy()` выше — отдельная
-граница размонтирования: он отзывает фазу, `onGone` при этом не вызывается, а диалог
-закрывается в `finally`. Escape проходит обычную фазу ухода. Уменьшенное движение
-обрабатывает `animate`; фокус возвращает сам `dialog.close()`. Для нескольких
-независимых анимаций фазы верните массив controls: удаление дождётся всей группы.
-[Точный контракт и исходы ошибок](presence.md).
+</details>
 
-## Появление/уход (presence)
+Оставьте диалог в DOM до конца перехода. Если нужно дождаться нескольких
+анимаций, верните их массив из `exit`. [Подробнее о появлении и уходе](presence.md).
+
+## Карточка загрузки: одна модель, разные движения
+
+Пусть полоса прогресса растёт, даже когда пользователь держит карточку нажатой.
+Вызовите `bindUploadMotion` один раз. Подайте в `update` новые данные при
+изменении прогресса или состояния кнопки.
 
 ```typescript
-import { drive } from '@labpics/motion/driver';
-import { createPresence } from '@labpics/motion/presence';
-
-const el = document.querySelector('.toast') as HTMLElement;
-const spring = { mass: 1, stiffness: 200, damping: 24 };
-const p = createPresence({
-  initiallyPresent: true,
-  onExitStart: (done) => {
-    drive({ from: 1, to: 0, spring, onStep: (v) => { el.style.opacity = String(v); } }).then(done);
-  },
-  onGone: () => el.remove(), // убрать из DOM только после exit-анимации
+const view = bindUploadMotion({
+  surface, progress, complete,
 });
-p.exit();
-```
-
-Прерывание с наследованием импульса (C¹, #93): `capture` регистрирует живой
-снимок текущего рана, `interrupted` отдаёт его новой фазе — enter во время
-exit продолжает движение из текущих (value, velocity), а не телепортом:
-
-```typescript
-import { MotionValue } from '@labpics/motion/driver';
-
-const el = document.querySelector('.toast') as HTMLElement;
-const undoButton = document.querySelector('.undo') as HTMLElement;
-const p = createPresence({
-  onExitStart: (done, from, capture) => {
-    const mv = new MotionValue({
-      initial: from?.value ?? 1, initialVelocity: from?.velocity ?? 0,
-      spring, clamp: false, // честный довыбег на стыке
-    });
-    mv.onChange((v) => {
-      el.style.opacity = String(v);
-      // Оседание: финальный эмит — ровно цель (settle-снап), скорость в покое 0.
-      // Без done() фаза не завершится и onGone не сработает.
-      if (v === 0 && mv.velocity === 0) done();
-    });
-    mv.setTarget(0);
-    capture(() => ({ value: mv.value, velocity: mv.velocity }));
-  },
-  onEnterStart: (done, from, capture) => {
-    const mv = new MotionValue({
-      initial: from?.value ?? 0, initialVelocity: from?.velocity ?? 0,
-      spring, clamp: false,
-    });
-    mv.onChange((v) => {
-      el.style.opacity = String(v);
-      if (v === 1 && mv.velocity === 0) done();
-    });
-    mv.setTarget(1);
-    capture(() => ({ value: mv.value, velocity: mv.velocity }));
-  },
+view.update({
+  pressed: true, status: 'uploading', progress: 0.4,
 });
-p.exit();
-// Передумали ДО onGone: reversed continuation из точки и скорости exit-рана.
-undoButton.addEventListener('click', () => p.enter(), { once: true });
 ```
 
-## Видимость DOM-цели
+Задайте полосе `transform-origin: left center`. Обновляйте `aria-valuenow`
+по фактическому прогрессу файла. При удалении карточки вызовите `view.destroy()`.
+
+<details>
+<summary>Код bindUploadMotion</summary>
 
 ```typescript
-import { inView } from '@labpics/motion/in-view';
+import { animate } from '@labpics/motion/animate';
+import { createMotionBinding } from '@labpics/motion/bindings';
 
-const stop = inView('.card', (element) => {
-  element.dataset.visible = 'true';
-  // Возвращённая функция включает повторяемый enter/leave. Без неё target
-  // автоматически снимается после первого входа (one-shot).
-  return () => delete (element as HTMLElement).dataset.visible;
-}, { amount: 0.5, margin: '0px 0px -10%' });
+export interface UploadMotionModel {
+  readonly pressed: boolean;
+  readonly status: 'idle' | 'uploading' | 'complete';
+  readonly progress: number;
+}
 
-// На unmount: disconnect observer + cleanup всех активных входов.
-stop();
-```
-
-`inView` использует только нативный `IntersectionObserver`; scrub/pin и запуск
-анимации не входят в этот capability. Для числового прогресса используйте
-headless `./scroll` и явно передавайте измеренные метрики.
-
-Для `instanceof` импортируйте constructor из того же физического entry, что и
-`inView`; корневой entry намеренно не связывает независимые bundle-графы:
-
-```typescript
-import { inView, MotionParamError } from '@labpics/motion/in-view';
-
-try {
-  inView('.card', () => undefined);
-} catch (error) {
-  if (error instanceof MotionParamError) console.error(error.code);
-  else throw error;
+export function bindUploadMotion(
+  parts: { surface: HTMLElement; progress: HTMLElement; complete: HTMLElement },
+) {
+  const spring = { mass: 1, stiffness: 240, damping: 28 };
+  return createMotionBinding(
+    (model: UploadMotionModel) => ({
+      surface: { scale: model.pressed ? 0.97 : 1 },
+      progress: { scaleX: Math.max(0, Math.min(1, model.progress)) },
+      complete: { opacity: model.status === 'complete' ? 1 : 0 },
+    }),
+    {
+      surface: goal => animate(parts.surface, goal, { spring }),
+      progress: goal => animate(parts.progress, goal, { spring }),
+      complete: goal => animate(parts.complete, goal, { spring }),
+    },
+  );
 }
 ```
 
-## Скролл-прогресс → таймлайн
+</details>
 
-Прокрутка задаёт позицию целиком. С `clock: 'external'` таймлайн не идёт сам: из конца можно прокрутить обратно. Если пользователь предпочитает меньше движения, карточки сразу занимают конечную позицию.
+## Навигация: выбор и клавиатурный фокус независимы
 
-```typescript
-import { createScrollObserver, scrubBinding } from '@labpics/motion/scroll';
-import { createTimeline } from '@labpics/motion/timeline';
-
-const cards = document.querySelectorAll<HTMLElement>('.card');
-const tl = createTimeline({
-  clock: 'external',
-  matchMedia: (query) => window.matchMedia(query),
-  segments: [{ from: 0, to: 100, duration: 2, onStep: (x) => {
-    for (const card of cards) card.style.transform = x ? `translateX(${x}px)` : 'none';
-  } }],
-});
-const observer = createScrollObserver({ onProgress: scrubBinding(tl) });
-const sync = () => observer.update({
-  pos: scrollY, contentLength: document.documentElement.scrollHeight,
-  viewportLength: innerHeight,
-});
-window.addEventListener('scroll', sync, { passive: true });
-window.addEventListener('resize', sync);
-sync();
-```
-
-## Value-mapping (utils)
+При переходе по Tab подсветка текущей страницы остаётся на месте.
+Второй индикатор движется за фокусом. Сохраните видимую рамку фокуса
+и `aria-current` у выбранной ссылки.
 
 ```typescript
-import { mapRange, interpolate, clamp, wrap, pipe } from '@labpics/motion/utils';
-
-mapRange(0, 100, 0, 1, 50);              // 0.5 — ремап диапазона (канон GSAP mapRange)
-const fade = interpolate([0, 100, 200], [0, 1, 0]); // N-стоповый маппер (канон Framer transform)
-fade(50);                                // 0.5 — кусочно-линейно между стопами
-const hue = wrap(0, 360);                // циклический wrap в полуинтервал [0, 360)
-hue(370);                                // 10
-const toProgress = pipe(clamp(0, 300), (x) => x / 300); // композиция слева-направо
+const view = bindNavigationMotion({
+  selection, focus,
+});
+view.update({
+  selected: 'news', focused: 'photos', items,
+});
 ```
 
-## Sheet: живая фаза и автономный snap
+- Разместите оба индикатора в общем контейнере с `position: relative`.
+  Задайте им `position: absolute`, `left: 0`, `width: 1px`,
+  `transform-origin: left center` и `pointer-events: none`.
+- Для `items` измерьте сами ссылки. У каждой — уникальный `key`, смещение `x`
+  от левого края контейнера и `width` в пикселях, в том числе при RTL.
+- При выходе фокуса передайте `focused: null`. После изменения текста или
+  размеров обновите измерения. При удалении навигации вызовите `view.destroy()`.
 
-Нужны панель `[data-sheet-panel]`, кнопка `[data-sheet-handle]` с
-`touch-action: none` и необязательные кнопки `[data-sheet-snap="0"]` и т. д.
-Точки остановки — конечные возрастающие смещения по Y; обновляйте их при смене
-высоты или содержимого. Поля ввода внутри панели сохраняют обычное поведение.
-`CompositorSpring` принимает текущую позу и скорость при захвате; после отпускания
-`createDecay().rest` помогает выбрать остановку, а контроллер переносит импульс.
+<details>
+<summary>Код bindNavigationMotion</summary>
+
+```typescript
+import { animate } from '@labpics/motion/animate';
+import { createMotionBinding } from '@labpics/motion/bindings';
+
+interface NavigationMotionModel {
+  selected: string;
+  focused: string | null;
+  items: readonly { key: string; x: number; width: number }[];
+}
+
+export function bindNavigationMotion(targets: {
+  selection: HTMLElement;
+  focus: HTMLElement;
+}) {
+  const spring = { mass: 1, stiffness: 280, damping: 30 };
+  return createMotionBinding(
+    (model: NavigationMotionModel) => {
+      const selected = model.items.find(item => item.key === model.selected);
+      const focused = model.focused === null ? selected
+        : model.items.find(item => item.key === model.focused);
+      if (!selected || !focused) throw new RangeError('Пункт отсутствует в измеренной навигации');
+      return {
+        selection: { x: selected.x, scaleX: selected.width },
+        focus: { x: focused.x, scaleX: focused.width, opacity: model.focused === null ? 0 : 1 },
+      };
+    },
+    {
+      selection: goal => animate(targets.selection, goal, { spring }),
+      focus: goal => animate(targets.focus, goal, { spring }),
+    },
+  );
+}
+```
+
+</details>
+
+## Каскад состояний взаимодействия без гонок
+
+Наведение увеличивает кнопку. Нажатие уменьшает её, даже если указатель
+вышел за край. При начале перетаскивания кнопка переходит к новому
+масштабу без промежуточного скачка.
+
+```typescript
+const button = bindInteractionScale(element);
+button.setHovered(true);
+button.setPressed(true);
+button.setInteraction({
+  hovered: false, pressed: false, dragging: true,
+});
+```
+
+<details>
+<summary>Код bindInteractionScale</summary>
+
+```ts
+import { MotionValue } from '@labpics/motion/driver';
+import { createStateCascade } from '@labpics/motion/behaviors';
+
+export function bindInteractionScale(element: HTMLElement) {
+  const state = createStateCascade<{ scale: number }>();
+  state.createLayer({ scale: 1 });
+  const hover = state.createLayer();
+  const press = state.createLayer();
+  const drag = state.createLayer();
+  const value = new MotionValue({
+    initial: 1,
+    spring: { mass: 1, stiffness: 200, damping: 26 },
+  });
+  const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const original = element.style.getPropertyValue('scale');
+  const priority = element.style.getPropertyPriority('scale');
+  const render = (scale: number) => element.style.setProperty('scale', String(scale));
+  const offValue = value.onChange(render);
+  render(1);
+  const apply = (target: number) => {
+    if (media.matches) value.snapTo(target);
+    else value.setTarget(target);
+  };
+  const offState = state.subscribe(({ changed }) => {
+    if (Object.hasOwn(changed, 'scale')) apply(changed.scale!);
+  });
+  const onPreference = () => apply(state.get('scale')!);
+  media.addEventListener('change', onPreference);
+  let disposed = false;
+  return {
+    setHovered(active: boolean) { if (active) hover.set({ scale: 1.03 }); else hover.clear(); },
+    setPressed(active: boolean) { if (active) press.set({ scale: 0.97 }); else press.clear(); },
+    setInteraction(input: { hovered: boolean; pressed: boolean; dragging: boolean }) {
+      state.batch(() => {
+        if (input.hovered) hover.set({ scale: 1.03 }); else hover.clear();
+        if (input.pressed) press.set({ scale: 0.97 }); else press.clear();
+        if (input.dragging) drag.set({ scale: 1.02 }); else drag.clear();
+      });
+    },
+    destroy() {
+      if (disposed) return;
+      disposed = true;
+      media.removeEventListener('change', onPreference);
+      offState();
+      offValue();
+      state.destroy();
+      value.destroy();
+      if (original) element.style.setProperty('scale', original, priority);
+      else element.style.removeProperty('scale');
+    },
+  };
+}
+```
+
+</details>
+
+`button.destroy()` вернёт исходный `scale`.
+[Как меняется приоритет состояний](behaviors.md#каскад-визуальных-намерений).
+
+## Прямой ввод: панель и карусель
+
+Потяните панель или смахните страницу. После отпускания можно сразу перехватить
+движение [в текущей точке](compositor.md).
+
+| Пример | Что нужно в разметке |
+| --- | --- |
+| `mountSnapPanel(root)` | Внутри `[data-panel]` разместите `[data-handle]` с `touch-action: none` и кнопку `[data-close]`. Кнопку `[data-open]` поставьте снаружи |
+| `mountPagedCarousel(root)` | Внутри `[data-viewport]` с `overflow: hidden` расположите ленту `[data-track]` с `touch-action: pan-y`. Рядом добавьте кнопки `[data-previous]`, `[data-next]` и подпись `[data-page-status]` с `role="status"` |
+
+У панели три положения — 0, 160 и 320 пикселей. Страницы в ленте идут в ряд
+и занимают всю ширину окна карусели. При удалении компонента вызовите
+функцию, которую вернул `mountSnapPanel` или `mountPagedCarousel`.
+
+<details>
+<summary>Код панели и карусели с общим обработчиком жестов</summary>
+
+<!-- compositor-follow-recipes:start -->
+```typescript
+import { createCompositorFollow, type CompositorFollow } from '@labpics/motion/compositor/follow';
+
+function pointerInput(
+  handle: HTMLElement, motion: CompositorFollow, axis: 'clientX' | 'clientY',
+  limit: (value: number) => number,
+  release: (value: number, t: number, cancelled: boolean) => void,
+) {
+  const events = new AbortController();
+  let active: { id: number; coordinate: number; origin: number } | undefined;
+  const cancel = () => {
+    const id = active?.id;
+    active = undefined;
+    if (id !== undefined && handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
+  };
+  const valueAt = (e: PointerEvent) => limit(active!.origin + e[axis] - active!.coordinate);
+  handle.addEventListener('pointerdown', (e) => {
+    if (active || !e.isPrimary || e.button !== 0) return;
+    active = { id: e.pointerId, coordinate: e[axis], origin: motion.beginFollow(e.timeStamp / 1000) };
+    handle.setPointerCapture(e.pointerId);
+  }, { signal: events.signal });
+  handle.addEventListener('dragstart', (e) => {
+    if (active) e.preventDefault();
+  }, { signal: events.signal });
+  handle.ownerDocument.addEventListener('pointermove', (e) => {
+    if (e.pointerId === active?.id) motion.follow(valueAt(e), e.timeStamp / 1000);
+  }, { signal: events.signal });
+  const finish = (e: PointerEvent) => {
+    if (e.pointerId !== active?.id) return;
+    const value = valueAt(e);
+    motion.follow(value, e.timeStamp / 1000);
+    cancel();
+    release(value, e.timeStamp / 1000, e.type !== 'pointerup');
+  };
+  handle.ownerDocument.addEventListener('pointerup', finish, { signal: events.signal });
+  handle.ownerDocument.addEventListener('pointercancel', finish, { signal: events.signal });
+  handle.addEventListener('lostpointercapture', (e) => {
+    if (e.pointerId !== active?.id) return;
+    active = undefined;
+    release(motion.value, e.timeStamp / 1000, true);
+  }, { signal: events.signal });
+  return { cancel, destroy() { events.abort(); cancel(); motion.destroy(); } };
+}
+
+export function mountSnapPanel(root: HTMLElement): () => void {
+  const panel = root.querySelector<HTMLElement>('[data-panel]')!;
+  const open = root.querySelector<HTMLButtonElement>('[data-open]')!;
+  const close = root.querySelector<HTMLButtonElement>('[data-close]')!;
+  const handle = root.querySelector<HTMLElement>('[data-handle]')!;
+  const events = new AbortController();
+  const snaps = [0, 160, 320];
+  let target = 320;
+  panel.style.transform = 'translateY(320px)';
+  const motion = createCompositorFollow({
+    matchMedia: window.matchMedia.bind(window),
+    spring: { mass: 1, stiffness: 170, damping: 26 },
+    property: 'transform', from: target, to: target, target: panel,
+    format: (y) => `translateY(${y}px)`,
+    apply: (value) => { panel.style.transform = String(value); },
+  });
+  const present = (next: number) => {
+    target = next;
+    root.dataset.snap = String(next);
+    open.setAttribute('aria-expanded', String(next < 320));
+    if (next === 320 && panel.contains(document.activeElement)) open.focus();
+    panel.inert = next === 320;
+  };
+  present(target);
+  const input = pointerInput(handle, motion, 'clientY', (y) => Math.max(0, Math.min(320, y)),
+    (value, t, cancelled) => {
+      const next = cancelled ? target : snaps.reduce((a, b) => Math.abs(b - value) < Math.abs(a - value) ? b : a);
+      present(next);
+      motion.settle(next, t);
+    });
+  open.addEventListener('click', () => {
+    input.cancel(); present(0); motion.retarget(0); close.focus();
+  }, { signal: events.signal });
+  close.addEventListener('click', () => {
+    input.cancel(); open.focus(); present(320); motion.retarget(320);
+  }, { signal: events.signal });
+  return () => { events.abort(); input.destroy(); };
+}
+
+export function mountPagedCarousel(root: HTMLElement): () => void {
+  const viewport = root.querySelector<HTMLElement>('[data-viewport]')!;
+  const track = root.querySelector<HTMLElement>('[data-track]')!;
+  const previous = root.querySelector<HTMLButtonElement>('[data-previous]')!;
+  const next = root.querySelector<HTMLButtonElement>('[data-next]')!;
+  const status = root.querySelector<HTMLElement>('[data-page-status]')!;
+  const events = new AbortController();
+  const width = viewport.clientWidth;
+  const count = track.children.length;
+  let page = 0;
+  const bounded = (index: number) => Math.max(0, Math.min(count - 1, index));
+  const motion = createCompositorFollow({
+    matchMedia: window.matchMedia.bind(window),
+    spring: { mass: 1, stiffness: 170, damping: 26 },
+    property: 'transform', from: 0, to: 0, target: track,
+    format: (x) => `translateX(${x}px)`,
+    apply: (value) => { track.style.transform = String(value); },
+  });
+  const present = (index: number) => {
+    page = bounded(index); root.dataset.page = String(page);
+    status.textContent = `Страница ${page + 1} из ${count}`;
+    previous.disabled = page === 0; next.disabled = page === count - 1;
+  };
+  present(0);
+  const input = pointerInput(track, motion, 'clientX', (x) => Math.max(-(count - 1) * width, Math.min(0, x)),
+    (value, t, cancelled) => {
+      present(cancelled ? page : Math.round(-value / width));
+      motion.settle(-page * width, t);
+    });
+  const go = (index: number) => { input.cancel(); present(index); motion.retarget(-page * width); };
+  previous.addEventListener('click', () => go(page - 1), { signal: events.signal });
+  next.addEventListener('click', () => go(page + 1), { signal: events.signal });
+  return () => { events.abort(); input.destroy(); };
+}
+```
+<!-- compositor-follow-recipes:end -->
+
+</details>
+
+Для переменных размеров и направления письма подойдут следующие примеры.
+
+<a id="sheet-живая-фаза-и-автономныи-snap" name="sheet-живая-фаза-и-автономный-snap"></a>
+
+## Панель с несколькими остановками
+
+Задайте смещения по высоте в порядке возрастания. Чем быстрее бросок,
+тем дальше может пролететь панель.
+
+```typescript
+const sheet = mountCompositorSheet(root, {
+  snapPoints: [0, 120, 320],
+});
+sheet.select(1);
+```
+
+Добавьте в `[data-sheet-panel]` кнопку `[data-sheet-handle]` с
+`touch-action: none`. Стрелки вверх и вниз выбирают соседнюю остановку,
+Home и End — крайние. Дополнительные кнопки `[data-sheet-snap="0"]`,
+`[data-sheet-snap="1"]` выбирают остановку по индексу.
+
+Обновляйте подписи и `aria-expanded` в `onSelect(index)`. После изменения
+высоты вызовите `sheet.resize(points)` с новыми смещениями. При удалении
+панели `sheet.destroy()` восстановит исходный `transform` и вернёт фокус,
+если он ещё внутри панели.
+
+<details>
+<summary>Код mountCompositorSheet</summary>
 
 <!-- recipe:compositor-sheet -->
 ```typescript
@@ -538,22 +859,30 @@ export function mountCompositorSheet(root: HTMLElement, options: {
 }
 ```
 
-Кнопка захвата поддерживает Home/End и стрелки, кнопки остановок — обычный клик.
-Через `onSelect` обновляйте текст, `aria-expanded` и выбранное состояние; модальность
-и удержание фокуса остаются у компонента. `pause()` сохраняет позу, `resume()`
-продолжает движение. `motion: 'none'` и системное уменьшенное движение применяют
-цель сразу. При размонтировании вызовите `destroy()` для очистки и возврата фокуса.
-Очистка возвращает исходное inline-значение `transform` вместе с приоритетом;
-если свойство отсутствовало, оно удаляется.
+</details>
 
-## Pager: страницы и RTL принадлежат компоненту
+<a id="pager-страницы-и-rtl-принадлежат-компоненту"></a>
 
-Нужны `[data-pager-viewport]` с `overflow: hidden`, вложенный `[data-pager-track]`
-с `display: flex`, прямые дети `[data-page]` с `flex: 0 0 100%` и кнопка
-`[data-pager-handle]` с `touch-action: none`. Кнопки `[data-page-index="0"]`
-и т. д. выбирают страницы. Текст и поля ввода сохраняют выделение и обычный ввод.
-После смены размера, родителя, числа страниц или CSS `direction` вызовите `resize()`.
-Индекс страницы принадлежит компоненту; контроллер управляет физической осью X.
+## Карусель с поддержкой RTL
+
+```typescript
+const pager = mountCompositorPager(root);
+pager.select(1);
+```
+
+- В `[data-pager-viewport]` с `overflow: hidden` добавьте ленту
+  `[data-pager-track]` с `display: flex`. Её дочерние элементы
+  `[data-page]` занимают по одной странице через `flex: 0 0 100%`.
+- Задайте кнопке `[data-pager-handle]` стиль `touch-action: none`.
+  Стрелки влево и вправо учитывают `direction`. Также работают Home, End,
+  PageUp и PageDown.
+- Кнопки `[data-page-index="0"]`, `[data-page-index="1"]` сразу выбирают страницу.
+  В `onSelect(index)` обновляйте `aria-current` и доступность скрытых страниц.
+- При изменении ширины, направления письма или числа страниц вызовите
+  `pager.resize()`. При удалении — `pager.destroy()`.
+
+<details>
+<summary>Код mountCompositorPager</summary>
 
 <!-- recipe:compositor-pager -->
 ```typescript
@@ -688,282 +1017,31 @@ export function mountCompositorPager(root: HTMLElement, options: {
 }
 ```
 
-`onSelect` обновляет состояние страниц и `aria-current`; недоступные страницы
-скрывает компонент. Home/End, PageUp/PageDown и стрелки работают на кнопке захвата;
-горизонтальные стрелки учитывают RTL. Ввод в полях сохраняется. Пауза, очистка и
-`motion: 'none'` работают как у панели выше.
-`motion.mode` сообщает фактическое исполнение: резервный живой путь не является
-исполнением через композитор браузера.
-## Прямой ввод: панель и карусель
+</details>
 
-В этих двух UI-рецептах пружина владеет скоростью и исполнением. Приложение
-выбирает snap/страницу, привязывает pointer-события, управляет фокусом и очищает
-свои listeners. Один вызов mount возвращает одну функцию очистки.
-
-Панель содержит `[data-panel]` с `[data-handle]` и `[data-close]`, а рядом
-находится кнопка `[data-open]`. Это немодальная панель: размеры и snap-точки
-фиксированы при mount. Карусель содержит `[data-viewport]` шириной одной страницы,
-`[data-track]` с тремя страницами, кнопки `[data-previous]`, `[data-next]` и
-`[data-page-status]` с `role="status"`. После изменения размеров выполняйте remount.
-Задайте handle `touch-action:none`, а track — `touch-action:pan-y`.
-
-<!-- compositor-follow-recipes:start -->
-```typescript
-import { createCompositorFollow, type CompositorFollow } from '@labpics/motion/compositor/follow';
-
-function pointerInput(
-  handle: HTMLElement, motion: CompositorFollow, axis: 'clientX' | 'clientY',
-  limit: (value: number) => number,
-  release: (value: number, t: number, cancelled: boolean) => void,
-) {
-  const events = new AbortController();
-  let active: { id: number; coordinate: number; origin: number } | undefined;
-  const cancel = () => {
-    const id = active?.id;
-    active = undefined;
-    if (id !== undefined && handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
-  };
-  const valueAt = (e: PointerEvent) => limit(active!.origin + e[axis] - active!.coordinate);
-  handle.addEventListener('pointerdown', (e) => {
-    if (active || !e.isPrimary || e.button !== 0) return;
-    active = { id: e.pointerId, coordinate: e[axis], origin: motion.beginFollow(e.timeStamp / 1000) };
-    handle.setPointerCapture(e.pointerId);
-  }, { signal: events.signal });
-  // Нативный drag не должен забирать поток у принятого pointer-жеста.
-  handle.addEventListener('dragstart', (e) => {
-    if (active) e.preventDefault();
-  }, { signal: events.signal });
-  handle.ownerDocument.addEventListener('pointermove', (e) => {
-    if (e.pointerId === active?.id) motion.follow(valueAt(e), e.timeStamp / 1000);
-  }, { signal: events.signal });
-  const finish = (e: PointerEvent) => {
-    if (e.pointerId !== active?.id) return;
-    const value = valueAt(e);
-    motion.follow(value, e.timeStamp / 1000);
-    cancel();
-    release(value, e.timeStamp / 1000, e.type !== 'pointerup');
-  };
-  handle.ownerDocument.addEventListener('pointerup', finish, { signal: events.signal });
-  handle.ownerDocument.addEventListener('pointercancel', finish, { signal: events.signal });
-  handle.addEventListener('lostpointercapture', (e) => {
-    if (e.pointerId !== active?.id) return;
-    active = undefined;
-    release(motion.value, e.timeStamp / 1000, true);
-  }, { signal: events.signal });
-  return { cancel, destroy() { events.abort(); cancel(); motion.destroy(); } };
-}
-
-export function mountSnapPanel(root: HTMLElement): () => void {
-  const panel = root.querySelector<HTMLElement>('[data-panel]')!;
-  const open = root.querySelector<HTMLButtonElement>('[data-open]')!;
-  const close = root.querySelector<HTMLButtonElement>('[data-close]')!;
-  const handle = root.querySelector<HTMLElement>('[data-handle]')!;
-  const events = new AbortController();
-  const snaps = [0, 160, 320];
-  let target = 320;
-  panel.style.transform = 'translateY(320px)';
-  const motion = createCompositorFollow({
-    spring: { mass: 1, stiffness: 170, damping: 26 },
-    property: 'transform', from: target, to: target, target: panel,
-    format: (y) => `translateY(${y}px)`,
-    apply: (value) => { panel.style.transform = String(value); },
-  });
-  const present = (next: number) => {
-    target = next;
-    root.dataset.snap = String(next);
-    open.setAttribute('aria-expanded', String(next < 320));
-    if (next === 320 && panel.contains(document.activeElement)) open.focus();
-    panel.inert = next === 320;
-  };
-  present(target);
-  const input = pointerInput(handle, motion, 'clientY', (y) => Math.max(0, Math.min(320, y)),
-    (value, t, cancelled) => {
-      const next = cancelled ? target : snaps.reduce((a, b) => Math.abs(b - value) < Math.abs(a - value) ? b : a);
-      present(next);
-      motion.settle(next, t);
-    });
-  open.addEventListener('click', () => {
-    input.cancel(); present(0); motion.retarget(0); close.focus();
-  }, { signal: events.signal });
-  close.addEventListener('click', () => {
-    input.cancel(); open.focus(); present(320); motion.retarget(320);
-  }, { signal: events.signal });
-  return () => { events.abort(); input.destroy(); };
-}
-
-export function mountPagedCarousel(root: HTMLElement): () => void {
-  const viewport = root.querySelector<HTMLElement>('[data-viewport]')!;
-  const track = root.querySelector<HTMLElement>('[data-track]')!;
-  const previous = root.querySelector<HTMLButtonElement>('[data-previous]')!;
-  const next = root.querySelector<HTMLButtonElement>('[data-next]')!;
-  const status = root.querySelector<HTMLElement>('[data-page-status]')!;
-  const events = new AbortController();
-  const width = viewport.clientWidth;
-  const count = track.children.length;
-  let page = 0;
-  const bounded = (index: number) => Math.max(0, Math.min(count - 1, index));
-  const motion = createCompositorFollow({
-    spring: { mass: 1, stiffness: 170, damping: 26 },
-    property: 'transform', from: 0, to: 0, target: track,
-    format: (x) => `translateX(${x}px)`,
-    apply: (value) => { track.style.transform = String(value); },
-  });
-  const present = (index: number) => {
-    page = bounded(index); root.dataset.page = String(page);
-    status.textContent = `Страница ${page + 1} из ${count}`;
-    previous.disabled = page === 0; next.disabled = page === count - 1;
-  };
-  present(0);
-  const input = pointerInput(track, motion, 'clientX', (x) => Math.max(-(count - 1) * width, Math.min(0, x)),
-    (value, t, cancelled) => {
-      present(cancelled ? page : Math.round(-value / width));
-      motion.settle(-page * width, t);
-    });
-  const go = (index: number) => { input.cancel(); present(index); motion.retarget(-page * width); };
-  previous.addEventListener('click', () => go(page - 1), { signal: events.signal });
-  next.addEventListener('click', () => go(page + 1), { signal: events.signal });
-  return () => { events.abort(); input.destroy(); };
-}
-```
-<!-- compositor-follow-recipes:end -->
-
-Тесты собирают буквальный код блока и проходят оба сценария в браузере.
-В приложении вызывайте `mountSnapPanel(root)` или `mountPagedCarousel(root)`;
-сохранённую функцию очистки вызовите при удалении компонента.
-
-## Анимации, принадлежащие компоненту
-
-Сохраните [общий `mountMotion`](getting-started.md#компонент-и-очистка)
-как `card-motion.ts`.
-
-### React: очистка эффекта
-
-Создавайте область внутри эффекта, включая повторный запуск в StrictMode.
-Покадровый React state не нужен.
-
-<!-- recipe:animate-scope-react -->
-```typescript
-import { createElement, useEffect, useRef } from 'react';
-import { mountMotion } from './card-motion.js';
-
-export function ScopedCard() {
-  const root = useRef<HTMLElement>(null);
-  useEffect(() => mountMotion(root.current!), []);
-  return createElement('section', { ref: root },
-    createElement('button', { 'data-replay': '', type: 'button' }, 'Повторить'),
-    createElement('div', { className: 'item' }, 'Карточка'),
-  );
-}
-```
-
-### Solid: область принадлежит компоненту
-
-Фабрика возвращает DOM-узел для `render` из `solid-js/web`. Подключите
-движение в `onMount`, очистку передайте в `onCleanup`.
-
-<!-- recipe:animate-scope-solid -->
-```typescript
-import { onCleanup, onMount } from 'solid-js';
-import { mountMotion } from './card-motion.js';
-
-export function SolidScopedCard(): HTMLElement {
-  const root = document.createElement('section');
-  root.innerHTML = '<button data-replay type="button">Повторить</button>' +
-    '<div class="item">Карточка</div>';
-  onMount(() => {
-    const dispose = mountMotion(root);
-    onCleanup(dispose);
-  });
-  return root;
-}
-```
-
-Solid-фабрика вызывается только на клиенте; для SSR нужна разметка вашего компонента.
-React-пример допускает серверный рендеринг: эффект там не запускается.
-
-## Каскад состояний взаимодействия без гонок
-
-Наведение, нажатие и перетаскивание задают слои; масштабом управляет один
-`MotionValue`. Адаптер принимает уже распознанные состояния приложения.
-При предпочтении уменьшенного движения цель применяется сразу.
-
-```ts
-import { MotionValue } from '@labpics/motion/driver';
-import { createStateCascade } from '@labpics/motion/behaviors';
-
-export function bindInteractionScale(element: HTMLElement) {
-  const state = createStateCascade<{ scale: number }>();
-  state.createLayer({ scale: 1 }); // Постоянный base: scale не исчезает.
-  const hover = state.createLayer();
-  const press = state.createLayer(); // Выше hover только для своих свойств.
-  const drag = state.createLayer();
-  const value = new MotionValue({
-    initial: 1,
-    spring: { mass: 1, stiffness: 200, damping: 26 },
-  });
-  const media = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const original = element.style.getPropertyValue('scale');
-  const priority = element.style.getPropertyPriority('scale');
-  const render = (scale: number) => element.style.setProperty('scale', String(scale));
-  const offValue = value.onChange(render);
-  render(1);
-  const apply = (target: number) => {
-    if (media.matches) value.snapTo(target);
-    else value.setTarget(target);
-  };
-  const offState = state.subscribe(({ changed }) => {
-    if (Object.hasOwn(changed, 'scale')) apply(changed.scale!);
-  });
-  const onPreference = () => apply(state.get('scale')!);
-  media.addEventListener('change', onPreference);
-  let disposed = false;
-  return {
-    setHovered(active: boolean) { if (active) hover.set({ scale: 1.03 }); else hover.clear(); },
-    setPressed(active: boolean) { if (active) press.set({ scale: 0.97 }); else press.clear(); },
-    setInteraction(input: { hovered: boolean; pressed: boolean; dragging: boolean }) {
-      state.batch(() => {
-        if (input.hovered) hover.set({ scale: 1.03 }); else hover.clear();
-        if (input.pressed) press.set({ scale: 0.97 }); else press.clear();
-        if (input.dragging) drag.set({ scale: 1.02 }); else drag.clear();
-      });
-    },
-    destroy() {
-      if (disposed) return;
-      disposed = true;
-      media.removeEventListener('change', onPreference);
-      offState();
-      offValue();
-      state.destroy();
-      value.destroy();
-      if (original) element.style.setProperty('scale', original, priority);
-      else element.style.removeProperty('scale');
-    },
-  };
-}
-```
-
-`setHovered(false)` не отменяет активное нажатие. `setInteraction` группирует
-смену состояний: переход от нажатия к перетаскиванию сразу задаёт масштаб `1.02`,
-без промежуточной цели `1`. Историю указателя для оценки скорости хранит
-распознаватель, не каскад. Адаптер единолично владеет встроенным стилем `scale`
-до `destroy()`, который возвращает исходное значение и приоритет. Распознавание
-ввода и вызов очистки остаются у приложения.
-[Полный контракт](behaviors.md#каскад-визуальных-намерений).
 ## Перестановка списка или сетки
 
-Роль: how-to. `./behaviors/reorder` предлагает новый порядок по снимку геометрии.
-Приложение принимает предложение, переставляет свои данные/DOM и публикует новый
-снимок. `./projection` анимирует только подтверждённое изменение. Ни runtime
-`./animate`, ни новый scheduler для этого не нужны.
+Перетаскивайте карточки за ручку или используйте кнопки «Раньше» и «Позже».
+С клавиатуры выберите карточку пробелом, переместите стрелками, завершите
+перенос через Enter или Escape.
 
-Ниже один компонентный адаптер для горизонтального/вертикального списка и сетки,
-включая RTL. Перенос происходит между ячейками: это не свободный drag-follow,
-не автопрокрутка и не перенос между списками. Оболочка `<li>` никогда не получает
-transform; проецируется только внутренняя `.reorder-card`, поэтому координаты
-слотов остаются layout-координатами даже во время незавершённого полёта.
+```typescript
+const dispose = mountReorder(
+  document.getElementById('tasks')!,
+  document.getElementById('sort-status')!,
+);
+```
+
+Каждому `li` нужен уникальный `data-key`. Измеряйте позиции `li`,
+а двигайте вложенные `.reorder-card`. Тогда можно менять порядок снова,
+пока карточки ещё в пути. Для сетки задайте `display: grid` у списка.
+`touch-action: none` нужен только на ручке.
+
+<details>
+<summary>Разметка списка</summary>
 
 ```html
-<p id="sort-help">Пробел — выбрать; стрелки — переместить; Enter или Escape — закончить.
+<p id="sort-help">Выберите задачу пробелом, переместите стрелками, завершите перенос через Enter или Escape.
   Также доступны кнопки «Раньше» и «Позже».</p>
 <ul id="tasks" aria-label="Порядок задач" aria-describedby="sort-help">
   <li data-key="design"><div class="reorder-card">
@@ -980,11 +1058,10 @@ transform; проецируется только внутренняя `.reorder-
 <p id="sort-status" role="status" aria-live="polite" aria-atomic="true"></p>
 ```
 
-Прямые дочерние `<li>` имеют уникальные `data-key`, `.reorder-card` и `button[data-grip]`.
-Для grid достаточно CSS-сетки на `<ul>`; `dir="rtl"` меняет logical horizontal
-keyboard order. `touch-action:none` нужен только на ручке, остальная карточка
-не препятствует прокрутке. Кнопки раньше/позже дают альтернативу drag одним
-нажатием; это не замена проверки accessibility всего приложения.
+</details>
+
+<details>
+<summary>Код mountReorder</summary>
 
 <!-- reorder-component-recipe:start -->
 ```typescript
@@ -996,7 +1073,6 @@ export function mountReorder(root: HTMLElement, status: HTMLElement): () => void
   const win = root.ownerDocument.defaultView!;
   const slots = new Map(Array.from(root.children, node => [(node as HTMLElement).dataset.key!, node as HTMLElement]));
   const cards = Array.from(slots.values(), node => node.querySelector<HTMLElement>('.reorder-card')!);
-  // Единственный app-owned порядок. В reactive приложении здесь будет signal/store.
   let keys = Array.from(slots.keys());
   let disposed = false, dirty = false;
   let session: ReorderSession | undefined;
@@ -1089,7 +1165,6 @@ export function mountReorder(root: HTMLElement, status: HTMLElement): () => void
     pan.pointerCancel(); finish(); state.update(measure()); dirty = false;
     session = state.start(node.dataset.key!); session?.step(action); finish();
   });
-  // Не выполняют layout-read: следующий ввод потребляет один свежий snapshot.
   const resize = new ResizeObserver(markDirty); resize.observe(root);
   for (const node of slots.values()) resize.observe(node);
   win.addEventListener('scroll', markDirty, { capture: true, signal: listeners.signal });
@@ -1105,58 +1180,24 @@ export function mountReorder(root: HTMLElement, status: HTMLElement): () => void
 ```
 <!-- reorder-component-recipe:end -->
 
-Вызывайте возвращённый cleanup из lifecycle владельца: `onCleanup` в Solid,
-cleanup `useEffect` в React или перед удалением vanilla-компонента. SSR не
-исполняет `mountReorder`: этот адаптер требует реального DOM. Каждый mount
-получает новый resolver; cleanup не откатывает уже принятый порядок данных.
-Новый состав коллекции в этом компактном рецепте требует remount; более общий
-consumer передаёт `state.update` по собственной stable-key модели.
+</details>
 
-При async-проверке предложения до изменения store снова проверяйте
-`state.isCurrent(proposal)`. Любой новый snapshot, другой intent, конец session
-или destroy отзывает старое предложение. Нельзя принять stale permutation
-после внешнего изменения коллекции. Listener/ResizeObserver и focus/ARIA
-принадлежат компоненту, не headless resolver.
+Если список пополнился или из него удалили элемент, вызовите `dispose()`
+и подключите список заново. Для асинхронного сохранения порядка см.
+[`isCurrent`](api.md#управляемая-перестановка-behaviorsreorder).
 
-## Диагностика compiler lowering
-
-Сначала соберите точный `dist`, затем запустите тот же acceptance-путь с trace:
-
-```sh
-pnpm build && node scripts/compiler-acceptance.mjs --trace
-```
-
-Команда печатает `tooling-trace` только после успешной проверки lowering. Поля,
-версия схемы и правило fail-closed определены в [контракте компилятора](compiler.md#контракт-диагностической-трассировки).
-Если acceptance падает, trace не считается доказательством и не должен разбираться
-как частичный успешный результат.
-
-## Независимые цели для группы элементов
-
-Одинаковую цель можно передать всему списку одним вызовом `animate`. Для разных
-координат используйте обычный цикл внутри одной области компонента:
+## Преобразование значений
 
 ```typescript
-import { createAnimateScope } from '@labpics/motion/animate';
+import {
+  mapRange, interpolate, clamp, wrap, pipe,
+} from '@labpics/motion/utils';
 
-export function mountGroupMotion(root: HTMLElement) {
-  const motion = createAnimateScope(root);
-  return {
-    move(items: readonly { element: HTMLElement; x: number; y: number }[]) {
-      for (const { element, x, y } of items) {
-        motion.animate(element, { x, y }, { duration: 240, ease: t => t });
-      }
-    },
-    destroy: () => motion.destroy(),
-  };
-}
+mapRange(0, 100, 0, 1, 50);   // 0.5
+const fade = interpolate([0, 100, 200], [0, 1, 0]);
+fade(50);   // 0.5
+const hue = wrap(0, 360);
+hue(370);      // 10
+const toProgress = pipe(clamp(0, 300), x => x / 300);
+toProgress(600);         // 1
 ```
-
-Передавайте готовые координаты в `move`. Следующий вызов переназначает цели,
-сохраняя текущее положение. При удалении компонента вызовите `destroy`.
-Позиции и их расчёт остаются у приложения; `x` и `y` задают смещение в пикселях.
-
-Обычные вызовы `animate` разделяют общий цикл: сначала вычисляются значения всех
-активных поверхностей, затем записываются стили. Дополнительный `requestAnimationFrame`
-вокруг цикла не нужен. Если координаты зависят от размеров DOM, сначала выполните
-все измерения, затем передайте готовый список.
