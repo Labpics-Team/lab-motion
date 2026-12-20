@@ -211,6 +211,13 @@ function same(a: readonly unknown[], b: readonly unknown[]): boolean {
   return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
 }
 
+type Origin = Point & { readonly _velocity: readonly number[] };
+
+function sameOrigin(segment: Segment, current: Origin): boolean {
+  return segment._unit === current._unit && same(segment._from, current._coordinates) &&
+    same(segment._velocity, current._velocity);
+}
+
 class Surface {
   _tracks: readonly Track[] = [];
   _track(key: string): Track | undefined {
@@ -235,7 +242,7 @@ class Surface {
     if (this._key === 'transform' && !this._tracks.length && (!this._transforms || this._written !== this._inline()))
       this._transforms = initialTransforms(this._engine._host.styles(this._element));
   }
-  _read(key: string): Point & { readonly _velocity: readonly number[] } {
+  _read(key: string): Origin {
     const track = this._track(key);
     if (track) return { _coordinates: [...track._value], _unit: track._unit, _velocity: [...track._velocity] };
     if (this._transforms) return { _coordinates: [this._transforms[key]!], _unit: '', _velocity: zeroVelocity };
@@ -551,7 +558,7 @@ export class Runtime {
   _draft(input: MotionTarget, props: readonly PropertyInput[], clock: Timing, offset = 0,
     origin?: (element: Element, key: string) => Point | undefined, terminal?: boolean): Draft[] {
     const elements = targets(input);
-    if (elements.length * props.reduce((sum, p) => sum + p._values.length, 0) > MAX_CHANNELS) failMotion('Слишком много каналов');
+    if (elements.length * props.reduce((sum, p) => sum + p._values.length, 0) > MAX_CHANNELS) failMotion('Лимит значений');
     const reduced = clock._reduced || (terminal ?? this._host.reduced());
     let author: Timing | undefined;
     const result: Draft[] = [], synced = new Set<Surface>();
@@ -566,16 +573,17 @@ export class Runtime {
             group._refresh(); synced.add(group);
             if (group._tracks.length) group._sync(now);
           }
-          // Первый элемент уже содержит по одному Program на каждое свойство.
-          // Явная литеральная траектория не зависит от элемента; состояние Track остаётся отдельным.
-          if (i && property._authored && property._literal && !clock._stagger) {
-            result.push({ _group: group, _program: result[j]!._program, _reduced: reduced }); continue;
+          // Первая цель даёт образец на свойство. У неявного старта сверяем и позу, и скорость.
+          let spec = i && property._literal && !clock._stagger ? result[j]!._program : undefined;
+          if (!spec || !property._authored) {
+            const values = property._literal ? property._values : property._values.map(v => this._resolveValue(element, property._key, v));
+            const explicit = property._authored ? point(property._key, values[0]!) : origin?.(element, property._key);
+            const current = explicit ? { ...explicit, _velocity: zeroVelocity } : group._read(property._key);
+            if (!spec || !sameOrigin(spec._segments[0]!, current)) {
+              const timing = property._authored ? author ??= authoredTiming(clock) : clock;
+              spec = program(property._key, current, values, property._authored, timing, current._velocity, offset + i * clock._stagger);
+            }
           }
-          const values = property._literal ? property._values : property._values.map(v => this._resolveValue(element, property._key, v));
-          const explicit = property._authored ? point(property._key, values[0]!) : origin?.(element, property._key);
-          const current = explicit ? { ...explicit, _velocity: zeroVelocity } : group._read(property._key);
-          const timing = property._authored ? author ??= authoredTiming(clock) : clock;
-          const spec = program(property._key, current, values, property._authored, timing, current._velocity, offset + i * clock._stagger);
           result.push({ _group: group, _program: spec, _reduced: reduced });
         }
       }
