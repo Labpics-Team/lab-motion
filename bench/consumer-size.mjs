@@ -21,7 +21,7 @@ const requireCandidate = createRequire(join(candidate, 'package.json'));
 const esbuild = requireCandidate('esbuild');
 // Оба входа используют один существующий расчёт графа и один compression oracle.
 const { measureScenarioOutputGraph } = await import(pathToFileURL(join(candidate, 'scripts/size-gate.mjs')));
-const { hashFileTree, sha256File, sha256Bytes } = await import(pathToFileURL(join(candidate, 'bench/compare/provenance.mjs')));
+const { hashFileTree, sha256File, sha256Bytes } = await import(pathToFileURL(join(candidate, 'bench/provenance.mjs')));
 
 const compilerProfile = {
   bundle: true,
@@ -38,8 +38,6 @@ const compilerProfile = {
 };
 const outdir = '__consumer_size_output__';
 const entrySource = '__consumer_size_entry__.mjs';
-const names = ['animate', 'sequence', 'scope', 'layout', 'value', 'playhead', 'MotionError'];
-const scenarios = [...names, '*'];
 
 function inside(root, file) {
   const path = relative(root, file);
@@ -108,8 +106,7 @@ function toolchainIdentity() {
   const oracle = [
     'scripts/size-gate.mjs',
     'scripts/compression-oracle.mjs',
-    'scripts/compression-policy.mjs',
-    'bench/compare/provenance.mjs',
+    'bench/provenance.mjs',
   ];
   const override = process.env.ESBUILD_BINARY_PATH;
   return {
@@ -132,7 +129,7 @@ async function measure(root, identity, name) {
   const specifier = JSON.stringify(entry);
   const code = name === '*'
     ? 'export * from ' + specifier + ';'
-    : 'import { ' + name + ' } from ' + specifier + '; export { ' + name + ' };';
+    : 'export { ' + JSON.stringify(name) + ' } from ' + specifier + ';';
   const entryPoint = resolve(root, entrySource);
   const built = await esbuild.build({
     ...compilerProfile,
@@ -183,19 +180,22 @@ function changes(baseline, candidate) {
 try {
   const identities = roots.map(packageIdentity);
   const toolchain = toolchainIdentity();
+  const [before, afterBuild] = await Promise.all(roots.map((root, index) => measure(root, identities[index], '*')));
+  const retained = afterBuild.exports.filter(name => before.exports.includes(name));
+  assert.deepEqual(retained, before.exports, 'В сборке исчезли публичные экспорты');
+  const samePublicExports = before.exports.length === afterBuild.exports.length;
   const results = [];
-  for (const name of scenarios) {
-    const baseline = await measure(roots[0], identities[0], name);
+  for (const name of afterBuild.exports) {
+    const baseline = before.exports.includes(name) ? await measure(roots[0], identities[0], name) : null;
     const candidate = await measure(roots[1], identities[1], name);
-    assert.deepEqual(candidate.exports, baseline.exports, 'Сравниваемые публичные exports различаются');
-    results.push({ name: name === '*' ? 'full root' : 'root ' + name,
-      baseline, candidate, change: changes(baseline, candidate) });
+    results.push({ name: 'root ' + name, baseline, candidate, change: baseline && changes(baseline, candidate) });
   }
+  results.push({ name: 'full root', baseline: before, candidate: afterBuild, change: changes(before, afterBuild) });
   const after = roots.map(packageIdentity);
   assert.deepEqual(after, identities, 'Package metadata или dist изменились во время измерения');
   assert.deepEqual(toolchainIdentity(), toolchain, 'Toolchain или oracle изменились во время измерения');
   const report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     measuredAt: new Date().toISOString(),
     measurement: 'production consumer import-cost',
     compilerProfile,
@@ -203,14 +203,15 @@ try {
     baseline: identities[0],
     candidate: identities[1],
     toolchain,
-    verification: { artifactsUnchanged: true, toolchainUnchanged: true, samePublicExports: true },
+    verification: { artifactsUnchanged: true, toolchainUnchanged: true, samePublicExports },
     results,
   };
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
-  for (const row of results) console.log(row.name + ': gzip '
-    + row.baseline.totalGzBytes + ' -> ' + row.candidate.totalGzBytes + ' B; Brotli '
-    + row.baseline.totalBrBytes + ' -> ' + row.candidate.totalBrBytes + ' B');
+  for (const { name, baseline, candidate } of results) {
+    const diff = key => (baseline ? baseline[key] + ' -> ' : '') + candidate[key] + ' B';
+    console.log(name + ': gzip ' + diff('totalGzBytes') + '; Brotli ' + diff('totalBrBytes'));
+  }
   console.log('consumer-size: ' + output);
 } finally {
   esbuild.stop();

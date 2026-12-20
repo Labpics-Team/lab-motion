@@ -512,7 +512,7 @@ function assertNativeGraph(files: Map<string, string>) {
   const build = command(verify, 'pnpm build');
   runtime(verify, build);
   before(verify, command(verify, 'pnpm check:static'), build);
-  for (const line of ['node scripts/check-docs-facts.mjs', 'node scripts/check-docs-drift.mjs']) command(verify, line);
+  command(verify, 'node scripts/check-docs-drift.mjs');
   const release = runStep(verify, /node scripts\/check-release\.mjs /);
   admitted(verify, release);
   before(verify, command(verify, 'pnpm install --frozen-lockfile'), release);
@@ -580,15 +580,12 @@ function assertNativeGraph(files: Map<string, string>) {
   expect(verdict.env?.CHECK_RESULTS).toBe('${{ toJSON(needs) }}');
   // Диагностические workflow вызываются только явно; измеряемый baseline имеет immutable identity.
   expect(ci.jobs.performance!.uses).toBe('./.github/workflows/performance.yml');
-  expect(ci.jobs.performance!.with?.s5_capture_diagnostic).toBe('${{ inputs.s5_capture_diagnostic }}');
-  expect(ci.jobs.performance!.with?.performance_contract_only).toBe('${{ inputs.performance_contract_only }}');
   expect(ci.jobs.performance!.if).toContain("github.event_name == 'workflow_dispatch'");
   expect(ci.jobs.performance!.if).toContain("inputs.performance_baseline != ''");
   expect(ci.jobs.performance!.with?.baseline).toBe('${{ inputs.performance_baseline }}');
   const performance = workflows.get('performance.yml')!;
   expect(performance.on).toEqual({ workflow_call: { inputs: {
-    baseline: { type: 'string', required: true }, s5_capture_diagnostic: { type: 'boolean', default: false },
-    performance_contract_only: { type: 'boolean', default: false },
+    baseline: { type: 'string', required: true },
   } } });
   const compare = performance.jobs.compare!;
   expect(compare.strategy).toBeUndefined();
@@ -604,13 +601,15 @@ function assertNativeGraph(files: Map<string, string>) {
   for (const checkout of checkouts) {
     admitted(compare, checkout);
     expect(checkout.with?.['persist-credentials']).toBe(false);
-    expect(checkout.with?.['fetch-depth']).toBe(0);
     before(compare, baselineGuard, checkout);
   }
   for (const item of compare.steps!) expect(item['continue-on-error']).toBeUndefined();
   runtime(compare, runStep(compare, /pnpm --dir candidate build/), '24.19.0');
-  const assertions = runStep(compare, /^xvfb-run -a node bench\.mjs\s*$/);
-  expect(assertions['working-directory']).toBe('candidate/bench/compare');
+  for (const script of ['consumer-size', 'easing-pair']) {
+    const run = runStep(compare, new RegExp('node candidate/bench/' + script + '\\.mjs baseline candidate '));
+    admitted(compare, run);
+    before(compare, runStep(compare, /pnpm --dir candidate build/), run);
+  }
   for (const [name, workflow] of workflows) {
     for (const [jobId, job] of Object.entries(workflow.jobs)) {
       const exports = (job.steps ?? []).filter(item => item.uses?.startsWith('actions/upload-artifact@'));
@@ -768,8 +767,7 @@ describe('CI: итог обязательных проверок', () => {
     return spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', program], {
       encoding: 'utf8', timeout: 5000,
       env: { ...process.env, CHECK_RESULTS: typeof results === 'string' ? results : JSON.stringify(results),
-        EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: '',
-        PERFORMANCE_BASELINE: '', PERFORMANCE_CONTRACT_ONLY: '' },
+        EVENT_NAME: event },
     });
   };
   it.each(Object.keys(mutationByEvent))('принимает полный итог на $0', event => {
@@ -813,82 +811,6 @@ describe('CI: итог обязательных проверок', () => {
     expect(verdict(eventResults('pull_request'), 'schedule').status).not.toBe(0);
   });
 
-  it.each([
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: '', passes: false },
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: 'main', passes: false },
-    { event: 'workflow_dispatch', s5: 'true', contract: 'true', baseline: 'a'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: 'a'.repeat(40), passes: true },
-    { event: 'workflow_dispatch', s5: 'true', baseline: '', passes: false },
-    { event: 'workflow_dispatch', s5: 'true', baseline: 'main', passes: false },
-    { event: 'workflow_dispatch', s5: 'true', baseline: 'a'.repeat(39), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', baseline: 'g'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', baseline: 'a'.repeat(40), passes: true },
-    { event: 'pull_request', s5: '', baseline: '', passes: true },
-  ])('diagnostic aggregate guard $event/$s5/$baseline', ({ event, s5, baseline, passes, contract }) => {
-    const ci = parse(sources().get('ci.yml')!) as Workflow;
-    const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', pythonSetup + ci.jobs.CI!.steps![0]!.run!], {
-      encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: s5, PERFORMANCE_CONTRACT_ONLY: contract ?? 'false',
-        PERFORMANCE_BASELINE: baseline, CHECK_RESULTS: JSON.stringify(eventResults(event)) },
-    });
-    expect(actual.error).toBeUndefined();
-    expect(actual.status === 0, actual.stderr).toBe(passes);
-  });
-});
-
-describe('CI: сравнительные измерения', () => {
-  it.each([
-    { s5: false, contract: false, cli: true, measurements: true },
-    { s5: true, contract: false, cli: false, measurements: false },
-    { s5: false, contract: true, cli: true, measurements: false },
-  ])('actual route selection S5=$s5 contract=$contract', ({ s5, contract, cli, measurements }) => {
-    const workflow = parse(sources().get('performance.yml')!) as Workflow;
-    const selected = (item: Step) => {
-      if (item.if === undefined) return true;
-      const expression = String(item.if).replace(/^\$\{\{\s*|\s*\}\}$/g, '')
-        .replaceAll('inputs.s5_capture_diagnostic', String(s5))
-        .replaceAll('inputs.performance_contract_only', String(contract))
-        .replaceAll('!cancelled()', 'true').replaceAll("steps.build.outcome == 'success'", 'true');
-      if (!/^[truefals\s!&|()]+$/.test(expression)) throw new Error(`Unsupported route expression: ${expression}`);
-      return Function(`return (${expression})`)() as boolean;
-    };
-    const steps = workflow.jobs.compare!.steps!;
-    expect(selected(steps.find(item => item.run?.includes('node --test candidate/bench/compare/transition-profile'))!)).toBe(cli);
-    for (const item of steps.filter(item => item.run?.match(/consumer-size\.mjs|easing-pair\.mjs|spring-pair baseline|full baseline|node bench\.mjs|size-gate\.mjs/))) {
-      expect(selected(item)).toBe(measurements);
-    }
-    expect(selected(steps.find(item => item.run?.includes('git diff --exit-code'))!)).toBe(s5);
-    expect(selected(steps.find(item => item.run?.includes('node bench/compare/conformance-smoke'))!)).toBe(s5);
-    expect(selected(steps.find(item => item.run?.includes('pnpm exec vitest run test/benchmark-cli-contract'))!)).toBe(s5);
-    const receipt = steps.findIndex(item => item.run?.includes('mode=performance-contract-only'));
-    expect(selected(steps[receipt]!)).toBe(contract);
-    expect(receipt).toBeLessThan(steps.findIndex(item => item.run?.includes('node --test candidate/bench/compare/transition-profile')));
-  });
-
-  it.each([0, 1])('S5 product guard propagates git diff status %i before execution', status => {
-    const workflow = parse(sources().get('performance.yml')!) as Workflow;
-    const guard = workflow.jobs.compare!.steps!.find(item => item.run?.includes('git diff --exit-code'))!;
-    const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c',
-      `git() { printf '%s\\n' "$@"; return ${status}; }\n${guard.run}`], {
-      encoding: 'utf8', timeout: 5000, env: { ...process.env, BASELINE: 'a'.repeat(40) },
-    });
-    expect(actual.error).toBeUndefined();
-    expect(actual.status).toBe(status);
-    expect(actual.stdout.trim().split('\n')).toEqual(['diff', '--exit-code', 'a'.repeat(40), 'HEAD', '--', 'src', 'bench/compare/entries']);
-  });
-
-
-  it.each([0, 17])('сравнительные assertions действительно запускаются и возвращают отказ %i', code => {
-    const workflow = parse(sources().get('performance.yml')!) as Workflow;
-    const item = runStep(workflow.jobs.compare!, /^xvfb-run -a node bench\.mjs\s*$/);
-    const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c',
-      `xvfb-run() { shift; "$@"; }\nnode() { printf '%s\\n' "$@"; return ${code}; }\n${item.run}`], {
-      encoding: 'utf8', timeout: 5000,
-    });
-    expect(actual.error).toBeUndefined();
-    expect(actual.status, actual.stderr).toBe(code);
-    expect(actual.stdout.trim().split('\n')).toEqual(['bench.mjs']);
-  });
 });
 
 describe('CI: проверки выпуска и потребителя пакета', () => {

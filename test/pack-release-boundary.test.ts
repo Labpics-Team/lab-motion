@@ -31,20 +31,10 @@ describe('packed release boundary', () => {
     expect(smoke).toContain('README ссылается на');
   });
 
-  it('ссылка на контракт движения разрешается в реально поставляемый документ', () => {
-    const document = readFileSync(new URL('../docs/benchmark.md', import.meta.url), 'utf8');
-    const links = [...document.matchAll(/\[контракт движения\]\(([^)]+)\)/g)];
-    expect(links).toHaveLength(1);
-    const target = posix.normalize(posix.join('docs', links[0]![1]!));
-    expect(target).toBe('docs/motion-conformance.md');
-    expect(publishedDocs).toContain(target);
-    expect(readFileSync(new URL(`../${target}`, import.meta.url), 'utf8').length).toBeGreaterThan(0);
-  });
-
   it.each([['контракт-v1', false], ['повреждённый контракт', true]])(
     'исполняемый readback отклоняет повреждённый документ: %s', (packed, expectedFailure) => {
-      const start = smoke.indexOf('  const installedMotionContract =');
-      const end = smoke.indexOf('  if (existsSync(installedBenchmark)', start);
+      const start = smoke.indexOf('  for (const file of declaredDocs)');
+      const end = smoke.indexOf('  // 6. Карты', start);
       expect(start).toBeGreaterThan(0);
       expect(end).toBeGreaterThan(start);
       const files = new Map([
@@ -52,6 +42,7 @@ describe('packed release boundary', () => {
         [join('/archive', 'docs', 'motion-conformance.md'), packed],
       ]);
       const context = {
+        declaredDocs: ['docs/motion-conformance.md'],
         ROOT: '/source', installedRoot: '/archive', failed: false, join,
         existsSync: (path: string) => files.has(path),
         readFileSync: (path: string) => files.get(path),

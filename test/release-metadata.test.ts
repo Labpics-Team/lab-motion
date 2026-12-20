@@ -51,7 +51,6 @@ function metadata() {
       'docs/api.md', 'docs/adr/0003-color-interpolation-contract.md',
       'docs/architecture.md',
       'docs/behaviors.md',
-      'docs/benchmark.md',
       'docs/bindings.md',
       'docs/compiler.md',
       'docs/compositor.md',
@@ -136,9 +135,6 @@ describe('release metadata SSOT', () => {
     ['consumer install hook', (pkg: any) => { pkg.scripts.install = 'node steal.mjs'; }],
     ['pack hook', (pkg: any) => { pkg.scripts.prepare = 'pnpm build'; }],
     ['parallel publish path', (pkg: any) => { pkg.scripts.prepublishOnly = 'pnpm build'; }],
-    ['missing benchmark methodology', (pkg: any) => {
-      pkg.files = pkg.files.filter((file: string) => file !== 'docs/benchmark.md');
-    }],
     ['missing referenced recipes', (pkg: any) => {
       pkg.files = pkg.files.filter((file: string) => file !== 'docs/recipes.md');
     }],

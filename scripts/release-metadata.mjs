@@ -43,7 +43,6 @@ const EXACT_FIELDS = Object.freeze({
     'docs/adr/0003-color-interpolation-contract.md',
     'docs/architecture.md',
     'docs/behaviors.md',
-    'docs/benchmark.md',
     'docs/bindings.md',
     'docs/compiler.md',
     'docs/compositor.md',

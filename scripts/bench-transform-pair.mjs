@@ -1,3 +1,4 @@
+// node scripts/bench-transform-pair.mjs --baseline <checkout> --candidate <checkout>
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { cpus, platform, release, arch } from 'node:os';
@@ -5,16 +6,16 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { summarizeDistribution } from './bench-support.mjs';
 import { runTransformLifecycleSample, TRANSFORM_PAIR_PROFILE } from './bench-transform-support.mjs';
-import { assertBalancedRunBlocks, makeRoundRobinOrders } from '../bench/compare/methodology.mjs';
+import { assertBalancedRunBlocks, makeRoundRobinOrders } from '../bench/order.mjs';
 import {
   assertCheckoutUnchanged, assertFileHashesUnchanged, assertInstalledPackageTreesUnchanged,
   hashFileTree, prepareBenchmarkCheckout, readCheckoutState, sha256File,
-} from '../bench/compare/provenance.mjs';
+} from '../bench/provenance.mjs';
 
 const IDS = ['baseline', 'candidate'];
 const RUNNER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HARNESS_FILES = ['scripts/bench-transform-pair.mjs', 'scripts/bench-transform-support.mjs',
-  'scripts/bench-support.mjs', 'bench/compare/methodology.mjs', 'bench/compare/provenance.mjs'];
+  'scripts/bench-support.mjs', 'bench/order.mjs', 'bench/provenance.mjs'];
 
 function resolvePair(roots) {
   const baseline = realpathSync(roots.baseline);
@@ -131,7 +132,7 @@ export async function runTransformPair(inputRoots, dependencies = {}) {
   }));
   const provenance = {};
   for (const id of IDS) provenance[id] = prepareCheckout({
-    root: roots[id], benchDirectory: roots[id], requireClean: true,
+    root: roots[id], requireClean: true,
     requiredDist: ['dist/animate/index.js'], requiredInputs: HARNESS_FILES.map((name) => [`harness/${name}`, harness[name].path]),
   });
   // Вторая сборка не может незаметно заменить уже закреплённый первый checkout.
