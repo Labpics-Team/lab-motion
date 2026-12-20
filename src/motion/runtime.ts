@@ -281,17 +281,16 @@ class Surface {
   private _text(at: 0 | 1 | 2 = 0): string {
     const state = this._transforms;
     if (state) {
+      // У пары нативных кадров должен совпадать состав transform даже на нулевом угле.
+      let translation = at !== 0;
       for (const track of this._tracks) {
-        const value = coordinates(track, at)[0]!;
-        state[track._program._key] = value;
+        const key = track._program._key;
+        state[key] = coordinates(track, at)[0]!;
+        translation &&= key === 'x' || key === 'y';
       }
-      let identity = !at, translationOnly = !!at;
-      for (const key in TRANSFORMS) {
-        const neutral = state[key] === TRANSFORMS[key];
-        identity &&= neutral;
-        if (key !== 'x' && key !== 'y') translationOnly &&= neutral && !this._track(key);
-      }
-      return identity ? 'none' : transform(state, translationOnly);
+      const plain = !state.rotate && !state.skewX && !state.skewY && state.scaleX === 1 && state.scaleY === 1;
+      if (!at && plain && !state.x && !state.y) return 'none';
+      return transform(state, translation && plain);
     }
     const track = this._tracks[0]!;
     return format(this._key, coordinates(track, at), track._unit);
@@ -351,8 +350,8 @@ class Surface {
     const first = active[0]!, seg = first._program._segments[0]!;
     const _nativeEase = this._key === 'transform' || this._key === 'opacity' ? nativeEase(first._program) : undefined;
     const canNative = first._rate > 0 && _nativeEase !== undefined && typeof this._element.animate === 'function' && this._engine._host.supports(_nativeEase) &&
-      active.every(track => !track._paused && track._rate === first._rate && nativeEase(track._program) === _nativeEase &&
-        track._program._duration === first._program._duration && track._program._segments[0]!._at === seg._at && track._elapsed === first._elapsed);
+      active.every(track => !track._paused && (track === first || track._rate === first._rate && nativeEase(track._program) === _nativeEase &&
+        track._program._duration === first._program._duration && track._program._segments[0]!._at === seg._at && track._elapsed === first._elapsed));
     if (!canNative) { this._engine._wake(this); return; }
     try {
       this._lock(true);
@@ -530,10 +529,10 @@ export class Runtime {
     const groups = this._surfaces.get(surface._element);
     if (surface._tracks.length === 0 && surface._key !== 'transform' && groups?.[surface._key] === surface)
       delete groups[surface._key];
-    if (this._active.size !== 0) return;
     const update = this._offUpdate, render = this._offRender;
+    if (this._active.size !== 0 || !update && !render) return;
     this._offUpdate = this._offRender = undefined; this._prepared = [];
-    if (update || render) rethrow(attemptAll([update, render], release => release?.()), 'Frame cleanup failed');
+    rethrow(attemptAll([update, render], release => release?.()), 'Frame cleanup failed');
   }
   private _surface(element: Element, key: string, now: number, prepared?: Surface): Surface {
     let groups = this._surfaces.get(element);

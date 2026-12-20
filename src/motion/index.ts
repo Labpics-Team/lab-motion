@@ -1,3 +1,5 @@
+export { snap, type Snap, type SnapOptions, type SnapLayer } from './snap.js';
+export { reveal, type Reveal, type RevealOptions } from './reveal.js';
 export { animate } from './runtime.js';
 export { sequence } from './sequence.js';
 export { scope, type MotionScope } from './scope.js';

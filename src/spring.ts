@@ -56,9 +56,6 @@ export interface SpringResult {
  * Требование: t_settle ≤ MAX_FRAMES·FIXED_DT_S (≈33.3 с). Ноль коробочных
  * констант: бюджет выведен из уже существующих порогов контура кадра.
  */
-const SETTLE_BUDGET_S = MAX_FRAMES * FIXED_DT_S;
-
-/** Канонический бюджет пружины, рождённой в покое; отдельный seam нужен DCE. */
 export function settleTimeAtRestUpperBound(p: SpringParams): number {
   const omega0 = Math.sqrt(p.stiffness / p.mass);
   // ζ = c/(2√(km)) = c/(2m·ω₀) — без второго sqrt (тождество √(km) = m·√(k/m)).
@@ -192,7 +189,7 @@ export function validateSpringForFrameLoop(p: SpringParams): void {
   if (!Number.isFinite(p.damping) || p.damping < 0) {
     throw new MotionParamError('LM090');
   }
-  if (!(settleTimeAtRestUpperBound(p) <= SETTLE_BUDGET_S)) {
+  if (!(settleTimeAtRestUpperBound(p) <= MAX_FRAMES * FIXED_DT_S)) {
     throw new MotionParamError('LM091');
   }
 }
