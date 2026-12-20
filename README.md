@@ -33,8 +33,9 @@ function highlight(indicator, button) {
 }
 ```
 
-У кнопок и подсветки общий контейнер с `position: relative`.
-Подсветка лежит за кнопками у левого края контейнера (`position: absolute`, `left: 0`).
+Поместите кнопки и подсветку в общий контейнер с `position: relative`.
+Расположите подсветку за кнопками и задайте ей `position: absolute`,
+`left: 0` и `box-sizing: border-box`.
 
 Сравнивать новый выбор с предыдущим и отменять переход вручную не нужно.
 Если в системе включено уменьшение движения, подсветка сразу займёт своё место.
@@ -53,4 +54,4 @@ function highlight(indicator, button) {
 Для браузера нужны ES2022 и `WeakRef`, для сервера — Node.js 22 или новее.
 [Пакет](https://www.npmjs.com/package/@labpics/motion) поддерживает ESM и CommonJS и включает типы TypeScript.
 
-[MIT](LICENSE)
+[MIT](LICENSE) · [Сообщить об уязвимости](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md)
