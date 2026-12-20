@@ -8,15 +8,15 @@ export class MotionError extends Error {
 }
 export function failMotion(message: string): never { throw new MotionError(message); }
 export const MAX_CHANNELS = 100_000;
-export const FINISHED: MotionResult = Object.freeze({ status: 'finished' as const });
-export const STOPPED: MotionResult = Object.freeze({ status: 'stopped' as const });
+export const FINISHED: MotionResult = /* @__PURE__ */ Object.freeze({ status: 'finished' as const });
+export const STOPPED: MotionResult = /* @__PURE__ */ Object.freeze({ status: 'stopped' as const });
 const linear = (t: number): number => t;
 const EASES: Readonly<Record<string, readonly [number, number, number, number]>> = {
   standard: STANDARD_EASING_COORDS, ease: [.25, .1, .25, 1],
   'ease-in': [.42, 0, 1, 1], 'ease-out': [0, 0, .58, 1], 'ease-in-out': [.42, 0, .58, 1],
 };
-const standard: (t: number) => number = /* @__PURE__ */ cubicBezierUnchecked(...STANDARD_EASING_COORDS);
-const standardCss = `cubic-bezier(${STANDARD_EASING_COORDS.join(',')})`;
+let standard: ((t: number) => number) | undefined;
+let standardCss: string | undefined;
 
 export function number(value: unknown, name: string, minimum: number = -Infinity): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum)
@@ -85,8 +85,8 @@ export function timing(input: MotionOptions | undefined): Timing {
     failMotion('Задайте spring или duration/ease');
   if (reducedMotion !== undefined && reducedMotion !== 'user' && reducedMotion !== 'always')
     failMotion('reducedMotion: user|always');
-  let easeFunction: (p: number) => number = standard;
-  let _cssEase: string | undefined = standardCss;
+  let easeFunction: (p: number) => number = standard ??= cubicBezierUnchecked(...STANDARD_EASING_COORDS);
+  let _cssEase: string | undefined = standardCss ??= `cubic-bezier(${STANDARD_EASING_COORDS.join(',')})`;
   if (ease !== undefined) {
     if (typeof ease === 'function') { easeFunction = ease as (p: number) => number; _cssEase = undefined; }
     else if (ease === 'linear') { easeFunction = linear; _cssEase = 'linear'; }
