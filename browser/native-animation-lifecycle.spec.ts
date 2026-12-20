@@ -1,5 +1,48 @@
 import { expect, test } from './fixtures/harness';
 
+test('collection effects keep their own timing, starting style and document', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { animate } = await import('/dist/native/index.js');
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    const elements = [document, document, iframe.contentDocument!].map((owner, index) => {
+      const element = owner.createElement('div');
+      element.style.opacity = String(index / 4);
+      owner.body.append(element);
+      return element;
+    });
+
+    function* targets() {
+      yield elements[0]!;
+      elements[0]!.getAnimations()[0]!.effect!.updateTiming({ duration: 400 });
+      yield elements[1]!;
+      yield elements[2]!;
+    }
+    const controls = animate(targets(), { opacity: 1 }, {
+      duration: 200, ease: 'linear', delay: 10, stagger: 5,
+    });
+    const observations = elements.map((element, index) => {
+      const animation = controls[index]!;
+      animation.pause();
+      animation.currentTime = 10 + index * 5 + 100;
+      return {
+        timeline: animation.timeline === element.ownerDocument.timeline,
+        opacity: Number(getComputedStyle(element).opacity),
+      };
+    });
+    for (const animation of controls) animation.finish();
+    await controls.finished;
+    for (const element of elements) element.remove();
+    iframe.remove();
+    return observations;
+  });
+  expect(result).toEqual([
+    { timeline: true, opacity: 0.25 },
+    { timeline: true, opacity: 0.625 },
+    { timeline: true, opacity: 0.75 },
+  ]);
+});
+
 test('native исполняет spring/tween/stagger на native WAAPI и сохраняет финал', async ({
   page,
 }) => {
