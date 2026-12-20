@@ -187,17 +187,18 @@ test('Packed scope keeps a resizing card interactive when retargeted', async ({ 
       expect(Math.abs(retarget.after[index]![axis]! - previous)).toBeLessThanOrEqual(0.25);
   }
 
-  await page.clock.runFor(32);
-  const moving = await page.evaluate(() => {
+  await page.clock.runFor(16);
+  const firstFrame = await page.evaluate(() => {
     const card = (window as unknown as RootCardWindow).__rootCard;
     return {
       bounds: card.bounds(), sameInput: document.querySelector('#title') === card.input,
       focused: document.activeElement === card.input, selection: [card.input.selectionStart, card.input.selectionEnd],
     };
   });
-  expect(moving).toMatchObject({ sameInput: true, focused: true, selection: [6, 10] });
+  expect(firstFrame).toMatchObject({ sameInput: true, focused: true, selection: [6, 10] });
   for (const index of [0, 1])
-    expect(moving.bounds[index]![2]!).toBeGreaterThan(retarget.after[index]![2]!);
+    expect(firstFrame.bounds[index]![2]!).toBeGreaterThan(retarget.after[index]![2]!);
+  await page.clock.runFor(16);
   await page.keyboard.insertText('世界');
   await expect(page.locator('#title')).toHaveValue('alpha 世界');
 
@@ -221,6 +222,12 @@ test('Packed scope keeps a resizing card interactive when retargeted', async ({ 
     return { bounds: card.bounds(), results: await Promise.all(controls.map(control => control.finished)) };
   });
   expect(settled.bounds).toEqual([[20, 50, 420, 360], [64, 130, 260, 160]]);
+  for (const index of [0, 1]) {
+    const width = firstFrame.bounds[index]![2]!;
+    const travelled = width - retarget.after[index]![2]!;
+    const remaining = settled.bounds[index]![2]! - width;
+    expect(travelled, 'first-frame progress of box ' + index).toBeLessThan(remaining);
+  }
   expect(settled.results.map(result => result.status)).toEqual(['stopped', 'stopped', 'finished', 'finished']);
 
   await page.evaluate(() => {
