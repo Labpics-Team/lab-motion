@@ -1,10 +1,25 @@
 # Lab Motion
 
-Пружины и жесты для веба. **Меньше 1 КБ gzip** для появления целого списка. Без зависимостей.
+Библиотека анимаций для JavaScript и TypeScript без зависимостей. Компилирует пружины в нативные анимации браузера и на лету перестраивает траекторию, сохраняя инерцию.
+
+[**962 байта gzip**](https://github.com/Labpics-Team/lab-motion/tree/v0.6.0/src/native "@labpics/motion/native 0.6.0") для нативных переходов. **0 вызовов JavaScript на кадр.**
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.png">
+  <img src="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.gif" alt="Подсветка переключателя периода разворачивается на пути к кнопке «Год» и останавливается под кнопкой «Неделя».">
+</picture>
 
 ```sh
 pnpm add @labpics/motion
 ```
+
+```js
+import { animate } from '@labpics/motion'
+
+animate('.card', { x: 240 })
+```
+
+## Покажите список
 
 ```js
 import { reveal } from '@labpics/motion'
@@ -43,27 +58,6 @@ const player = snap(handle, [
 После отпускания панель продолжит движение, даже если JavaScript занят.
 
 [Пример с разметкой](docs/getting-started.md#потяните-панель)
-
-## Переключайте на ходу
-
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.png">
-  <img src="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.gif" alt="Подсветка переключателя периода разворачивается на пути к кнопке «Год» и останавливается под кнопкой «Неделя».">
-</picture>
-
-Нажмите «Неделя», пока подсветка едет к кнопке «Год».
-Пружина подхватит её положение и скорость в момент нажатия.
-
-```js
-import { animate } from '@labpics/motion'
-
-function highlight(indicator, button) {
-  animate(indicator, {
-    x: button.offsetLeft,
-    width: button.offsetWidth,
-  })
-}
-```
 
 [Начало работы](docs/getting-started.md) · [Рецепты](docs/recipes.md) · [API](docs/api.md) · [Переход с другой библиотеки](docs/migration.md)
 
