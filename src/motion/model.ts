@@ -20,22 +20,22 @@ let standardCss: string | undefined;
 
 export function number(value: unknown, name: string, minimum: number = -Infinity): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum)
-    failMotion(`${name}: нужно конечное число${minimum === -Infinity ? '' : ` не меньше ${minimum}`}`);
+    failMotion(`${name}: нужно конечное число${minimum === -Infinity ? '' : ` ≥ ${minimum}`}`);
   return value;
 }
-export function record(value: unknown, name: string): Record<string, unknown> {
+export function record(value: unknown, name: string, keys?: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) failMotion(`${name}: нужен объект`);
+  if (keys) for (const key of Object.keys(value)) if (!keys.includes(key)) failMotion(`${name}: неизвестное поле ${key}`);
   return value as Record<string, unknown>;
 }
 export function snapshot<T>(input: readonly T[], name: string, minimum = 0): T[] {
-  if (!Array.isArray(input)) failMotion(`${name}: нужен массив`);
-  const length = input.length;
+  const length = Array.isArray(input) ? input.length : -1;
   if (!Number.isSafeInteger(length) || length < minimum || length > MAX_CHANNELS)
-    failMotion(`${name}: недопустимая длина`);
-  const result: T[] = [];
+    failMotion(`${name}: нужен массив длиной ${minimum}…${MAX_CHANNELS}`);
+  const result: T[] = new Array(length);
   for (let i = 0; i < length; i++) {
     if (!Object.hasOwn(input, i)) failMotion(`${name}: пропущено значение ${i}`);
-    result.push(input[i]!);
+    result[i] = input[i]!;
   }
   return result;
 }
@@ -54,19 +54,16 @@ export interface Timing {
 
 export function physics(input: MotionSpring | undefined): SpringParams {
   if (input === undefined) return DEFAULT_SPRING;
-  const source = record(input, 'spring');
-  const keys = Object.keys(source);
-  if (keys.some(key => !['mass', 'stiffness', 'damping', 'response', 'bounce'].includes(key)))
-    failMotion('spring: неизвестное поле');
+  const source = record(input, 'spring', ['mass', 'stiffness', 'damping', 'response', 'bounce']);
   const { mass, stiffness, damping, response, bounce } = source;
   let result: SpringParams;
   if (mass !== undefined || stiffness !== undefined || damping !== undefined) {
-    if (response !== undefined || bounce !== undefined) failMotion('spring: смешаны схемы параметров');
+    if (response !== undefined || bounce !== undefined) failMotion('spring: mass/stiffness/damping или response/bounce');
     result = { mass: number(mass, 'mass', Number.MIN_VALUE), stiffness: number(stiffness, 'stiffness', Number.MIN_VALUE), damping: number(damping, 'damping', Number.MIN_VALUE) };
   } else {
     const period = number(response ?? 320, 'response', Number.MIN_VALUE);
     const b = number(bounce ?? 0, 'bounce', 0);
-    if (b >= 1) failMotion('bounce должен быть меньше 1');
+    if (b >= 1) failMotion('bounce < 1');
     const frequency = (2 * Math.PI * 1000) / period;
     result = { mass: 1, stiffness: frequency * frequency, damping: 2 * (1 - b) * frequency };
   }
@@ -75,11 +72,8 @@ export function physics(input: MotionSpring | undefined): SpringParams {
 }
 
 export function timing(input: MotionOptions | undefined): Timing {
-  const source = input === undefined ? {} : record(input, 'options');
-  for (const key of Object.keys(source)) {
-    if (!['spring', 'duration', 'ease', 'delay', 'stagger', 'times', 'reducedMotion'].includes(key))
-      failMotion(`Неизвестная опция ${key}`);
-  }
+  const source = input === undefined ? {} : record(input, 'options',
+    ['spring', 'duration', 'ease', 'delay', 'stagger', 'times', 'reducedMotion']);
   const { spring, duration, ease, delay, stagger, times, reducedMotion } = source;
   if (spring !== undefined && (duration !== undefined || ease !== undefined))
     failMotion('Задайте spring или duration/ease');
@@ -134,7 +128,7 @@ export interface PropertyInput { readonly _key: string; readonly _values: readon
 export function properties(input: MotionProperties): PropertyInput[] {
   const source = record(input, 'properties');
   const keys = Object.keys(source);
-  if (keys.length > MAX_CHANNELS) failMotion('Слишком много свойств');
+  if (keys.length > MAX_CHANNELS) failMotion('Лимит значений');
   const result: PropertyInput[] = [], declared = new Set<string>();
   let count = 0;
   for (const key of keys) {
@@ -144,8 +138,7 @@ export function properties(input: MotionProperties): PropertyInput[] {
     const values = authored ? snapshot(value, key, 2) : [value];
     let literal = true;
     for (const entry of values) {
-      if (typeof entry !== 'number' && typeof entry !== 'string' || typeof entry === 'number' && !Number.isFinite(entry))
-        failMotion(`${key}: нужно конечное число или CSS`);
+      if (typeof entry !== 'string') number(entry, key);
       literal &&= !isVariable(entry);
     }
     const name = key.startsWith('--') ? key : key.replace(/[A-Z]/g, c => '-' + c.toLowerCase());

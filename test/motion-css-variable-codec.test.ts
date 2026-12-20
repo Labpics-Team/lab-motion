@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { harness } from './fixtures/motion-runtime.js';
 
-for (const authored of ['var(--goal)', 'var( --goal )', 'VAR(--goal, 30px)', 'var(--missing, var(--goal))']) {
+for (const authored of ['var(--goal)', 'var( --goal )', 'VAR(--goal, 30px)', 'var(--missing, var(--goal))', 'var(--missing, var(--missing, var(--goal)))']) {
   it('root использует грамматику authored CSS codec: ' + authored, () => {
     const h = harness(); h.values.set('--goal', '100px');
     const run = h.runtime.animate(h.element, { width: [0, authored] }, { duration: 100 });
