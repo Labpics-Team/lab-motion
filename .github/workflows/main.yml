@@ -13,32 +13,28 @@ jobs:
     timeout-minutes: 2
     permissions:
       actions: read
+      contents: read
     outputs:
       verified: ${{ steps.queue.outputs.verified }}
     steps:
+      - id: source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event.forced == false }}
+        # This checkout only reads evidence; failure must still run full CI.
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          fetch-depth: 9
+          persist-credentials: false
       - id: queue
+        if: ${{ steps.source.outcome == 'success' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
         run: |
-          # Native checks depend on the base as well as the new commit.
-          # An unknown queue ref or unavailable API falls back to the full push workflow.
-          if curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&status=success&head_sha=$GITHUB_SHA" |
-            python3 -c '
-          import json, os, sys
-          runs = json.load(sys.stdin)["workflow_runs"]
-          verified = any(
-              run["head_sha"] == os.environ["GITHUB_SHA"]
-              and run["event"] == "merge_group" and run["conclusion"] == "success"
-              and run["head_branch"].startswith("gh-readonly-queue/main/")
-              and run["head_branch"].endswith("-" + os.environ["BEFORE"])
-              for run in runs
-          )
-          sys.exit(not verified)'
-          then
-            echo "verified=true" >> "$GITHUB_OUTPUT"
+          if proof=$(timeout 45s python3 -IB .github/scripts/merge_queue_reuse.py) &&
+            [[ "$proof" == 'verified=true' ]]; then
+            printf '%s\n' "$proof" >> "$GITHUB_OUTPUT"
           fi
 
   verify:
