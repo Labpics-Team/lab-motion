@@ -8,20 +8,17 @@ import type { MotionScalar } from './types.js';
 
 export const TRANSFORMS: Readonly<Record<string, number>> = { x: 0, y: 0, rotate: 0, skewX: 0, skewY: 0, scaleX: 1, scaleY: 1 };
 export const isTransform = (key: string): boolean => Object.hasOwn(TRANSFORMS, key);
-const PIXELS = /^(?:width|height|min-width|max-width|min-height|max-height|top|right|bottom|left|margin(?:-.+)?|padding(?:-.+)?|gap|row-gap|column-gap|border(?:-.+)?-width|border(?:-(?:top|bottom)-(?:left|right)|-(?:start|end)-(?:start|end))?-radius|font-size|letter-spacing|outline-width|outline-offset)$/;
+const PIXELS = /^(?:(?:min-|max-)?(?:width|height)|top|right|bottom|left|(?:margin|padding)(?:-.+)?|(?:row-|column-)?gap|border(?:-.+)?-width|border(?:-(?:top|bottom)-(?:left|right)|-(?:start|end)-(?:start|end))?-radius|font-size|letter-spacing|outline-(?:width|offset))$/;
 
 export interface Point { readonly _coordinates: readonly number[]; readonly _unit: string }
 export function point(key: string, input: MotionScalar, reference?: Point): Point {
   if (isTransform(key) || key === 'opacity') return { _coordinates: [number(input, key)], _unit: '' };
   const ast = tryParseValue(input);
-  if (!ast || ast.kind === 'var') failMotion(`${key}: неподдерживаемый CSS ${input}`);
-  if (ast.kind === 'unit') return { _coordinates: [ast.value], _unit: typeof input === 'number' && PIXELS.test(key) ? 'px' : ast.unit };
-  if (ast.kind === 'relative') {
-    if (!reference || reference._coordinates.length !== 1 || ast.unit && ast.unit !== reference._unit)
-      failMotion(`${key}: разные единицы (${input})`);
+  if (ast?.kind === 'unit') return { _coordinates: [ast.value], _unit: typeof input === 'number' && PIXELS.test(key) ? 'px' : ast.unit };
+  if (ast?.kind === 'color') return { _coordinates: [ast.r * ast.r, ast.g * ast.g, ast.b * ast.b, ast.a], _unit: 'color' };
+  if (ast?.kind === 'relative' && reference?._coordinates.length === 1 && (!ast.unit || ast.unit === reference._unit))
     return { _coordinates: [reference._coordinates[0]! + (ast.op === '+' ? ast.amount : -ast.amount)], _unit: reference._unit };
-  }
-  return { _coordinates: [ast.r * ast.r, ast.g * ast.g, ast.b * ast.b, ast.a], _unit: 'color' };
+  failMotion(`${key}: не подходит ${input}`);
 }
 function colorChannel(value: number): number { return Math.sqrt(Math.max(0, Math.min(65025, value))); }
 

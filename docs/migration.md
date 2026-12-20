@@ -62,7 +62,7 @@ animate('.card', { x: 100 }, { duration: 300 })
 | `new MotionValue(0)` для одного числа | `value(0)` или `scope(root).value(0)` |
 | `@labpics/motion/nano` с прямым доступом к `Animation[]` | `@labpics/motion/native` |
 | `createBottomSheet` | `snap` для двух позиций или [панель с несколькими остановками](recipes.md#панель-с-несколькими-остановками) |
-| `createCarousel` | [Карусель с поддержкой RTL](recipes.md#карусель-с-поддержкои-rtl) |
+| `createCarousel` | [Карусель для LTR и RTL](recipes.md#карусель-для-ltr-и-rtl) |
 | `createDragDismiss` | `createPan` для жеста и [presence](presence.md) для удаления |
 | `createPullToRefresh` | `createCompositorFollow` для движения. Порог и запрос обновления задаёт компонент |
 

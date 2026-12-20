@@ -128,7 +128,7 @@ export interface PropertyInput { readonly _key: string; readonly _values: readon
 export function properties(input: MotionProperties): PropertyInput[] {
   const source = record(input, 'properties');
   const keys = Object.keys(source);
-  if (keys.length > MAX_CHANNELS) failMotion('Лимит значений');
+  if (keys.length > MAX_CHANNELS) failMotion('Лимит свойств');
   const result: PropertyInput[] = [], declared = new Set<string>();
   let count = 0;
   for (const key of keys) {

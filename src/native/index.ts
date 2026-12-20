@@ -53,9 +53,8 @@ export function animate(
   const source = typeof target === 'string'
     ? document.querySelectorAll(target)
     : 'animate' in target ? [target] : target;
-  const { scale, rotate, ...frame } = props;
-  if (scale != null) frame.scale = scale;
-  if (rotate != null) frame.rotate = `${rotate}deg`;
+  const frame: Record<string, string | number | undefined> = { ...props };
+  if (frame.rotate != null) frame.rotate += 'deg';
 
   let { duration, ease: easing = 'ease' } = options;
   if (duration == null) [duration, easing] = springLinear(options.spring);

@@ -136,7 +136,12 @@ test('reveal never writes over a change made by the application during the entra
       const ok = () => cards.every(c => c.style.opacity === '0.4' && c.style.translate === '26px');
       const during = ok();
       if (count === 63) run.dispose();
-      return [during, (await run.finished).status, ok()];
+      const { status } = await run.finished;
+      const visible = cards.every(card => {
+        const css = getComputedStyle(card);
+        return css.opacity === '0.4' && css.translate === '26px' && !card.getAnimations().length;
+      });
+      return [during, status, ok() && visible];
     }));
   });
   expect(cases).toEqual([[true, 'stopped', true], [true, 'finished', true]]);

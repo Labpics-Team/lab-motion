@@ -55,6 +55,7 @@ export interface SpringResult {
  *
  * Требование: t_settle ≤ MAX_FRAMES·FIXED_DT_S (≈33.3 с). Ноль коробочных
  * констант: бюджет выведен из уже существующих порогов контура кадра.
+ * Отдельная функция позволяет сборщику удалить расчёт с начальной скоростью.
  */
 export function settleTimeAtRestUpperBound(p: SpringParams): number {
   const omega0 = Math.sqrt(p.stiffness / p.mass);
@@ -189,6 +190,7 @@ export function validateSpringForFrameLoop(p: SpringParams): void {
   if (!Number.isFinite(p.damping) || p.damping < 0) {
     throw new MotionParamError('LM090');
   }
+  // SETTLE_BUDGET_S из ADR 0002. Не вычисляем его при импорте модуля.
   if (!(settleTimeAtRestUpperBound(p) <= MAX_FRAMES * FIXED_DT_S)) {
     throw new MotionParamError('LM091');
   }

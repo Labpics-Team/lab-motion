@@ -36,10 +36,11 @@ export function targets(input: MotionTarget, root?: ParentNode): Element[] {
   const selected = typeof input === 'string'
     ? (root ?? globalThis.document)?.querySelectorAll(input)
     : input;
-  if (!selected || typeof selected !== 'object') failMotion('Нужен DOM-элемент или список');
-  const result = new Set<Element>();
-  if ('style' in selected) result.add(selected as Element);
+  if (!selected || typeof selected !== 'object') failMotion('Нужен элемент или список');
+  let nodes: Element[];
+  if ('style' in selected) nodes = [selected as Element];
   else {
+    const result = new Set<Element>();
     if (Symbol.iterator in selected) {
       let count = 0;
       for (const item of selected as Iterable<Element>) {
@@ -51,13 +52,14 @@ export function targets(input: MotionTarget, root?: ParentNode): Element[] {
       if (!Number.isSafeInteger(length) || length < 0 || length > MAX_CHANNELS) failMotion('Неверный список');
       for (let i = 0; i < length; i++) result.add(list[i]!);
     }
+    nodes = [...result];
   }
-  for (const element of result) {
+  for (const element of nodes) {
     const style = (element as HTMLElement)?.style;
     if (typeof style?.getPropertyValue !== 'function' || typeof style.setProperty !== 'function')
-      failMotion('У цели нет CSS style');
+      failMotion('Нужен элемент с CSS style');
   }
-  return [...result];
+  return nodes;
 }
 function initialTransforms(style: CSSStyleDeclaration): Record<string, number> {
   const values = { ...TRANSFORMS };

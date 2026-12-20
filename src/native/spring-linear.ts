@@ -28,7 +28,7 @@ export function springLinear({
 }: Partial<NativeSpring> = {}): Curve {
   if (!(k > 0 && c > 0 && m > 0)
     || !Number.isFinite(k) || !Number.isFinite(c) || !Number.isFinite(m)) {
-    throw new RangeError('spring is not representable');
+    throw RangeError('spring parameters must be finite and positive');
   }
   const w = Math.sqrt(k / m);
   // Сначала нормализуем ОДУ по mass: `2*m` само переполняется при конечных
@@ -76,7 +76,7 @@ export function springLinear({
   const count = Math.ceil(duration * w / Math.sqrt(8 * epsilon));
   // Тот же физический потолок, что у полного compositor-компилятора: выше
   // синхронной CSS-строки живой solver дешевле и не блокирует event loop.
-  if (!(count <= BASE_GRID_MAX)) throw new RangeError('spring is not representable');
+  if (!(count <= BASE_GRID_MAX)) throw RangeError('spring is not representable');
   const points = [0];
   for (let index = 1; index < count; index++) {
     points[index] = Math.round((1 - remaining(duration * index / count)) * 1e4) / 1e4;

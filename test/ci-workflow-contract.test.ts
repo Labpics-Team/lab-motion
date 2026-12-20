@@ -604,12 +604,23 @@ function assertNativeGraph(files: Map<string, string>) {
     before(compare, baselineGuard, checkout);
   }
   for (const item of compare.steps!) expect(item['continue-on-error']).toBeUndefined();
-  runtime(compare, runStep(compare, /pnpm --dir candidate build/), '24.19.0');
+  const buildPair = runStep(compare, /^pnpm --dir candidate build$/m);
+  runtime(compare, buildPair, '24.19.0');
   for (const script of ['consumer-size', 'easing-pair']) {
-    const run = runStep(compare, new RegExp('node candidate/bench/' + script + '\\.mjs baseline candidate '));
+    const run = runStep(compare, new RegExp('^node candidate/bench/' + script + '\\.mjs baseline candidate ', 'm'));
     admitted(compare, run);
-    before(compare, runStep(compare, /pnpm --dir candidate build/), run);
+    before(compare, buildPair, run);
   }
+  const limits = runStep(compare, /^node candidate\/scripts\/size-gate\.mjs /m);
+  before(compare, buildPair, limits);
+  expect(buildPair.id).toBe('build');
+  expect(limits.if).toBe("${{ !cancelled() && steps.build.outcome == 'success' }}");
+  expect(limits.shell).toBe('bash');
+  expect(limits.run).toMatch(/^set -euo pipefail$/m);
+  for (const dir of ['baseline', 'candidate']) {
+    expect(limits.run).toMatch(new RegExp(`^node ${dir}/scripts/size-gate\\.mjs .*\\|\\| motion_size_status=1$`, 'm'));
+  }
+  expect(limits.run?.trim().endsWith('exit "$motion_size_status"')).toBe(true);
   for (const [name, workflow] of workflows) {
     for (const [jobId, job] of Object.entries(workflow.jobs)) {
       const exports = (job.steps ?? []).filter(item => item.uses?.startsWith('actions/upload-artifact@'));

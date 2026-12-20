@@ -390,8 +390,7 @@ type HostOwner = CompositorAnimation | (() => void) | null | undefined;
  * ПУТЬ ВЫБИРАЕТСЯ ОДИН РАЗ в конструкторе (resolveCompositorTier, detect.ts) —
  * fallback-матрица из 5 тиров; фактический тир виден как `.tier` (телеметрия),
  * `.mode` ('compositor' | 'fallback') сохранён для обратной совместимости.
- * Полная таблица «тир → поведение → что теряем» — docs/compositor.md
- * «Fallback-матрица».
+ * См. «Как браузер выполняет движение» в docs/compositor.md.
  *
  * ГРАНИЦЫ (red-team 2026-07-08): НЕ вызывать retarget() каждый кадр
  * (gesture-follow) — это АНТИПАТТЕРН (cancel+re-emit на кадр). Follow-фаза жестов
