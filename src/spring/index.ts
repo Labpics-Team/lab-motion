@@ -326,31 +326,18 @@ export const springPresets: Readonly<Record<
   molasses: Object.freeze({ mass: 1, stiffness: 280, damping: 120 }),
 });
 
-// ─── springAsEasing ──────────────────────────────────────────────────────────
-
 /**
- * Пружина как easing-функция t∈[0,1] → value (форма OVERSHOOTING при ζ<1).
- * Шкала: t=1 соответствует времени оседания параметров (огибающая до 1%).
- * Эндпоинты точны: e(0)=0, e(1)=1; вход клампится, NaN→0 (дисциплина NE2/NE1).
- *
- * Требует ОСЕДАЮЩУЮ пружину (ζ > 0): у незатухающей шкала времени не
- * существует и e(1)=1 недостижимо — MotionParamError LM169. Медленные
- * оседающие пружины валидны: функция чистая, шкала нормирована.
+ * Нормирует время пружины на [0, 1]. При t = 1 положение равно цели,
+ * скорость равна нулю. Незатухающую пружину завершить так нельзя.
  */
 export function springAsEasing(params: SpringParams): (t: number) => number {
+  validateSpringPhysics(params);
   const omega0 = Math.sqrt(params.stiffness / params.mass);
   const zeta = params.damping / params.mass / (2 * omega0);
-  // Канонический приоритет ошибок: LM088 → LM089 → LM090 → LM169 (#218):
-  // полевые коды отдаёт физический валидатор; бюджетного LM091 здесь нет —
-  // медленная пружина валидна, шкала нормирована горизонтом. Незатухающая
-  // (damping=0) не имеет горизонта — контракт easing, LM169 явной проверкой.
-  validateSpringPhysics(params);
-  if (params.damping === 0) throw new MotionParamError('LM169');
+  if (!(zeta > 0 && zeta < Infinity)) throw new MotionParamError('LM169');
 
   const horizon = easingHorizon(zeta);
   const settle = horizon / omega0;
-  // Сэмплер хойстит инварианты один раз: на вызов не остаётся ни валидации,
-  // ни расчёта горизонта, ни аллокации объекта.
   const sample = makeSpringValueSampler(params, 0);
   const gap = 1 - sample(settle);
   const slopeAtEnd = horizon * shape(zeta, horizon).vel;
