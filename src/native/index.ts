@@ -61,7 +61,7 @@ export function animate(
   if (duration == null) [duration, easing] = springLinear(options.spring);
   const reduced = options.reducedMotion
     ?? globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  let template: KeyframeEffect;
+  let template: KeyframeEffect | undefined;
   const animations = Array.from(source, (element, index) => {
     const timing: KeyframeAnimationOptions = {
       duration: reduced ? 0 : duration,
@@ -70,15 +70,15 @@ export function animate(
       fill: 'both',
     };
     // У чужого документа своя шкала времени. Для одиночной цели копия не нужна.
-    if (element === target || !element.ownerDocument || element.ownerDocument !== document) {
+    if (element === target || element.ownerDocument?.defaultView !== globalThis) {
       return element.animate(frame, timing);
     }
     // Браузер разбирает linear() один раз. Шаблон недоступен даже генератору
     // целей, который меняет уже запущенные эффекты между yield.
     template ??= new KeyframeEffect(null, frame, timing);
     const effect = new KeyframeEffect(template);
+    effect.updateTiming({ delay: timing.delay });
     effect.target = element;
-    if (options.stagger) effect.updateTiming({ delay: timing.delay });
     const animation = new Animation(effect);
     animation.play();
     return animation;

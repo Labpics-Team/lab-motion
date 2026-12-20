@@ -12,15 +12,16 @@ test('collection effects keep their own timing, starting style and document', as
       return element;
     });
 
+    const options = { duration: 200, ease: 'linear', delay: 10 };
     function* targets() {
       yield elements[0]!;
       elements[0]!.getAnimations()[0]!.effect!.updateTiming({ duration: 400 });
+      options.delay = 15;
       yield elements[1]!;
+      options.delay = 20;
       yield elements[2]!;
     }
-    const controls = animate(targets(), { opacity: 1 }, {
-      duration: 200, ease: 'linear', delay: 10, stagger: 5,
-    });
+    const controls = animate(targets(), { opacity: 1 }, options);
     const observations = elements.map((element, index) => {
       const animation = controls[index]!;
       animation.pause();
