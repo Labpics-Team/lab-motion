@@ -23,7 +23,13 @@ export interface PointerBinding extends Disposable {
   cancel(): void;
 }
 
-const installed = /* @__PURE__ */ new WeakMap<HTMLElement, AbortController>();
+const installed = /* @__PURE__ */ new WeakMap<EventTarget, AbortController>();
+
+// Клик по картинке принадлежит её кнопке. У вложенной кнопки своя привязка.
+export function clickHandle(event: MouseEvent): EventTarget | undefined {
+  return event.composedPath().find(installed.has, installed);
+}
+
 const taken = /* @__PURE__ */ new WeakSet<PointerEvent>();
 
 export function remember(style: CSSStyleDeclaration, key: string): () => void {

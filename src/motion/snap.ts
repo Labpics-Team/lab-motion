@@ -1,4 +1,4 @@
-import { bindPointer, remember, type PointerPoint } from './pointer.js';
+import { bindPointer, clickHandle, remember, type PointerPoint } from './pointer.js';
 import { failMotion, number } from './model.js';
 import { settle, SETTLE_MS } from './settle.js';
 import type { Disposable } from './types.js';
@@ -26,18 +26,17 @@ export interface Snap extends Disposable {
 const VELOCITY_RATE = 25; // Отклик за 40 мс
 
 interface Grip {
-  _start: number;
-  _cross: number;
+  _start: PointerPoint;
   _progress: Locate;
   _coordinate: number;
-  _moved: boolean;
   _velocity: number;
   _peak: number;
   _time: number;
 }
 
-function frames([, pose]: SnapLayer): Keyframe[] {
+function frames([target, pose]: SnapLayer): Keyframe[] {
   const { x, y, scale, opacity } = pose;
+  if (!target || !('style' in target) || (!x && !y && !scale && !opacity)) failMotion('snap: [el,{y:[0,1]}]');
   return [0, 1].map(i => {
     const frame: Keyframe = {};
     if (x || y) frame.translate = `${x ? number(x[i], 'x') : 0}px ${y ? number(y[i], 'y') : 0}px`;
@@ -46,7 +45,6 @@ function frames([, pose]: SnapLayer): Keyframe[] {
       frame.opacity = number(opacity[i], 'opacity', 0);
       if (frame.opacity > 1) failMotion('opacity: 0…1');
     }
-    if (!Object.keys(frame).length) failMotion('snap: x, y, scale, opacity');
     return frame;
   });
 }
@@ -65,23 +63,27 @@ function travel(origin: number, span: number, invert?: (t: number) => number): L
 export function snap(
   handle: HTMLElement,
   layers: readonly SnapLayer[],
-  { axis, initial = 0, distance, onChange }: SnapOptions = {},
+  { axis: requested, initial = 0, distance, onChange }: SnapOptions = {},
 ): Snap {
   const first = layers[0]?.[1];
-  axis ??= first?.x && !first.y ? 'x' : 'y';
+  const axis = requested ?? (first?.x && !first.y ? 'x' : 'y');
   if (!layers.length || (axis !== 'x' && axis !== 'y') || (initial !== 0 && initial !== 1)
     || (distance !== undefined && !number(distance, 'distance'))) failMotion('snap: layers, axis, initial, distance');
   const horizontal = axis === 'x';
-  const client = axis;
   const cross = horizontal ? 'y' : 'x';
   const edge = horizontal ? 'left' : 'top';
   const size = horizontal ? 'width' : 'height';
-  const poses = layers.map(frames);
+  const parts = layers.map(layer => {
+    const target = layer[0] as HTMLElement, pose = frames(layer);
+    const effect = new KeyframeEffect(target, pose, { duration: SETTLE_MS, fill: 'both' });
+    return { _target: target, _pose: pose, _animation: new Animation(effect, handle.ownerDocument.timeline) };
+  });
+  const clock = parts[0]!._animation;
   // Сначала проверяем новую раскладку, затем возвращаем исходный CSS до его снимка.
   const input = bindPointer(handle, {
     axis, pointerDown: down, pointerMove: move, pointerUp: up,
     pointerCancel(_, event) {
-      if (grip) go(event?.type === 'pointermove' && grip._moved ? (position() >= .5 ? 1 : 0) : goal, 0);
+      if (grip) go(event?.type === 'pointermove' && dragAxis === axis ? (position() >= .5 ? 1 : 0) : goal, 0);
     },
     stop() {
       grip = undefined;
@@ -90,15 +92,9 @@ export function snap(
     },
   });
   const { signal, dispose } = input;
-  const restore: Array<() => void> = [];
-  const parts = layers.map(([target], i) => {
-    const style = (target as HTMLElement).style, pose = poses[i]!;
-    for (const key of Object.keys(pose[0]!)) restore.push(remember(style, key));
-    const effect = new KeyframeEffect(target, pose, { duration: SETTLE_MS, fill: 'both' });
-    return { _target: target, _style: style, _pose: pose, _animation: new Animation(effect, handle.ownerDocument.timeline) };
-  });
-  const clock = parts[0]!._animation;
-  let goal = initial, dragged = false;
+  const restore = parts.flatMap(part => Object.keys(part._pose[0]!).map(key => remember(part._target.style, key)));
+  let goal = initial;
+  let dragAxis: 'x' | 'y' | undefined;
   let grip: Grip | undefined;
   let flight: ReturnType<typeof settle> | undefined;
   const position = (): number => clock.effect!.getComputedTiming().progress ?? goal;
@@ -106,7 +102,7 @@ export function snap(
     for (const part of parts) {
       part._animation.cancel();
       if (stop !== undefined) {
-        Object.assign(part._style, part._pose[stop]);
+        Object.assign(part._target.style, part._pose[stop]);
         if (flight) part._animation.effect!.updateTiming({ easing: 'linear' });
       }
     }
@@ -198,8 +194,8 @@ export function snap(
     return travel(start - p * span, span);
   }
   function down(point: PointerPoint): void {
-    dragged = false;
-    const from = position(), start = point[client];
+    dragAxis = undefined;
+    const from = position(), start = point[axis];
     if (flight) {
       for (const { _animation: animation } of parts) {
         animation.pause();
@@ -209,24 +205,24 @@ export function snap(
     }
     seek(from);
     grip = {
-      _start: start, _cross: point[cross], _coordinate: start,
+      _start: point, _coordinate: start,
       _progress: path(point.event.target as Element, start, from),
-      _moved: false, _velocity: 0, _time: point.t, _peak: from,
+      _velocity: 0, _time: point.t, _peak: from,
     };
   }
   function move(point: PointerPoint): void {
     if (!grip) return;
-    const delta = point[client] - grip._start;
-    if (!grip._moved && Math.abs(delta) < 4) {
-      if (Math.abs(point[cross] - grip._cross) >= 4) dragged = true;
+    const delta = point[axis] - grip._start[axis];
+    if (dragAxis !== axis && Math.abs(delta) < 4) {
+      if (Math.abs(point[cross] - grip._start[cross]) >= 4) dragAxis = cross;
       return;
     }
-    dragged = grip._moved = true;
-    const p = grip._progress(point[client]);
+    dragAxis = axis;
+    const p = grip._progress(point[axis]);
     seek(p);
     const step = p - grip._peak;
     if (step * grip._velocity < 0) {
-      if (Math.abs(point[client] - grip._coordinate) < 4) return;
+      if (Math.abs(point[axis] - grip._coordinate) < 4) return;
       grip._velocity = 0;
     }
     // Интегрируем скорость между соседними точками. При совпадении времён
@@ -236,11 +232,11 @@ export function snap(
     grip._velocity = grip._velocity * keep + step * (dt > 0 ? (1 - keep) / dt : VELOCITY_RATE);
     grip._peak = p;
     grip._time = point.t;
-    grip._coordinate = point[client];
+    grip._coordinate = point[axis];
   }
   function up(point: PointerPoint): void {
     if (!grip) return;
-    if (!grip._moved) return go(dragged ? goal : goal ? 0 : 1, 0);
+    if (dragAxis !== axis) return go(dragAxis ? goal : goal ? 0 : 1, 0);
     const v = grip._velocity * Math.exp(-VELOCITY_RATE * (point.t - grip._time));
     go(position() + v * .18 >= .5 ? 1 : 0, v);
   }
@@ -250,8 +246,9 @@ export function snap(
     if (flight && (clock.playState === 'finished' || clock.playState === 'idle')) rest(goal);
   };
   handle.addEventListener('click', event => {
+    if (clickHandle(event) !== handle) return;
     if (!event.detail) go(goal ? 0 : 1);
-    else if (dragged) {
+    else if (dragAxis) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }

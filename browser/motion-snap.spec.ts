@@ -204,6 +204,8 @@ test('remounting the same handle transfers the gesture and restores the original
     before.to(1);
     let rejected = false;
     try { snap(el, [[el, { x: [0, NaN] }]]); } catch { rejected = true; }
+    let missing = false;
+    try { snap(el, [[document.querySelector('.missing')!, { x: [0, 100] }]]); } catch { missing = true; }
     const retained = getComputedStyle(el).translate;
     const next = snap(el, [[el, { x: [0, 100] }]]);
     el.click();
@@ -212,9 +214,9 @@ test('remounting the same handle transfers the gesture and restores the original
     const current = getComputedStyle(el).translate;
     next.dispose();
     el.click();
-    return { retained, current, rejected, restored: el.style.cssText === original };
+    return { retained, current, rejected, missing, restored: el.style.cssText === original };
   });
-  expect(state).toEqual({ retained: '40px', current: '100px', rejected: true, restored: true });
+  expect(state).toEqual({ retained: '40px', current: '100px', rejected: true, missing: true, restored: true });
 });
 
 test('cancelling the leading effect settles every layer and leaves the next gesture usable', async ({ page }) => {
@@ -316,4 +318,30 @@ test('multiple changing scales keep the grabbed point under the finger without r
     expect(trace.reads).toBe(0);
     expect(trace.error).toBeLessThan(.1);
   }
+});
+
+test('a nested button keeps its keyboard and click after dragging the parent', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setContent('<section style="width:330px;height:300px"><button>Card</button></section>');
+  await page.evaluate(async () => {
+    const { snap } = await import('/dist/motion/index.js');
+    const card = document.querySelector('button')!, panel = document.querySelector('section')!;
+    snap(panel, [[panel, { y: [0, 100] }]], { onChange: () => { panel.dataset.moved = 'yes'; } });
+    snap(card, [[card, { x: [0, 130] }]], { onChange: stop => { card.dataset.stop = String(stop); } });
+    card.addEventListener('click', () => { card.textContent += '.'; });
+  });
+  const button = page.locator('button');
+  await button.press('Enter');
+  await expect(button).toHaveAttribute('data-stop', '1');
+  await button.press('Space');
+  await expect(button).toHaveAttribute('data-stop', '0');
+  expect(await page.locator('section').getAttribute('data-moved')).toBeNull();
+  await page.mouse.move(299, 88);
+  await page.mouse.down();
+  await page.mouse.move(299, 198);
+  await page.mouse.up();
+  await expect(page.locator('section')).toHaveAttribute('data-moved', 'yes');
+  await button.click();
+  await expect(button).toHaveText('Card...');
+  await expect(button).toHaveAttribute('data-stop', '1');
 });
