@@ -1,3 +1,4 @@
+import type { MotionScope, Playback } from '../src/motion/index.js';
 import { expect, test } from './fixtures/harness';
 
 for (const spring of [false, true]) test(`единый animate: геометрия и исходная шкала (spring=${spring})`, async ({ page }) => {
@@ -113,6 +114,132 @@ for (const reduce of [false, true]) test(`компонент: список, со
   }, reduce);
   expect(result.initial).toBe(reduce ? 0 : 40); expect(result.calls).toBe(1); expect(result.effects).toBe(0);
   expect(result.disposed).toBe(true); expect(result.outcome).toEqual({ status: 'stopped' });
+});
+
+test('Packed scope keeps a resizing card interactive when retargeted', async ({ page }) => {
+  type RootCardWindow = Window & {
+    __rootCard: {
+      area: MotionScope;
+      root: HTMLElement;
+      card: HTMLElement;
+      media: HTMLElement;
+      input: HTMLInputElement;
+      opening: [Playback, Playback];
+      current?: [Playback, Playback];
+      closing?: Playback;
+      bounds(): number[][];
+      clicks(): number;
+    };
+  };
+
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'));
+  await page.evaluate(async () => {
+    const { scope } = await import('/browser/.artifacts/motion-root.js');
+    document.body.innerHTML = `
+      <div id="root" style="position:relative;width:720px;height:640px">
+        <article id="card" style="position:absolute;left:0;top:50px;width:120px;height:80px">
+          <div id="media" style="position:absolute;left:12px;top:12px;width:48px;height:48px"></div>
+          <button id="action" style="position:absolute;left:0;bottom:0;width:48px">Action</button>
+          <input id="title" value="alpha beta" style="position:absolute;left:54px;bottom:0;width:60px;box-sizing:border-box">
+        </article>
+      </div>`;
+    const root = document.querySelector<HTMLElement>('#root')!;
+    const card = document.querySelector<HTMLElement>('#card')!;
+    const media = document.querySelector<HTMLElement>('#media')!;
+    const input = document.querySelector<HTMLInputElement>('#title')!;
+    const area = scope(root, { spring: { mass: 1, stiffness: 170, damping: 26 } });
+    let count = 0;
+    area.on('#action', 'click', () => { count++; });
+    (window as unknown as RootCardWindow).__rootCard = {
+      area, root, card, media, input, clicks: () => count,
+      opening: [
+        area.animate(card, { left: 40, top: 30, width: 360, height: 300 }),
+        area.animate(media, { left: 40, top: 60, width: 200, height: 120 }),
+      ],
+      bounds() {
+        const origin = root.getBoundingClientRect();
+        return [card, media].map(node => {
+          const box = node.getBoundingClientRect();
+          return [box.x - origin.x, box.y - origin.y, box.width, box.height];
+        });
+      },
+    };
+  });
+
+  await page.clock.runFor(64);
+  const retarget = await page.evaluate(() => {
+    const card = (window as unknown as RootCardWindow).__rootCard;
+    card.input.focus();
+    card.input.setSelectionRange(6, 10);
+    const before = card.bounds();
+    card.current = [
+      card.area.animate(card.card, { left: 20, top: 50, width: 420, height: 360 }),
+      card.area.animate(card.media, { left: 44, top: 80, width: 260, height: 160 }),
+    ];
+    return { before, after: card.bounds() };
+  });
+  for (const [index, from, to] of [[0, 120, 360], [1, 48, 200]] as const) {
+    const before = retarget.before[index]!;
+    expect(before[2]!, `live width of box ${index}`).toBeGreaterThan(from);
+    expect(before[2]!, `width of box ${index} must not snap`).toBeLessThan(to);
+    for (const [axis, previous] of before.entries())
+      expect(Math.abs(retarget.after[index]![axis]! - previous)).toBeLessThanOrEqual(0.25);
+  }
+
+  await page.clock.runFor(32);
+  const moving = await page.evaluate(() => {
+    const card = (window as unknown as RootCardWindow).__rootCard;
+    return {
+      bounds: card.bounds(), sameInput: document.querySelector('#title') === card.input,
+      focused: document.activeElement === card.input, selection: [card.input.selectionStart, card.input.selectionEnd],
+    };
+  });
+  expect(moving).toMatchObject({ sameInput: true, focused: true, selection: [6, 10] });
+  for (const index of [0, 1])
+    expect(moving.bounds[index]![2]!).toBeGreaterThan(retarget.after[index]![2]!);
+  await page.keyboard.insertText('世界');
+  await expect(page.locator('#title')).toHaveValue('alpha 世界');
+
+  const action = page.locator('#action');
+  const box = await action.boundingBox();
+  expect(box).not.toBeNull();
+  const point = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, point)).toBe('action');
+  await page.mouse.click(point.x, point.y);
+  await action.focus();
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => (window as unknown as RootCardWindow).__rootCard.clicks())).toBe(2);
+
+  const duration = await page.evaluate(() => Math.max(
+    ...(window as unknown as RootCardWindow).__rootCard.current!.map(control => control.duration),
+  ));
+  await page.clock.runFor(Math.ceil(duration) + 64);
+  const settled = await page.evaluate(async () => {
+    const card = (window as unknown as RootCardWindow).__rootCard;
+    const controls = [...card.opening, ...card.current!];
+    return { bounds: card.bounds(), results: await Promise.all(controls.map(control => control.finished)) };
+  });
+  expect(settled.bounds).toEqual([[20, 50, 420, 360], [64, 130, 260, 160]]);
+  expect(settled.results.map(result => result.status)).toEqual(['stopped', 'stopped', 'finished', 'finished']);
+
+  await page.evaluate(() => {
+    const card = (window as unknown as RootCardWindow).__rootCard;
+    card.closing = card.area.animate(card.card, { width: 120 });
+  });
+  await page.clock.runFor(32);
+  const disposed = await page.evaluate(() => {
+    const card = (window as unknown as RootCardWindow).__rootCard;
+    const wasRunning = card.closing!.state;
+    card.area.dispose();
+    return { wasRunning, state: card.closing!.state, bounds: card.bounds() };
+  });
+  expect(disposed).toMatchObject({ wasRunning: 'running', state: 'stopped' });
+  await page.clock.runFor(64);
+  expect(await page.evaluate(() => {
+    const card = (window as unknown as RootCardWindow).__rootCard;
+    return { bounds: card.bounds(), effects: card.root.getAnimations({ subtree: true }).length };
+  })).toEqual({ bounds: disposed.bounds, effects: 0 });
 });
 
 test('sequence: авторские массивы, относительное положение шагов и контролы', async ({ page }) => {
