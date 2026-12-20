@@ -40,27 +40,16 @@
 .VPNavBarTitle .title { font-weight: 650; letter-spacing: -0.04em; }
 /* The introduction uses the document layout, including its main landmark. */
 .motion-home .VPDoc { padding: 72px 24px 96px; }
-.motion-home .VPDoc:not(.has-sidebar) .container { max-width: 1024px; }
-.motion-home .VPDoc:not(.has-sidebar) .container > .content { width: 100%; padding: 0; max-width: none; }
-.motion-home .VPDoc:not(.has-sidebar) .content-container { max-width: none; }
-.motion-home .vp-doc > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(296px, 30vw, 350px);
-  column-gap: clamp(32px, 7vw, 100px);
-  grid-template-rows: 1fr auto auto auto auto 1fr;
-}
-.motion-home .vp-doc .player { grid-area: 1 / 2 / 7; align-self: center; }
-.motion-home .vp-doc h1 + p + p + p { font-size: 15px; color: var(--vp-c-text-2); margin: 20px 0 auto; }
+.motion-home .VPDoc .container { max-width: 752px; }
+.motion-home .VPDoc .content { padding: 0; }
+.motion-home .VPDoc .content-container { max-width: none; }
 .motion-home .vp-doc h1 {
-  grid-row: 2;
-  word-break: normal;
-  overflow-wrap: normal;
-  font-size: clamp(43px, 5.3vw, 72px);
+  font-size: clamp(42px, 6.2vw, 76px);
   line-height: 1.04;
   letter-spacing: -0.055em;
   text-wrap: balance;
 }
-.motion-home .vp-doc h1 + p { max-width: 490px; margin: 24px 0 0; font-size: 20px; line-height: 1.55; }
+.motion-home .vp-doc h1 + p { max-width: 600px; margin-top: 24px; font-size: 20px; line-height: 1.55; }
 .motion-home .vp-doc h1 + p + p { display: flex; flex-wrap: wrap; gap: 12px; margin: 32px 0 0; }
 .motion-home .vp-doc h1 + p + p a {
   display: inline-flex;
@@ -78,14 +67,6 @@
 .motion-home .vp-doc h1 + p + p a:first-child { background: var(--vp-button-brand-bg); color: #ffffff; }
 .motion-home .vp-doc h1 + p + p a:hover { background: var(--vp-c-divider); }
 .motion-home .vp-doc h1 + p + p a:first-child:hover { background: var(--vp-button-brand-hover-bg); }
-@media (max-width: 760px) {
-  .motion-home .vp-doc > div { display: block; max-width: 480px; margin: auto; }
-  .motion-home .vp-doc .player { margin: 28px auto 0; max-width: clamp(245px, 33svh, 320px); }
-  .motion-home .vp-doc h1 { font-size: clamp(34px, 9.5vw, 46px); }
-  .motion-home .vp-doc h1 + p + p { margin-top: 20px; }
-  .motion-home .vp-doc h1 + p + p + p { margin-top: 13px; font-size: 14px; }
-  .motion-home .vp-doc h1 + p + p a { padding-inline: 14px; }
-}
 .vp-doc { font-size: 16px; line-height: 1.75; }
 .vp-doc h1 { letter-spacing: -0.04em; line-height: 1.2; }
 .vp-doc h2 { letter-spacing: -0.025em; }
