@@ -83,17 +83,7 @@ const springs = [
 ];
 
 describe('единственная материализация сопряжённых кривых после допуска', () => {
-  it('общая граница не создаёт вторую копию данных Q/A', () => {
-    const a = tryCompileSurfaceArtifact(springs[0]!, 240, 360)!;
-    const reciprocal = parseExplicit(a.reciprocalEasing);
-    const blend = parseExplicit(a.blendEasing);
-    expect(reciprocal.length / 2).toBe(33);
-    expect(blend.length / 2).toBe(33);
-    expect(reciprocal).toEqual(uniqueKnots(reciprocal));
-    expect(blend.filter((_, i) => i % 2 === 0)).toEqual(reciprocal.filter((_, i) => i % 2 === 0));
-  });
-
-  it('все подразделения и Q/A бит-точны относительно прежней траектории без дублей', () => {
+  it('обе кривые используют одни и те же точки без дублей на стыках', () => {
     let accepted = 0;
     let rejected = 0;
     for (const spring of springs) for (const v0 of [-1, 0, 1]) {
@@ -116,8 +106,7 @@ describe('единственная материализация сопряжён
         expect(actual!.durationMs).toBe(tuple[2]);
         expect(actual!.minWidth).toBe(minW);
         const knots = uniqueKnots(expected);
-        // CSS — фактически исполняемый SSOT. Number serialization нормализует -0,
-        // поэтому old numeric oracle нормализуется тем же наблюдаемым способом.
+        // При сериализации в CSS −0 становится 0.
         expect(parseExplicit(actual!.reciprocalEasing)).toEqual(knots.map((v) => v + 0));
         const blend = knots.map((value, i) => i % 2 === 0 ? value : (() => {
           const x = knots[i - 1]! / 100;
@@ -131,28 +120,23 @@ describe('единственная материализация сопряжён
     expect(accepted).toBeGreaterThan(50);
   });
 
-  it('отложенная проекция сохраняет прежний logical-cap, включая соседей границы', () => {
+  it('по обе стороны лимита точек решение совпадает с прямым расчётом', () => {
     const spring = springs[0]!;
     const tuple = compileSpringExecutionArtifactTupleUnchecked(spring, 0, 1 / 400);
-    let accepted = 0;
-    let rejected = 0;
-    for (const budget of [1, 0.1, 0.009, 0.00883, 0.001, 0.00001, 0.0000001]) {
+    let low = 0, high = 1;
+    for (let i = 0; i < 16; i++) {
+      const budget = (low + high) / 2;
+      if (oldReciprocal(tuple[1], 1, 4096, budget)) high = budget;
+      else low = budget;
+    }
+    expect(low).toBeGreaterThan(0);
+    expect(high).toBeLessThan(1);
+    for (const budget of [1, .1, high, low, .001, .00001, .0000001]) {
       const old = oldReciprocal(tuple[1], 1, 4096, budget);
       const actual = tryCompileSurfaceArtifact(spring, 1, 4096, undefined, budget);
-      if (old === undefined) {
-        expect(actual).toBeUndefined();
-        rejected++;
-      } else {
-        expect(actual).toBeDefined();
-        expect(parseExplicit(actual!.reciprocalEasing)).toEqual(uniqueKnots(old).map((v) => v + 0));
-        accepted++;
-      }
+      if (old === undefined) expect(actual).toBeUndefined();
+      else expect(parseExplicit(actual!.reciprocalEasing)).toEqual(uniqueKnots(old).map(v => v + 0));
     }
-    expect(accepted).toBe(3);
-    expect(rejected).toBe(4);
-    expect(oldReciprocal(tuple[1], 1, 4096, 0.00883)).toBeUndefined();
-    expect(tryCompileSurfaceArtifact(spring, 1, 4096, undefined, 0.00883)).toBeUndefined();
-    expect(tryCompileSurfaceArtifact(spring, 1, 4096, undefined, 0.009)).toBeDefined();
   });
 
   it('execution Q не публикует ширину и не меняется после следующей компиляции', () => {

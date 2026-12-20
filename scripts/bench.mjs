@@ -308,7 +308,7 @@ row('пустой loop/sink baseline', 'итерация', measure((i) => i & 1,
 
 // ── G. compositor: холодная компиляция пружина → linear() (uncached) ──
 // Изолированный кэш ёмкости 1 + чередование двух пружин → КАЖДЫЙ вызов промах
-// (одна вытесняет другую), измеряется реальная стоимость компиляции (сетка+RDP).
+// (одна вытесняет другую), измеряется реальная стоимость компиляции.
 {
   const springsF = [
     { mass: 1, stiffness: 170, damping: 26 },
@@ -316,7 +316,7 @@ row('пустой loop/sink baseline', 'итерация', measure((i) => i & 1,
   ];
   const c = compositor.createSpringLinearCache(1);
   const r = measure((i) => c.compile(springsF[i & 1]).length, { iters: 20000, samples: 7 });
-  row('compositor.compileSpringLinear COLD (сетка+RDP)', 'компиляция', r);
+  row('compositor.compileSpringLinear COLD', 'компиляция', r);
 }
 
 // ── H. compositor: попадание в кэш (zero-alloc hot-path) ──

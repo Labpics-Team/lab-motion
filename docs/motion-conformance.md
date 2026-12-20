@@ -30,6 +30,8 @@ x(t) = target + [(from − target) + (v + 10(from − target))t] exp(−10t)
 | Открыли карточку, потеряли фокус или выделение | `journey-live-view.spec.ts` |
 | Закрыли диалог и сразу передумали | `presence-transition.spec.ts` |
 | Переставили элемент, пока список менялся | `reorder.spec.ts`, `journey-grid.spec.ts` |
+| Отпустили мышь за окном, панель продолжает ехать за курсором | `motion-snap.spec.ts`, `pointer-drag.spec.ts` |
+| Перехватили одну карточку, соседняя поменяла позицию | `motion-native-batch.spec.ts` |
 | Перехватили панель во время движения | `compositor-recipes.spec.ts`, `compositor-follow.spec.ts` |
 
 Чтобы повторить сценарий в одном браузере, укажите имя его файла и движок.

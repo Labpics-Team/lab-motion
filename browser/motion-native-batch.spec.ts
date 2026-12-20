@@ -87,3 +87,24 @@ test('Each target uses its own document timeline and independent keyframes', asy
   expect(result.outcome.status).toBe('finished');
   expect(result.remaining).toBe(0);
 });
+
+test('equal x plans keep each row and can hand off one card independently', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { animate } = await import('/browser/.artifacts/motion-root.js');
+    const cards = [0, 0, 7, 7, 0].map(y => {
+      const card = document.body.appendChild(document.createElement('div'));
+      card.style.transform = `translateY(${y}px)`;
+      return card;
+    });
+    const running = animate(cards, { x: 300 }, { duration: 300, ease: 'linear' });
+    running.seek(100);
+    const next = animate(cards[2]!, { x: 500 });
+    running.stop();
+    next.finish();
+    return cards.map(card => {
+      const pose = new DOMMatrixReadOnly(getComputedStyle(card).transform);
+      return [Math.round(pose.e), pose.f, card.getAnimations().length];
+    });
+  });
+  expect(result).toEqual([[100, 0, 0], [100, 0, 0], [500, 7, 0], [100, 7, 0], [100, 0, 0]]);
+});

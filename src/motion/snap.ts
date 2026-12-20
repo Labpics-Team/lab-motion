@@ -65,9 +65,9 @@ export function snap(
   layers: readonly SnapLayer[],
   { axis: requested, initial = 0, distance, onChange }: SnapOptions = {},
 ): Snap {
-  const first = layers[0]?.[1];
-  const axis = requested ?? (first?.x && !first.y ? 'x' : 'y');
-  if (!layers.length || (axis !== 'x' && axis !== 'y') || (initial !== 0 && initial !== 1)
+  const [first] = layers;
+  const axis = requested ?? (first?.[1].x && !first[1].y ? 'x' : 'y');
+  if (!first || (axis !== 'x' && axis !== 'y') || (initial !== 0 && initial !== 1)
     || (distance !== undefined && !number(distance, 'distance'))) failMotion('snap: layers, axis, initial, distance');
   const horizontal = axis === 'x';
   const cross = horizontal ? 'y' : 'x';

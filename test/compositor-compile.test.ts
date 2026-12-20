@@ -13,7 +13,6 @@ import {
   buildSpringNodes,
   buildSpringNodesWithHorizon,
   baseGridSize,
-  douglasPeuckerVertical,
 } from '../src/compositor/segmenter.js';
 import { spring, settleTimeUpperBound, type SpringParams } from '../src/spring.js';
 import { solveSpring } from '../src/internal/solver.js';
@@ -71,7 +70,7 @@ describe('compositor: compileSpringLinear — форма', () => {
 
 // ─── АДАПТИВНОСТЬ: число узлов выводится, не фиксировано ──────────────────────
 
-describe('compositor: адаптивная выборка (ядро отличия M1)', () => {
+describe('compositor: адаптивная выборка', () => {
   it('bouncy (много осцилляций) даёт БОЛЬШЕ узлов, чем critical при равной толерантности', () => {
     const bouncyNodes = parseLinear(compileSpringLinear(BOUNCY)).length;
     const stiffNodes = parseLinear(compileSpringLinear(STIFF)).length;
@@ -120,81 +119,74 @@ describe('compositor: граница ошибки кусочно-линейно�
     return nodes[nodes.length - 1]!.progress;
   }
 
-  it('УЗЛЫ сегментера: макс. отклонение реконструкции от истинной кривой ≤ tolerance (интерьер)', () => {
-    for (const params of [STIFF, BOUNCY, GENTLE, OVER]) {
-      const tol = 0.002;
-      const [nodes, T] = buildSpringNodesWithHorizon(params, 0, tol);
-      // Интерьер: до предпоследнего узла (хвост форсится в 1 — снап эндпоинта
-      // ≤0.5% исключаем из ТОЧНОЙ границы, проверяется отдельно ниже).
-      const lastInteriorTau = nodes[nodes.length - 2]!.percent / 100;
-      let maxDev = 0;
-      for (let k = 0; k <= 400; k++) {
-        const tau = (k / 400) * lastInteriorTau;
-        const truth = solveSpring(params, tau * T, 0).value;
-        maxDev = Math.max(maxDev, Math.abs(reconstruct(nodes, tau) - truth));
+  it('после округления CSS весь переход укладывается в допуск, включая последнюю хорду', () => {
+    const critical = { mass: 1, stiffness: 1, damping: 2 };
+    for (const [params, tolerance] of [
+      [STIFF, .05 / 300], [BOUNCY, .002], [GENTLE, .002], [OVER, .002], [critical, .000024],
+    ] as const) {
+      for (const v0 of params === critical ? [0] : [-12, 0, 7]) {
+        const nodes = parseLinear(compileSpringLinear(params, { v0, tolerance }));
+        const [, T] = buildSpringNodesWithHorizon(params, v0, tolerance);
+        const first = nodes[1]!;
+        expect(first.progress / (first.percent / 100 * T)).toBeCloseTo(v0, 10);
+        let worst = 0;
+        for (let k = 0; k <= 4096; k++) {
+          const tau = k / 4096, t = T * tau;
+          const truth = params === critical ? 1 - (1 + t) * Math.exp(-t) : solveSpring(params, t, v0).value;
+          worst = Math.max(worst, Math.abs(reconstruct(nodes, tau) - truth));
+        }
+        expect(worst).toBeLessThanOrEqual(tolerance);
       }
-      // Граница RDP: ≤ tolerance на узлах сетки; между узлами базовая сетка
-      // (16 сэмплов/полуволну) добавляет крохотный люфт → ×1.5 запас.
-      expect(maxDev).toBeLessThanOrEqual(tol * 1.5);
     }
   });
 
-  it('эндпоинт-снап хвоста в 1 субпиксельный (истинный p(T) в пределах ~0.5% цели)', () => {
-    for (const params of [STIFF, BOUNCY, GENTLE, OVER]) {
-      const T = settleTimeUpperBound(params);
-      const trueFinal = solveSpring(params, T, 0).value;
-      expect(Math.abs(1 - trueFinal)).toBeLessThan(0.01);
+  it('переезд через весь экран остаётся в пределах 0.05 px на нативной кривой', () => {
+    for (const [params, width] of [[STIFF, 2000], [OVER, 300]] as const) {
+      const tolerance = .05 / width;
+      const nodes = parseLinear(compileSpringLinear(params, { tolerance }));
+      const [, T] = buildSpringNodesWithHorizon(params, 0, tolerance);
+      for (let i = 1; i < nodes.length; i++) {
+        const mid = (nodes[i - 1]!.percent + nodes[i]!.percent) / 200;
+        expect(width * Math.abs(reconstruct(nodes, mid) - spring(params, mid * T).value)).toBeLessThan(.05);
+      }
     }
   });
 
-  it('строка компилятора (округлённая) реконструирует истинную кривую в пределах бюджета+округление', () => {
-    const tol = 0.003;
-    const nodes = parseLinear(compileSpringLinear(BOUNCY, { tolerance: tol }));
-    const [, T] = buildSpringNodesWithHorizon(BOUNCY, 0, tol);
-    let maxDev = 0;
-    for (let k = 0; k <= 500; k++) {
-      const tau = k / 500;
-      const truth = solveSpring(BOUNCY, tau * T, 0).value;
-      maxDev = Math.max(maxDev, Math.abs(reconstruct(nodes, tau) - truth));
+  it('при c = 2mω критическая пружина укладывается в лимит даже у его границы', () => {
+    const mass = .55, stiffness = .033;
+    const damping = 2 * mass * Math.sqrt(stiffness / mass);
+    const params = { mass, stiffness, damping };
+    expect(settleTimeUpperBound(params)).toBeCloseTo(33.11582, 4);
+    expect(() => compileSpringLinear(params)).not.toThrow();
+  });
+
+  it('масштаб единиц не меняет ни длительность, ни точки пружины', () => {
+    for (const [k, c, v0] of [[3, 10, 1], [2, 2, 0], [1, 1, -1]] as const) {
+      const curve = (mass: number) => buildSpringNodesWithHorizon(
+        { mass, stiffness: k * mass, damping: c * mass }, v0, .0025,
+      );
+      expect(curve(Number.MIN_VALUE)).toEqual(curve(1));
+      expect(curve(2 ** 1019)).toEqual(curve(1));
     }
-    // tolerance + округление прогресса (5e-5) + округление % + эндпоинт-снап (≤0.01).
-    expect(maxDev).toBeLessThan(tol + 0.012);
-    // И не вырождено-велика (граница реальна, а не «всё сойдёт»).
-    expect(maxDev).toBeLessThan(0.02);
+  });
+
+  it('к концу затухающего движения шаг растёт, а при развороте сохраняется перелёт', () => {
+    const nodes = buildSpringNodes(BOUNCY, 0, .0025);
+    const gap = (i: number) => nodes[i + 1]!.percent - nodes[i]!.percent;
+    expect(gap(nodes.length - 3)).toBeGreaterThan(gap(2));
+    expect(Math.max(...nodes.map(node => node.progress))).toBeGreaterThan(1.3);
   });
 });
 
-// ─── Сегментер: юнит базовой сетки и RDP ─────────────────────────────────────
+// ─── Сегментер: юнит базовой сетки ─────────────────────────────────────
 
-describe('compositor: сегментер — базовая сетка и RDP', () => {
-  it('baseGridSize растёт при более тугой tolerance (плотность из бонда кривизны)', () => {
+describe('compositor: сегментер — базовая сетка', () => {
+  it('baseGridSize растёт при более тугой tolerance', () => {
     const coarse = baseGridSize(BOUNCY, settleTimeUpperBound(BOUNCY), 0.01);
     const fine = baseGridSize(BOUNCY, settleTimeUpperBound(BOUNCY), 0.0005);
     expect(fine).toBeGreaterThan(coarse); // ∝ 1/√tol
     expect(coarse).toBeGreaterThanOrEqual(32); // пол сетки
     expect(fine).toBeLessThanOrEqual(4096); // потолок
-  });
-
-  it('douglasPeuckerVertical: прямая линия сжимается до двух концов', () => {
-    const xs = [0, 0.25, 0.5, 0.75, 1];
-    const ys = [0, 0.25, 0.5, 0.75, 1]; // идеально линейно
-    expect(douglasPeuckerVertical(xs, ys, 1e-9)).toEqual([0, 4]);
-  });
-
-  it('douglasPeuckerVertical: пик сохраняется, если превышает eps', () => {
-    const xs = [0, 0.5, 1];
-    const ys = [0, 1, 0]; // треугольник — середина отклоняется на 0.5 от хорды y=0
-    // Отклонение середины от хорды y=0 равно ровно 1.0 → при eps<1 сохраняется.
-    expect(douglasPeuckerVertical(xs, ys, 0.1)).toEqual([0, 1, 2]);
-    expect(douglasPeuckerVertical(xs, ys, 0.9)).toEqual([0, 1, 2]);
-    // При eps>1 пик (dev=1.0) отбрасывается.
-    expect(douglasPeuckerVertical(xs, ys, 1.5)).toEqual([0, 2]);
-  });
-
-  it('douglasPeuckerVertical: защищённый tangent-anchor не удаляется RDP', () => {
-    const xs = [0, 0.125, 0.25, 0.5, 1];
-    const ys = [0, 0.125, 0.25, 0.5, 1];
-    expect(douglasPeuckerVertical(xs, ys, 1, 1)).toEqual([0, 1, 4]);
   });
 
   it('buildSpringNodes: первый прогресс 0, последний ровно 1', () => {

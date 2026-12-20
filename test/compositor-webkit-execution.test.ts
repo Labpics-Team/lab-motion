@@ -324,7 +324,7 @@ describe('compositor: WebKit исполняет пружину явными keyf
       targets: calls.map((targetCalls) => recordingTarget(targetCalls)),
     });
     // Общий публичный plan сразу сеет защищённую execution-кривую: дети только
-    // проецируют её в keyframes, сетка/RDP не повторяются.
+    // проецируют её в keyframes, выборка узлов не повторяются.
     expect(work.builds - before).toBe(1);
     // Публичная диагностика caller-owned; мутация после конструктора не должна
     // отравить защищённые узлы общего исполняемого cache.
@@ -341,7 +341,7 @@ describe('compositor: WebKit исполняет пружину явными keyf
       'Mozilla/5.0 AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15',
     );
     // mass·Q_MASS выходит за safe integer, хотя сама критическая пружина
-    // валидна и быстро оседает. Raw exact fallback не должен вернуть N×RDP.
+    // валидна и быстро оседает. Не пересчитываем кривую для каждого элемента.
     const spring = { mass: 1e10, stiffness: 1e12, damping: 2e11 };
     const before = work.builds;
     const group = new CompositorStaggerGroup({

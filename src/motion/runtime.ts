@@ -206,8 +206,15 @@ export class Run implements Playback {
   finish(): void { this._apply('finish'); }
 }
 
-// В одном вызове храним последний образец каждого свойства. Его не получает ни одна цель.
-type NativeBatch = Record<string, { _identity: readonly unknown[]; _template?: KeyframeEffect }>;
+// Образец живёт один вызов. Даже первая цель получает независимый эффект.
+type NativeBatch = Record<string, {
+  _view: Window;
+  _program: Program | undefined;
+  _base: string | undefined;
+  _frames: [Keyframe, Keyframe];
+  _options: KeyframeEffectOptions;
+  _template?: KeyframeEffect;
+}>;
 
 function same(a: readonly unknown[], b: readonly unknown[]): boolean {
   return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
@@ -357,22 +364,31 @@ class Surface {
     if (!canNative) { this._engine._wake(this); return; }
     try {
       this._lock(true);
-      const element = this._element, key = this._key, from = this._text(1), to = this._text(2);
-      const delay = seg._at, duration = seg._end - delay;
-      const frames = [{ [key]: from }, { [key]: to }];
-      const options = { duration, delay, easing: _nativeEase, fill: 'both' } as const;
+      const element = this._element, key = this._key;
       const view = element.ownerDocument?.defaultView;
-      if (batch && view?.KeyframeEffect && view.Animation && element.animate === view.Element.prototype.animate) {
-        const identity = [view, from, to, _nativeEase], last = batch[key];
-        if (last && same(identity, last._identity)) {
-          const copy = new view.KeyframeEffect(last._template ??= new view.KeyframeEffect(null, frames, options));
-          copy.updateTiming({ delay, duration });
-          copy.target = element;
-          this._native = new view.Animation(copy);
-          this._native.play();
-        } else batch[key] = { _identity: identity };
+      const reusable = batch && view?.KeyframeEffect && view.Animation && element.animate === view.Element.prototype.animate;
+      const last = reusable ? batch[key] : undefined;
+      const delay = seg._at, duration = seg._end - delay;
+      // Один план движения по x может встречаться у элементов с разными y.
+      // Сверяем позу до нормализации CSS браузером. Для stagger сравниваем сами кадры.
+      const plan = active.length === 1 ? first._program : undefined;
+      const shared = plan && last?._program === plan && last._base === this._written;
+      const from = shared ? last._frames[0][key] : this._text(1);
+      const to = shared ? last._frames[1][key] : this._text(2);
+      if (view && last && last._view === view && last._options.easing === _nativeEase &&
+        last._frames[0][key] === from && last._frames[1][key] === to) {
+        const copy = new view.KeyframeEffect(last._template ??= new view.KeyframeEffect(null, last._frames, last._options));
+        if (last._options.delay !== delay || last._options.duration !== duration) copy.updateTiming({ delay, duration });
+        copy.target = element;
+        this._native = new view.Animation(copy);
+        this._native.play();
+      } else {
+        const frames: [Keyframe, Keyframe] = [{ [key]: from }, { [key]: to }];
+        const options = { duration, delay, easing: _nativeEase, fill: 'both' } as const;
+        if (reusable) batch[key] = { _view: view, _program: plan, _base: this._written, _frames: frames, _options: options };
+        this._native = element.animate(frames, options);
       }
-      const effect = this._native ??= element.animate(frames, options);
+      const effect = this._native;
       this._written = this._inline();
       this._watch();
       // Новый effect ещё не передан потребителю; сначала скорость, затем точная поза.

@@ -1,39 +1,6 @@
-/**
- * compositor/segmenter.ts — адаптивная выборка узлов пружина → CSS linear().
- *
- * Ядро отличия M1 (см. research «compass_395597 / компилятор перцептивного
- * времени»): генераторы индустрии (Джейк Арчибальд, MDN, Motion) сэмплируют
- * пружину ФИКСИРОВАННЫМ числом равноудалённых точек (~33–100), пере-сэмплируя
- * пологие кривые и недо-сэмплируя жёсткие. Здесь число узлов ВЫВОДИТСЯ из
- * бюджета ошибки: узлы ставятся там, где кривизна прогресса |p″| высока (старт,
- * пики перелёта) и разрежены в экспоненциальном хвосте.
- *
- * Метод — вертикальный Дуглас–Пекер (RDP) поверх плотной аналитической сетки:
- * для функции-графика p(τ) ошибка кусочно-линейной реконструкции в точке τ —
- * это ВЕРТИКАЛЬНОЕ отклонение |p(τ) − lerp(τ)| (не перпендикулярное: нас
- * интересует ошибка значения в данный момент времени, а не геометрия кривой).
- * RDP жадно оставляет точку максимального отклонения, пока каждый сегмент не
- * уложится в eps. Бюджет ошибки делится ПОПОЛАМ: eps RDP = tolerance/2 (ошибка
- * прореживания на узлах сетки), а плотность базовой сетки выводится из бонда
- * кривизны так, что её СОБСТВЕННАЯ кусочно-линейная ошибка ≤ tolerance/2 —
- * суммарно реконструкция ≤ tolerance на всей непрерывной кривой (не только в
- * узлах сетки). Плотность НЕ из числа полуволн: доминирующая кривизна прогресса
- * — на СТАРТЕ (начальное ускорение ~T²ω₀²), а не в осцилляциях (см. baseGridSize).
- *
- * Длительность плана = settleTimeUpperBound (запечатанный канонический закон
- * оседания spring.ts, ≤ бюджета кадра-капа, валидирован бенчами #64) — не новая
- * параллельная константа. Хвостовой узел форсится в ровно 1 (дисциплина
- * эндпоинтов, как springAsEasing): аналитический p(T) в пределах ~0.5% цели,
- * снап к 1 субпиксельный при типичной амплитуде.
- *
- * Всё — на этапе КОМПИЛЯЦИИ (раз на пружину, кэшируется): аллокации сетки/RDP
- * амортизированы; горячий путь (compositor-воспроизведение) не делает работы
- * вовсе, путь попадания в кэш — без аллокаций (см. cache.ts).
- */
-
 import { MotionParamError } from '../errors.js';
 import { CONVERGENCE_THRESHOLD } from '../internal/constants.js';
-import { makeSpringValueSampler } from '../internal/solver.js';
+import { solveSpring } from '../internal/solver.js';
 import {
   settleTimeUpperBound,
   type SpringParams,
@@ -47,33 +14,15 @@ export interface SpringNode {
   readonly percent: number;
 }
 
-// ─── Плотность базовой сетки (из бонда кривизны, не из числа осцилляций) ─────
-//
-// Ошибка реконструкции = (ошибка RDP на узлах сетки) + (кусочно-линейная ошибка
-// САМОЙ базовой сетки МЕЖДУ её узлами). Второе — дискретизация: для C²-функции
-// ≤ (h²/8)·max|d²p/dτ²| на шаге h (ед. τ). ДОМИНИРУЮЩАЯ кривизна прогресса — НЕ в
-// осцилляциях, а на СТАРТЕ: при v0=0 x″(0)=ω₀², в τ-единицах d²p/dτ²|₀ = T²ω₀².
-// (Сетка, размеренная числом полуволн, недо-сэмплирует старт — ровно этот класс
-// дефекта поймал флагманский тест границы ошибки: reconstruction 0.0096 при
-// tol 0.002.)
-//
-// Строгий бонд кривизны следует из энергии затухающего осциллятора:
-// E=(x′²+ω₀²(x−1)²)/2, E′=−2ζω₀x′²≤0. Поэтому при
-// H=hypot(v0,ω₀): |x′|≤H, |x−1|≤H/ω₀, а из ODE
-// |x″|≤(ω₀+c/m)H. В нормализованном времени τ=t/T:
-// M=max|p″(τ)|≤T²(ω₀+c/m)H. Берём N≥√(M/(2tol)). Тогда обычный
-// grid-интервал и half-step tangent ошибаются ≤tol/4, соседний модифицированный
-// интервал — ≤5tol/16. Вместе с RDP eps=tol/2 raw-план занимает ≤13tol/16;
-// CSS-сериализация получает tol/8, а 1/16 остаётся численным запасом.
-/** Пол числа интервалов (гладкие кривые). */
+// N ограничивает стоимость и задаёт первую касательную. Для τ=t/T
+// берём ту же границу ускорения, что и при выборе шага, в точке τ=0.
+// При N ≥ √(M/(2ε)) шаг 1/N даёт ошибку хорды ≤ ε/4.
 const BASE_GRID_FLOOR = 24;
 const BASE_GRID_MIN = 32;
-/** Физический потолок компиляции: выше живой солвер дешевле и честнее. */
 export const BASE_GRID_MAX = 4096;
-/**
- * Любой authoring-допуск резервирует 1/16 под terminal snap. Один effective
- * tolerance обязан давать один artifact независимо от формы authoring-входа.
- */
+
+// Один и тот же горизонт нужен и для оценки длительности, и для исполнения.
+
 function springCompileHorizon(
   params: SpringParams,
   v0: number,
@@ -81,7 +30,7 @@ function springCompileHorizon(
 ): number {
   const settle = settleTimeUpperBound(params, v0);
   const omega2 = params.stiffness / params.mass;
-  const alpha = params.damping / (2 * params.mass);
+  const alpha = params.damping / params.mass / 2;
   const delta = omega2 - alpha * alpha;
   const rate = delta >= 0 ? alpha : omega2 / (alpha + Math.sqrt(-delta));
   return settle + Math.max(0, Math.log(CONVERGENCE_THRESHOLD * 16 / tolerance)) / rate;
@@ -93,18 +42,14 @@ function requiredGridSize(
   tolerance: number,
   v0: number,
 ): number {
-  const omega0 = Math.sqrt(params.stiffness / params.mass);
-  const curvature = settle * settle
-    * (omega0 + params.damping / params.mass)
-    * Math.hypot(v0, omega0);
+  const w = Math.sqrt(params.stiffness / params.mass) * settle;
+  const v = v0 * settle;
+  const curvature = Math.hypot(w * v, w * w - params.damping / params.mass * settle * v);
   const raw = Math.sqrt(curvature / (2 * tolerance));
   return Math.max(BASE_GRID_MIN, Math.ceil(raw) + BASE_GRID_FLOOR);
 }
 
-/**
- * Размер базовой сетки (число ИНТЕРВАЛОВ), выведенный из бонда кривизны так, что
- * дискретизация сетки ≤ tolerance/2 (вторую половину бюджета несёт eps RDP).
- */
+/** Консервативное число интервалов до учёта затухания. */
 export function baseGridSize(
   params: SpringParams,
   settle: number,
@@ -118,11 +63,7 @@ export function baseGridSize(
   return required;
 }
 
-/**
- * Можно ли доказанно скомпилировать скорость в ограниченную compositor-сетку.
- * Чистый O(1)-предикат нужен фасаду ДО supersede: небезопасный подхват сразу
- * остаётся на общем живом frame-loop и не обрывает предыдущего владельца рано.
- */
+/** Проверяем стоимость до передачи движения новой цели. */
 export function fitsSpringCurveBudget(
   params: SpringParams,
   v0: number,
@@ -133,7 +74,6 @@ export function fitsSpringCurveBudget(
   return Number.isSafeInteger(required) && required <= BASE_GRID_MAX;
 }
 
-/** Fail-fast версия того же preflight с каноническим MotionParamError. */
 export function assertSpringCurveBudget(
   params: SpringParams,
   v0: number,
@@ -142,79 +82,6 @@ export function assertSpringCurveBudget(
   baseGridSize(params, springCompileHorizon(params, v0, tolerance), tolerance, v0);
 }
 
-/**
- * Вертикальный Дуглас–Пекер по полилинии. Возвращает отсортированные индексы
- * оставленных точек (включая концы). eps — порог вертикального отклонения.
- * Итеративный (явный стек) — без рекурсивного переполнения на больших сетках.
- *
- * ПРЕДУСЛОВИЕ: xs СТРОГО ВОЗРАСТАЮТ (dx = xs[j]−xs[i] > 0 для всех пар стека).
- * Единственный вызывающий — buildSpringNodes — подаёт возрастающую сетку с
- * защищённой half-step точкой и далее tau=i/N, так что предусловие держится по
- * построению. Прежний per-точечный страж
- * `dx===0?yi:` снят как мёртвая ветка (см. ниже). При нарушении (невозрастающие
- * xs, dx≤0) наклон хорды даст NaN/∞ и результат не определён — контракт узкий
- * намеренно, страж не восстанавливается ради несуществующего вызова.
- * protectedIndex — внутренний индекс обязательного узла; RDP упрощает две
- * половины независимо и потому не может провести хорду сквозь эту точку.
- * @internal — экспорт для тестов, не часть публичного API ./compositor.
- */
-export function douglasPeuckerVertical(
-  xs: readonly number[],
-  ys: readonly number[],
-  eps: number,
-  protectedIndex = -1,
-): number[] {
-  const n = xs.length;
-  if (n <= 2) return n === 2 ? [0, 1] : n === 1 ? [0] : [];
-  return simplifyGrid(xs, ys, eps, protectedIndex > 0 && protectedIndex < n - 1
-    ? [0, protectedIndex] : [0]);
-}
-
-// A frontier contains left boundaries of intervals whose right boundary
-// is either the final grid point or the last emitted endpoint.
-function simplifyGrid(xs: readonly number[], ys: readonly number[], eps: number, stack: number[]): number[] {
-  let j = xs.length - 1;
-  const out = [j];
-  while (stack.length > 0) {
-    const i = stack.pop()!;
-    if (j > i + 1) {
-      const xi = xs[i]!;
-      const yi = ys[i]!;
-      const slope = (ys[j]! - yi) / (xs[j]! - xi);
-      let maxDev = eps;
-      let idx = 0;
-      for (let k = i + 1; k < j; k++) {
-        const lineY = yi + slope * (xs[k]! - xi);
-        const dev = Math.abs(ys[k]! - lineY);
-        if (dev > maxDev) {
-          maxDev = dev;
-          idx = k;
-        }
-      }
-      if (idx) {
-        stack.push(i, idx);
-        continue;
-      }
-    }
-    out.push(i);
-    j = i;
-  }
-  // Только K сохранённых индексов, не N ячеек исходной сетки. reverse
-  // меняет тот же выходной массив без второй аллокации.
-  return out.reverse();
-}
-
-/**
- * Строит минимальный набор узлов linear() для пружины при заданной толерантности.
- *
- * @param params    — физические параметры пружины (валидированы вызывающим).
- * @param v0        — нормализованная начальная скорость (0 для покоя; ≠0 —
- *                    ретаргет с сохранением скорости). Горизонт и сетка
- *                    учитывают v0; если доказанный бюджет превышает физический
- *                    кап, вызывающий обязан выбрать живой путь.
- * @param tolerance — макс. вертикальное отклонение реконструкции (ед. прогресса).
- * @returns массив узлов; percent[0]=0, percent[last]=100, progress[last]=1.
- */
 export function buildSpringNodes(
   params: SpringParams,
   v0: number,
@@ -223,7 +90,6 @@ export function buildSpringNodes(
   return buildSpringNodesWithHorizon(params, v0, tolerance)[0];
 }
 
-/** Nodes и канонический horizon вычисляются одной границей. */
 export function buildSpringNodesWithHorizon(
   params: SpringParams,
   v0: number,
@@ -238,15 +104,11 @@ export function buildSpringNodesWithHorizon(
   return [nodes, settle];
 }
 
-/**
- * Production compile-as-preflight: безопасная кривая сразу строится и готова к
- * кэшированию; over-cap возвращает undefined до сетки/RDP и до смены owner.
- */
+/** При расчёте только длительности узлы не нужны. */
 export function tryBuildSpringNodes(
   params: SpringParams,
   v0: number,
   tolerance: number,
-  // Terminal projection retains the exact accepted horizon, never the nodes.
   terminal?: boolean,
 ): [nodes: Float64Array | undefined, horizon: number] | undefined {
   const settle = springCompileHorizon(params, v0, tolerance);
@@ -258,7 +120,7 @@ export function tryBuildSpringNodes(
   ];
 }
 
-/** Specialized v0=0 nodes + тот же horizon для native artifact. */
+/** Пружина из покоя использует тот же горизонт. */
 export function buildRestingSpringNodesWithHorizon(
   params: SpringParams,
   tolerance: number,
@@ -276,54 +138,37 @@ export function buildRestingSpringNodesWithHorizon(
   ];
 }
 
+// Время нормировано на [0,1]. И скорость, и ускорение пружины решают
+// z″ + c z′ + w² z = 0. Энергия (w z)² + (z′)² убывает со скоростью 2c(z′)².
+// Подставляя z = x′ и z = x″, получаем две границы |x″| на всём остатке пути.
+// На каждом шаге берём более точную. Ошибка хорды ≤ M·h²/8 даёт шаг
+// h = 2√(ε/M). Половина допуска остаётся на концы и округление CSS.
 function buildSpringNodesAtHorizon(
   params: SpringParams,
   v0: number,
   tolerance: number,
-  settle: number,
+  T: number,
   intervals: number,
 ): Float64Array {
-  // Валидный набор params всегда оседает в бюджет (гарантия validateSpringForFrameLoop),
-  // так что settle конечно; на всякий случай — деградация к малой ненулевой шкале.
-  const T = Number.isFinite(settle) && settle > 0 ? settle : 1;
+  const w = Math.sqrt(params.stiffness / params.mass) * T;
+  const c = params.damping / params.mass * T;
 
-  // Half-step tangent anchor выводится из того же energy-bound: при h=1/(2N)
-  // ошибка касательной ≤M·h²/2≤tol/4. На соседней половине exact-хорда
-  // добавляет ≤tol/16, итого ≤5tol/16. Первый slope физически равен v0;
-  // anchor обязан пережить RDP, иначе эта граничная производная исчезнет.
-  const count = intervals + 2;
-  const xs = new Array<number>(count);
-  const ys = new Array<number>(count);
-  // Инварианты пружины (omega0/zeta/omegaD/A/B) петле-инвариантны на всей сетке
-  // (params/v0 фиксированы) → считаем их ОДИН раз фабрикой, а не на каждый узел.
-  // Значение бит-в-бит равно solveSpring(...).value (см. makeSpringValueSampler).
-  const sampleValue = makeSpringValueSampler(params, v0);
-  xs[0] = ys[0] = 0;
-  const tangentTau = 0.5 / intervals;
-  xs[1] = tangentTau;
-  // Считаем через тот же percent→offset, который использует WebKit execution:
-  // после shortest-roundtrip CSS и keyframes делят один физический slope.
-  ys[1] = v0 * ((tangentTau * 100) / 100 * T);
-  for (let i = 1; i <= intervals; i++) {
-    const tau = i / intervals; // ∈ [0, 1]
-    const index = i + 1;
-    xs[index] = tau;
-    // Финитный страж (не-конечное → цель 1, зеркалит motion-value; для валидных
-    // params не срабатывает — покрыто finiteness-fuzz; инвариант «в CSS никогда
-    // не NaN/∞») заинлайнен в цикл — минус кадр вызова на КАЖДЫЙ узел сетки
-    // (доминирующий путь cold-compile). Тот же Number.isFinite(v)?v:1, бит-в-бит.
-    const v = sampleValue(tau * T);
-    ys[index] = Number.isFinite(v) ? v : 1;
+  // Первая хорда передаёт исходную скорость даже при смене направления.
+  // Повторяем перевод процентов в долю времени, который сделает браузер.
+  const anchor = .5 / intervals * 100;
+  const samples = [0, 0, anchor, v0 * (anchor / 100 * T)];
+  const point = { value: 0, velocity: 0 };
+  for (let t = 1 / intervals; t < 1;) {
+    solveSpring(params, t * T, v0, point);
+    samples.push(t * 100, point.value);
+    const v = point.velocity * T;
+    const a = w * w * (1 - point.value) - c * v;
+    const bound = Math.min(Math.hypot(w * v, a), Math.hypot(a, w * v + c / w * a));
+    const step = Math.max(1 / intervals, 2 * Math.sqrt(tolerance / bound));
+    if (step >= 1 - t) break;
+    // Два последних отрезка поровну, чтобы CSS не склеил почти совпавшие точки.
+    t += Math.min(step, (1 - t) / 2);
   }
-
-  // eps = tolerance/2: вторая половина бюджета — под дискретизацию базовой сетки
-  // (baseGridSize её и гарантирует ≤ tol/2) ⇒ суммарная реконструкция ≤ tolerance.
-  const kept = simplifyGrid(xs, ys, tolerance / 2, [0, 1]);
-  const samples = new Float64Array(kept.length * 2);
-  for (let i = 0; i < kept.length; i++) {
-    const k = kept[i]!;
-    samples[i * 2] = xs[k]! * 100;
-    samples[i * 2 + 1] = i === kept.length - 1 ? 1 : ys[k]!;
-  }
-  return samples;
+  samples.push(100, 1);
+  return new Float64Array(samples);
 }
