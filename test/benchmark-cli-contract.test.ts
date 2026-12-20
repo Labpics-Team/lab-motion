@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,11 +17,11 @@ function put(root: string, path: string, text: string) {
 function fixture(directory: string, name: string) {
   const root = join(directory, name);
   mkdirSync(root);
-  for (const path of ['scripts', 'bench/provenance.mjs']) {
-    cpSync(join(repository, path), join(root, path), {
-      recursive: true,
-      filter: source => !source.split(/[\\/]/).some(part => ['node_modules', 'results', 'evidence'].includes(part)),
-    });
+  // The consumer-size CLI needs only these oracle inputs, not the live scripts tree.
+  for (const path of ['scripts/size-gate.mjs', 'scripts/compression-oracle.mjs', 'bench/provenance.mjs']) {
+    const target = join(root, path);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(repository, path), target);
   }
   symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), 'junction');
   // Только чтение существующего HEAD: фикстура не создаёт Git-коммиты.
