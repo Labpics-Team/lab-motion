@@ -23,7 +23,7 @@ function releaseMetadata() {
     name: '@labpics/motion',
     version: VERSION,
     private: false,
-    description: 'Zero-dependency headless motion engine for interruptible UI animation, browser-native playback, and 9 framework bindings.',
+    description: 'Animations for the web.',
     author: 'Labpics',
     keywords: ['animation', 'motion', 'spring', 'physics', 'keyframes', 'timeline', 'flip', 'waapi', 'headless', 'zero-dependency'],
     license: 'MIT',

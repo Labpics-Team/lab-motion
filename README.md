@@ -1,82 +1,71 @@
 # Lab Motion
 
-Анимации для веб-интерфейсов на JavaScript и TypeScript без зависимостей.
+Пружины и жесты для веба. **Меньше 1 КБ gzip** для появления целого списка. Без зависимостей.
 
-Передавайте положение и размер одним вызовом. Если изменилась только
-ширина, элемент продолжит движение к прежней точке без перезапуска.
-Через `await` вы узнаете, завершился переход или его прервали.
+```sh
+pnpm add @labpics/motion
+```
+
+```js
+import { reveal } from '@labpics/motion'
+
+reveal('.card', { stagger: 35 })
+```
+
+Карточки поднимаются на своё место с интервалом 35 мс.
+Конечную позицию и прозрачность задаёт ваш CSS.
+
+В Chromium запуск 12 карточек занял **1,42 мс** — в **3,6 раза быстрее**,
+чем у Motion Mini и Anime.js.
+
+## Поймайте плеер на лету
+
+<p align="center">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/Labpics-Team/lab-motion/760d8ab41dadeafbab1cb9b73ec04ad4e599d918/docs/images/player.png">
+  <img width="236" src="https://raw.githubusercontent.com/Labpics-Team/lab-motion/760d8ab41dadeafbab1cb9b73ec04ad4e599d918/docs/images/player.webp" alt="Плеер раскрывается вслед за пальцем. На полпути палец ловит растущую обложку и тянет её обратно.">
+</picture>
+</p>
+
+Потяните за край обложки. Плеер раскроется, обложка вырастет, а под пальцем останется тот же край. Отпустите и потяните обратно, пока пружина ещё движется.
+
+```js
+import { snap } from '@labpics/motion'
+
+const player = snap(handle, [
+  [panel, { y: [320, 0] }],
+  [cover, { scale: [0.25, 1] }],
+])
+```
+
+Вложите обложку `cover` в кнопку `handle` на панели `panel`.
+Плеер можно раскрыть клавишей Enter или вызовом `player.to(1)`.
+После отпускания панель продолжит движение, даже если JavaScript занят.
+
+[Пример с разметкой](docs/getting-started.md#потяните-панель)
+
+## Переключайте на ходу
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.png">
   <img src="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.gif" alt="Подсветка переключателя периода разворачивается на пути к кнопке «Год» и останавливается под кнопкой «Неделя».">
 </picture>
 
-## Подсветка выбранного периода
-
-Пока подсветка едет к кнопке «Год», вы нажимаете «Неделя».
-Подсветка разворачивается на ходу. Пружина учитывает её положение и
-скорость в момент нажатия.
-
-```sh
-pnpm add @labpics/motion
-```
-
-Вызывайте `highlight` при выборе периода и при изменении размеров кнопок.
+Нажмите «Неделя», пока подсветка едет к кнопке «Год».
+Пружина подхватит её положение и скорость в момент нажатия.
 
 ```js
 import { animate } from '@labpics/motion'
 
 function highlight(indicator, button) {
-  return animate(indicator, {
+  animate(indicator, {
     x: button.offsetLeft,
     width: button.offsetWidth,
-  }).finished
+  })
 }
 ```
 
-В момент выбора «Недели» вызов `highlight` для «Года» завершится
-с результатом `{ status: 'stopped' }`. Когда подсветка доедет до «Недели»,
-второй вызов вернёт `{ status: 'finished' }`.
+[Начало работы](docs/getting-started.md) · [Рецепты](docs/recipes.md) · [API](docs/api.md) · [Переход с другой библиотеки](docs/migration.md)
 
-Если кнопка стала шире, а её левый край остался на месте, вызовите
-`highlight` ещё раз. Подсветка растянется, сохранив прежнюю траекторию.
-Сравнивать размеры вручную не придётся.
-
-Разместите подсветку за кнопками в общем контейнере с `position: relative`.
-Для подсветки задайте `position: absolute`, `left: 0` и `box-sizing: border-box`.
-При включённом в системе уменьшении движения она сразу займёт своё место.
-
-## Как вернуть уведомление, пока оно исчезает
-
-Таймер вызвал `dismiss`. Если пользователь наведёт курсор во время
-анимации, вызовите `keep`. Уведомление вернётся, а `dismiss` получит
-`stopped` и оставит его на странице.
-
-```js
-import { animate } from '@labpics/motion'
-
-async function dismiss(notice) {
-  const { status } = await animate(notice, { opacity: 0, y: 12 }).finished
-  if (status === 'finished') notice.remove()
-}
-
-function keep(notice) {
-  animate(notice, { opacity: 1, y: 0 })
-}
-```
-
-## Что ещё можно сделать
-
-- [Снова открыть диалог, пока он закрывается](docs/recipes.md#диалог-с-прерываемым-закрытием)
-- [Перетаскивать карточки с инерцией](docs/recipes.md#drag-с-инерцией)
-- [Плавно переставить элементы списка или сетки](docs/recipes.md#перестановка-списка-или-сетки)
-- [Связать несколько движений одной временной шкалой](docs/getting-started.md#раскладка-и-последовательности)
-- [Остановить анимации и снять обработчики при удалении компонента](docs/getting-started.md#компонент-и-очистка)
-- [Подключить анимации в React и Solid](docs/recipes.md#анимации-принадлежащие-компоненту)
-
-[Справочник API](docs/api.md) и [переход с предыдущих версий](docs/migration.md).
-
-Для браузера нужны ES2022 и `WeakRef`, для сервера — Node.js 22 или новее.
-[Пакет](https://www.npmjs.com/package/@labpics/motion) поддерживает ESM и CommonJS и включает типы TypeScript.
-
-[MIT](LICENSE) · [Сообщить об уязвимости](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md)
+[Участие в проекте](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md) ·
+[Безопасность](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md) · [MIT](LICENSE)

@@ -22,7 +22,7 @@ test('start, read and navigate without runtime failures', async ({ page, baseURL
   });
   await page.goto('');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru-RU');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Анимация для интерфейсов.');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Анимации, которые можно поймать');
   await page.screenshot({ path: info.outputPath('home.png'), fullPage: true });
   await page.getByRole('link', { name: 'Начать', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Начало работы[\s\u200b]*$/);
@@ -114,4 +114,20 @@ test('section navigation works on desktop and mobile', async ({ page }) => {
   await expect(page).toHaveURL(/recipes\.html$/);
   await expect(page.getByRole('main')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+});
+
+test('the first example works on the page with a keyboard and reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('');
+  const player = page.getByRole('region', { name: 'Плеер' });
+  const button = player.getByRole('button', { name: /вернуть плеер/ });
+  await page.getByRole('button', { name: 'Синяя даль' }).click();
+  await expect(player).toContainText('Синяя даль');
+  await button.press('Enter');
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await player.getByRole('button', { name: 'Следующий трек' }).press('Space');
+  await expect(player).toContainText('Песчинки');
+  await page.keyboard.press('Escape');
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await expect(button).toBeFocused();
 });

@@ -3,9 +3,9 @@
 | Задача | Примеры |
 | --- | --- |
 | Прервать анимацию | [Вернуть уведомление](#вернуть-уведомление) · [Снова открыть диалог](#диалог-с-прерываемым-закрытием) |
-| Работать со списком | [Переместить карточки](#независимые-цели-для-группы-элементов) · [Изменить порядок](#перестановка-списка-или-сетки) |
+| Работать со списком | [Показать по очереди](getting-started.md#покажите-список) · [Переместить карточки](#независимые-цели-для-группы-элементов) · [Изменить порядок](#перестановка-списка-или-сетки) |
 | Реагировать на прокрутку | [Появление в окне](#появление-в-окне) · [Привязка к прокрутке](#движение-при-прокрутке) |
-| Управлять жестом | [Слежение](#слежение-за-указателем) · [Инерция](#перетаскивание-с-инерцией) · [Панель и карусель](#прямой-ввод-панель-и-карусель) |
+| Управлять жестом | [Плеер](getting-started.md#потяните-панель) · [Слежение](#слежение-за-указателем) · [Инерция](#перетаскивание-с-инерцией) · [Панель и карусель](#прямой-ввод-панель-и-карусель) |
 | Связать с компонентом | [React и Solid](#анимации-принадлежащие-компоненту) · [Загрузка файла](#карточка-загрузки-одна-модель-разные-движения) · [Навигация](#навигация-выбор-и-клавиатурный-фокус-независимы) |
 
 ## Вернуть уведомление
@@ -75,11 +75,11 @@ export function mountGroupMotion(root: HTMLElement) {
 Начните переход, когда видна половина карточки. Каждая карточка появится один раз.
 
 ```typescript
-import { animate } from '@labpics/motion';
+import { reveal } from '@labpics/motion';
 import { inView } from '@labpics/motion/in-view';
 
 const stop = inView('.card', card => {
-  animate(card, { opacity: [0, 1], y: [12, 0] });
+  reveal(card);
 }, { amount: 0.5 });
 ```
 
@@ -248,7 +248,9 @@ export function dragCard(card: HTMLElement) {
     drag.pointerDown(point(e));
   }, { signal });
   card.addEventListener('pointermove', e => {
-    if (e.pointerId === active) drag.pointerMove(point(e));
+    if (e.pointerId !== active) return;
+    if (e.pointerType && !e.buttons) cancel(e);
+    else drag.pointerMove(point(e));
   }, { signal });
   card.addEventListener('pointerup', e => {
     if (e.pointerId !== active) return;
@@ -258,6 +260,7 @@ export function dragCard(card: HTMLElement) {
   const cancel = (e: PointerEvent) => {
     if (e.pointerId !== active) return;
     active = undefined;
+    if (card.hasPointerCapture(e.pointerId)) card.releasePointerCapture(e.pointerId);
     drag.pointerCancel();
   };
   card.addEventListener('pointercancel', cancel, { signal });
@@ -561,8 +564,18 @@ export function bindInteractionScale(element: HTMLElement) {
 
 ## Прямой ввод: панель и карусель
 
-Потяните панель или смахните страницу. После отпускания можно сразу перехватить
-движение [в текущей точке](compositor.md).
+Если у панели два положения, вложите кнопку `handle` в панель и задайте высоту хода.
+Теперь панель можно открыть нажатием, потянуть и поймать на полпути.
+
+```js
+import { snap } from '@labpics/motion'
+
+const sheet = snap(handle, [[panel, { y: [320, 0] }]])
+closeButton.onclick = () => sheet.to(0)
+```
+
+[Добавьте обложку](getting-started.md#потяните-панель), чтобы она росла вместе с панелью.
+Для нескольких остановок можно [выбрать цель по скорости броска](compositor.md).
 
 | Пример | Что нужно в разметке |
 | --- | --- |
@@ -601,23 +614,22 @@ function pointerInput(
   handle.addEventListener('dragstart', (e) => {
     if (active) e.preventDefault();
   }, { signal: events.signal });
-  handle.ownerDocument.addEventListener('pointermove', (e) => {
-    if (e.pointerId === active?.id) motion.follow(valueAt(e), e.timeStamp / 1000);
-  }, { signal: events.signal });
   const finish = (e: PointerEvent) => {
     if (e.pointerId !== active?.id) return;
-    const value = valueAt(e);
-    motion.follow(value, e.timeStamp / 1000);
+    const t = e.timeStamp / 1000;
+    const cancelled = e.type !== 'pointerup';
+    if (!cancelled) motion.follow(valueAt(e), t);
     cancel();
-    release(value, e.timeStamp / 1000, e.type !== 'pointerup');
+    release(motion.value, t, cancelled);
   };
+  handle.ownerDocument.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== active?.id) return;
+    if (e.pointerType && !e.buttons) finish(e);
+    else motion.follow(valueAt(e), e.timeStamp / 1000);
+  }, { signal: events.signal });
   handle.ownerDocument.addEventListener('pointerup', finish, { signal: events.signal });
   handle.ownerDocument.addEventListener('pointercancel', finish, { signal: events.signal });
-  handle.addEventListener('lostpointercapture', (e) => {
-    if (e.pointerId !== active?.id) return;
-    active = undefined;
-    release(motion.value, e.timeStamp / 1000, true);
-  }, { signal: events.signal });
+  handle.addEventListener('lostpointercapture', finish, { signal: events.signal });
   return { cancel, destroy() { events.abort(); cancel(); motion.destroy(); } };
 }
 
@@ -815,7 +827,10 @@ export function mountCompositorSheet(root: HTMLElement, options: {
     coordinate = event.clientY; anchor = live.value - coordinate; pointer = event.pointerId;
     handle.setPointerCapture(event.pointerId);
   }, { signal: events.signal });
-  handle.addEventListener('pointermove', follow, { signal: events.signal });
+  handle.addEventListener('pointermove', event => {
+    if (event.pointerType && !event.buttons) finish(event, true);
+    else follow(event);
+  }, { signal: events.signal });
   handle.addEventListener('pointerup', event => finish(event, false), { signal: events.signal });
   handle.addEventListener('pointercancel', event => finish(event, true), { signal: events.signal });
   handle.addEventListener('lostpointercapture', event => finish(event, true), { signal: events.signal });
@@ -971,7 +986,10 @@ export function mountCompositorPager(root: HTMLElement, options: {
     coordinate = event.clientX; anchor = live.value - coordinate; pointer = event.pointerId;
     handle.setPointerCapture(event.pointerId);
   }, { signal: events.signal });
-  handle.addEventListener('pointermove', follow, { signal: events.signal });
+  handle.addEventListener('pointermove', event => {
+    if (event.pointerType && !event.buttons) finish(event, true);
+    else follow(event);
+  }, { signal: events.signal });
   handle.addEventListener('pointerup', event => finish(event, false), { signal: events.signal });
   handle.addEventListener('pointercancel', event => finish(event, true), { signal: events.signal });
   handle.addEventListener('lostpointercapture', event => finish(event, true), { signal: events.signal });
@@ -1136,7 +1154,11 @@ export function mountReorder(root: HTMLElement, status: HTMLElement): () => void
     node.querySelector<HTMLElement>('[data-grip]')!.focus({ preventScroll: true });
     node.querySelector('[data-grip]')!.setAttribute('aria-pressed', 'true');
   });
-  listen<PointerEvent>('pointermove', e => { if (e.pointerId === pointer) pan.pointerMove(point(e)); });
+  listen<PointerEvent>('pointermove', e => {
+    if (e.pointerId !== pointer) return;
+    if (e.pointerType && !e.buttons) cancelPointer(e);
+    else pan.pointerMove(point(e));
+  });
   listen<PointerEvent>('pointerup', e => { if (e.pointerId === pointer) { pan.pointerUp(point(e)); finish(); } });
   const cancelPointer = (e: PointerEvent) => { if (e.pointerId === pointer) { pan.pointerCancel(); finish(); } };
   listen('pointercancel', cancelPointer); listen('lostpointercapture', cancelPointer);
