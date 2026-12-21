@@ -117,6 +117,29 @@ describe('единый runtime: временной контракт', () => {
     h.step(500); expect(h.x()).toBe(50); a.stop();
   });
 
+  it('a rejected CSS frame does not become the next transform origin', async () => {
+    const h = harness();
+    const options = { duration: 1000, ease: 'linear' } as const;
+    const first = h.runtime.animate(h.element, { x: [0, 100], rotate: [0, 900] }, options);
+    h.step(400);
+    const painted = h.values.get('transform');
+    expect(painted).toContain('rotate(360deg)');
+    const failure = new Error('CSS write failed');
+    const write = h.element.style.setProperty;
+    h.element.style.setProperty = () => { throw failure; };
+    h.step(500);
+    await expect(first.finished).rejects.toBe(failure);
+    expect(h.values.get('transform')).toBe(painted);
+    h.element.style.setProperty = write;
+    const next = h.runtime.animate(h.element, { x: 0, rotate: 720 }, options);
+    expect(h.values.get('transform')).toBe(painted);
+    next.seek(500);
+    expect(h.x()).toBe(20);
+    expect(h.values.get('transform')).toContain('rotate(540deg)');
+    next.finish();
+    expect(await next.finished).toEqual({ status: 'finished' });
+  });
+
   it('исключение easing завершает все каналы прогона и передаётся finished', async () => {
     const h = harness(); const error = new Error('easing');
     const a = h.runtime.animate(h.element, { x: 100, opacity: 1 }, { duration: 1000, ease(t) { if (t > 0) throw error; return t; } });

@@ -49,6 +49,96 @@ it('partial seek detaches the shared effect without seeking its other owner', as
   expect(await x.finished).toEqual({ status: 'finished' });
 });
 
+it('after finishing one JS axis, native resumes the other from its next painted frame', async () => {
+  const h = harness(true);
+  let now = 0;
+  h.host.now = () => now;
+  const options = { duration: 1000, ease: 'linear' } as const;
+  const both = h.runtime.animate(h.element, { x: 100, y: 200 }, options);
+  h.effects[0]!.currentTime = 200;
+  const x = h.runtime.animate(h.element, { x: 100 }, options);
+  x.pause();
+  expect(h.effects[0]!.cancelled).toBe(true);
+  h.step(now = 250);
+  const y = h.y();
+  now = 281;
+  x.finish();
+  expect(h.x()).toBe(100);
+  expect(h.y()).toBe(y);
+  expect(h.effects).toHaveLength(1);
+  expect(await x.finished).toEqual({ status: 'finished' });
+  h.step(now = 300);
+  const effect = h.effects[1]!;
+  expect(effect.currentTime).toBe(500);
+  expect(h.y()).toBe(100);
+  expect(h.pose('y')).toBe(100);
+  effect.complete();
+  expect(await both.finished).toEqual({ status: 'stopped' });
+  expect(h.y()).toBe(200);
+});
+
+it('axes join native only after their aligned phases have been painted', async () => {
+  const h = harness(true);
+  let now = 0;
+  h.host.now = () => now;
+  const options = { duration: 1000, ease: 'linear' } as const;
+  const x = playhead(h.runtime.animate(h.element, { x: 100 }, options));
+  const old = h.effects[0]!;
+  old.currentTime = now = 200;
+  const y = playhead(h.runtime.animate(h.element, { y: 200 }, options));
+  expect(old.cancelled).toBe(true);
+  h.step(now = 250);
+  now = 280;
+  x.seek(y.time!);
+  expect(h.x()).toBe(8);
+  expect(h.y()).toBe(10); // Y remains exactly where its previous frame put it.
+  expect(h.effects).toHaveLength(1);
+  h.step(now = 300);
+  expect(h.effects).toHaveLength(2);
+  const shared = h.effects[1]!;
+  expect(shared.currentTime).toBe(100);
+  expect([h.x(), h.y(), h.pose('x'), h.pose('y')]).toEqual([10, 20, 10, 20]);
+  shared.currentTime = 500;
+  expect([h.pose('x'), h.pose('y')]).toEqual([50, 100]);
+  shared.complete();
+  expect(await Promise.all([x.finished, y.finished])).toEqual([{ status: 'finished' }, { status: 'finished' }]);
+});
+
+it('a failed deferred promotion does not revoke a successor accepted during cancel', async () => {
+  const h = harness(true);
+  let now = 0;
+  h.host.now = () => now;
+  const options = { duration: 1000, ease: 'linear' } as const;
+  const old = h.runtime.animate(h.element, { x: 100, y: 200 }, options);
+  h.effects[0]!.currentTime = 200;
+  const x = h.runtime.animate(h.element, { x: 100 }, options);
+  x.pause(); h.step(now = 250); now = 281; x.finish();
+  expect(h.effects).toHaveLength(1);
+  expect(h.y()).toBe(90);
+  let successor: ReturnType<typeof h.runtime.animate> | undefined;
+  const animate = h.element.animate.bind(h.element);
+  h.element.animate = (keys, timing) => {
+    const animation = animate(keys, timing);
+    const effect = h.effects.at(-1)!;
+    Object.defineProperty(effect, 'finished', { value: undefined });
+    effect.cancel = () => {
+      effect.cancelled = true;
+      successor = h.runtime.animate(h.element, { y: 300 }, { duration: 1000, ease: p => p });
+      expect(h.y()).toBe(100);
+      expect(successor.state).toBe('running');
+    };
+    return animation;
+  };
+  h.step(now = 300);
+  await expect(old.finished).rejects.toThrow('Нет Animation.finished');
+  expect(successor?.state).toBe('running');
+  h.step(now = 400);
+  expect(h.y()).toBeCloseTo(120); // Its first new frame starts from the committed Y=100.
+  successor?.finish();
+  expect(await successor?.finished).toEqual({ status: 'finished' });
+  expect(h.y()).toBe(300);
+});
+
 it('native phase is absolute even after a sample beyond the duration', async () => {
   const h = harness(true);
   const run = playhead(h.runtime.animate(h.element, { x: 100 }, { duration: 1000, ease: 'linear' }));
