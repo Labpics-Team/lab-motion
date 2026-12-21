@@ -58,6 +58,8 @@ const sourceFiles = new Map(readdirSync(directory)
   .filter((name) => /\.ya?ml$/.test(name))
   .map((name) => [name, readFileSync(join(directory, name), 'utf8')]));
 const sources = () => new Map(sourceFiles);
+const packageWorkflowFile = 'npm-package.yml';
+const packageWorkflow = (files = sourceFiles) => parse(files.get(packageWorkflowFile)!) as Workflow;
 const candidateEvents = new Set(['pull_request', 'pull_request_target', 'merge_group']);
 const events = (value: unknown): string[] => {
   if (typeof value === 'string') return [value];
@@ -93,7 +95,7 @@ describe('Compose release boundaries', () => {
     }
   });
 
-  it.each(['relevant', 'irrelevant', 'large', 'renamed', 'unknown', 'release', 'failed', 'replacement', 'target-only', 'merge-resolution'])(
+  it.each(['relevant', 'irrelevant', 'large', 'renamed', 'unknown', 'release', 'failed', 'replacement', 'target-only', 'merge-resolution', 'npm-workflow', 'mixed-npm-workflow', 'shared-workflow'])(
     'selects actual checked inputs without hiding read failure: %s', scenario => {
       const workflow = parse(sourceFiles.get('native-compose.yml')!) as Workflow;
       const step = workflow.jobs.inputs!.steps!.find(item => item.id === 'changed')!;
@@ -131,6 +133,10 @@ describe('Compose release boundaries', () => {
         if (scenario === 'renamed') {
           mkdirSync(join(checkout, 'docs'));
           git('mv', 'native/compose/base.kt', 'docs/moved.md');
+        } else if (['npm-workflow', 'mixed-npm-workflow', 'shared-workflow'].includes(scenario)) {
+          const name = scenario === 'shared-workflow' ? 'ci.yml' : packageWorkflowFile;
+          write('.github/workflows/' + name, sourceFiles.get(name)! + '\n# updated\n');
+          if (scenario === 'mixed-npm-workflow') write('native/compose/new.kt', 'author');
         } else if (['irrelevant', 'target-only', 'merge-resolution', 'release'].includes(scenario)) {
           write('README.md', 'author');
         } else {
@@ -182,7 +188,7 @@ describe('Compose release boundaries', () => {
           expect(readFileSync(output, 'utf8')).toBe('');
         } else {
           expect(result.status, result.stderr).toBe(0);
-          expect(readFileSync(output, 'utf8').trim()).toBe('value=' + !['irrelevant', 'target-only'].includes(scenario));
+          expect(readFileSync(output, 'utf8').trim()).toBe('value=' + !['irrelevant', 'target-only', 'npm-workflow'].includes(scenario));
         }
         expect(readdirSync(temporary).filter(name => name.startsWith('compose-paths.'))).toEqual([]);
       } finally { rmSync(temporary, { recursive: true, force: true }); }
@@ -495,7 +501,7 @@ function assertNativeGraph(files: Map<string, string>) {
   const main = workflows.get('main.yml')!;
   expect(main.on.push).toEqual({ branches: ['main'] });
   expect(main.jobs.verify?.uses).toBe('./.github/workflows/ci.yml');
-  for (const name of ['ci.yml', 'browser.yml', 'docs.yml']) {
+  for (const name of ['ci.yml', 'browser.yml', 'docs.yml', packageWorkflowFile]) {
     const workflow = workflows.get(name)!;
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(workflow.defaults).toBeUndefined();
@@ -504,7 +510,11 @@ function assertNativeGraph(files: Map<string, string>) {
       expect(job.defaults).toBeUndefined();
     }
   }
-  const verify = ci.jobs.verify!;
+  expect(ci.jobs.verify!.uses).toBe('./.github/workflows/' + packageWorkflowFile);
+  admitted(ci.jobs.verify!);
+  const npm = packageWorkflow(files);
+  expect(npm.on).toEqual({ workflow_call: null });
+  const verify = npm.jobs.verify!;
   const tests = ci.jobs.tests!;
   expect(ci.jobs.mutation!.if).toBe("${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}");
   // Условия допуска проверены выше; подготовка и сама кампания без пропусков.
@@ -793,15 +803,17 @@ describe('CI: подготовка и полнота проверок', () => {
   it('принимает переименование шагов и полный новый порядок browser-долей', () => {
     const files = sources();
     const ci = parse(files.get('ci.yml')!) as Workflow;
-    for (const job of Object.values(ci.jobs)) {
+    const npm = packageWorkflow(files);
+    for (const job of [...Object.values(ci.jobs), ...Object.values(npm.jobs)]) {
       for (const item of job.steps ?? []) item.name = `Другое имя: ${item.name}`;
     }
     // Независимые проверки допускают иной порядок, подготовка и потребители сохраняются.
-    const checks = ci.jobs.verify!.steps!;
+    const checks = npm.jobs.verify!.steps!;
     const staticCheck = checks.findIndex(item => item.run === 'pnpm check:static');
     const nativeCheck = checks.findIndex(item => item.run === 'pnpm typecheck:native');
     [checks[staticCheck], checks[nativeCheck]] = [checks[nativeCheck]!, checks[staticCheck]!];
     files.set('ci.yml', stringify(ci));
+    files.set(packageWorkflowFile, stringify(npm));
     const browser = parse(files.get('browser.yml')!) as Workflow;
     browser.jobs.conformance!.strategy!.matrix.include = ['webkit', 'firefox', 'chromium'].flatMap(browser =>
       [3, 1, 2].map(shard => ({ browser, shard, shards: 3 })));
@@ -820,27 +832,30 @@ describe('CI: подготовка и полнота проверок', () => {
 
   it.each(['remove', 'if', 'continue-on-error', 'echo'] as const)('нативный TypeScript обязан исполняться: %s', mutation => {
     const files = sources();
-    const ci = parse(files.get('ci.yml')!) as Workflow;
-    const job = ci.jobs.verify!;
+    const npm = packageWorkflow(files);
+    const job = npm.jobs.verify!;
     const target = command(job, 'pnpm typecheck:native');
     if (mutation === 'remove') job.steps = job.steps!.filter(item => item !== target);
     else if (mutation === 'echo') target.run = 'echo pnpm typecheck:native';
     else if (mutation === 'if') target.if = false;
     else target['continue-on-error'] = true;
-    files.set('ci.yml', stringify(ci));
+    files.set(packageWorkflowFile, stringify(npm));
     expect(() => assertNativeGraph(files)).toThrow();
   });
 
-  it.each(['runtime-after', 'wrong-floor', 'unobserved-job', 'fake-result'] as const)('отвергает разрыв потребительского пути: %s', mutation => {
+  it.each(['runtime-after', 'wrong-floor', 'unobserved-job', 'fake-result', 'skip-package'] as const)('отвергает разрыв потребительского пути: %s', mutation => {
     const files = sources();
     const ci = parse(files.get('ci.yml')!) as Workflow;
     if (mutation === 'unobserved-job') ci.jobs.extra = { 'runs-on': 'ubuntu-latest' };
     else if (mutation === 'fake-result') ci.jobs.CI!.steps![0]!.env!.CHECK_RESULTS = '{"fake":{"result":"success"}}';
+    else if (mutation === 'skip-package') ci.jobs.verify!.if = false;
     else {
-      const job = ci.jobs.verify!;
+      const npm = packageWorkflow(files);
+      const job = npm.jobs.verify!;
       const floor = job.steps!.find(item => item.with?.['node-version'] === minimumNode)!;
       if (mutation === 'wrong-floor') floor.with!['node-version'] = '24';
       else { job.steps = job.steps!.filter(item => item !== floor); job.steps!.push(floor); }
+      files.set(packageWorkflowFile, stringify(npm));
     }
     files.set('ci.yml', stringify(ci));
     expect(() => assertNativeGraph(files)).toThrow();
@@ -908,8 +923,7 @@ describe('CI: итог обязательных проверок', () => {
 
 describe('CI: проверки выпуска и потребителя пакета', () => {
   it.each([0, 17])('release smoke исполняет проверку stored-date и возвращает отказ %i', code => {
-    const ci = parse(sources().get('ci.yml')!) as Workflow;
-    const item = runStep(ci.jobs.verify!, /node scripts\/check-release\.mjs /);
+    const item = runStep(packageWorkflow().jobs.verify!, /node scripts\/check-release\.mjs /);
     const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c',
       `node() { if [[ "$1" == -p ]]; then printf '0.0.0\\n'; else printf '%s\\n' "$@"; return ${code}; fi; }\n${item.run}`], {
       encoding: 'utf8', timeout: 5000,
@@ -920,8 +934,7 @@ describe('CI: проверки выпуска и потребителя паке
   });
 
   it.each([false, true])('package consumer действительно вызывается на runtime floor=%s', floor => {
-    const ci = parse(sources().get('ci.yml')!) as Workflow;
-    const consumers = ci.jobs.verify!.steps!.filter(item => item.run?.includes('node scripts/pack-smoke.mjs'));
+    const consumers = packageWorkflow().jobs.verify!.steps!.filter(item => item.run?.includes('node scripts/pack-smoke.mjs'));
     const item = consumers[floor ? 1 : 0]!;
     for (const count of [0, 2]) assertPackConsumer(item, floor, count);
     for (const code of [0, 17]) assertPackConsumer(item, floor, 1, code);
@@ -929,8 +942,7 @@ describe('CI: проверки выпуска и потребителя паке
   });
 
   it('heredoc не может заменить исполнение package consumer', () => {
-    const ci = parse(sources().get('ci.yml')!) as Workflow;
-    const item = ci.jobs.verify!.steps!.find(item => item.run?.includes('node scripts/pack-smoke.mjs'))!;
+    const item = packageWorkflow().jobs.verify!.steps!.find(item => item.run?.includes('node scripts/pack-smoke.mjs'))!;
     expect(() => assertPackConsumer({ ...item, run: `cat <<'PRINTED'\n${item.run}PRINTED\n` }, false, 1)).toThrow();
   });
 });
@@ -984,8 +996,7 @@ describe('CI: проверка безопасности', () => {
 describe('CI: проверка workflow', () => {
   it.each([{ checksumStatus: 0, toolStatus: 0 }, { checksumStatus: 0, toolStatus: 1 }, { checksumStatus: 17, toolStatus: 1 }])(
     'actionlint передаёт отказ checksum=$checksumStatus/tool=$toolStatus', ({ checksumStatus, toolStatus }) => {
-    const ci = parse(sources().get('ci.yml')!) as Workflow;
-    assertActionlintStep(runStep(ci.jobs.verify!, /\/actionlint"/), checksumStatus, toolStatus);
+    assertActionlintStep(runStep(packageWorkflow().jobs.verify!, /\/actionlint"/), checksumStatus, toolStatus);
   });
 
   it.each([
@@ -995,15 +1006,13 @@ describe('CI: проверка workflow', () => {
     ['checksum не проверяет digest', (run: string) => run.replace('--check --status -', '--status -')],
     ['tool распакован в другом месте', (run: string) => 'mkdir "$RUNNER_TEMP/elsewhere"\n' + run.replace(' -C "$install_dir"', ' -C "$RUNNER_TEMP/elsewhere"')],
   ] as const)('actionlint witness связывает проверенный архив: %s', (_, mutate) => {
-    const ci = parse(sources().get('ci.yml')!) as Workflow;
-    const item = runStep(ci.jobs.verify!, /\/actionlint"/);
+    const item = runStep(packageWorkflow().jobs.verify!, /\/actionlint"/);
     expect(mutate(item.run!)).not.toBe(item.run);
     expect(() => assertActionlintStep({ ...item, run: mutate(item.run!) })).toThrow();
   });
 
   it('actionlint принимает attached output и канонически тот же tar file', () => {
-    const ci = parse(sources().get('ci.yml')!) as Workflow;
-    const item = runStep(ci.jobs.verify!, /\/actionlint"/);
+    const item = runStep(packageWorkflow().jobs.verify!, /\/actionlint"/);
     assertActionlintStep({ ...item, run: item.run!.replace('--output "$archive"', '-o"$archive"')
       .replace('tar -xzf "$archive"', 'tar -xz --file="$RUNNER_TEMP/./actionlint.tar.gz"')
       .replace('-C "$install_dir"', '--directory="$RUNNER_TEMP/./actionlint"') });
