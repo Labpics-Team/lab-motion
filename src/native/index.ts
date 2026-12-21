@@ -40,13 +40,10 @@ export type NativeTarget = Element | string | Iterable<Element> | ArrayLike<Elem
 
 export type NativeControls = Animation[] & { finished: Promise<Animation[]> };
 
-const TRANSFORM = { scale: 1, rotate: 1 };
-
 /**
  * Анимирует одну или несколько DOM-целей на native WAAPI.
  *
- * Контракт platform-trusted требует нативные Element.animate(), commitStyles()
- * и CSS linear(); для недоверенной среды используется основной animate.
+ * Требует нативные WAAPI с копированием KeyframeEffect и CSS linear().
  */
 export function animate(
   target: NativeTarget,
@@ -56,25 +53,33 @@ export function animate(
   const source = typeof target === 'string'
     ? document.querySelectorAll(target)
     : 'animate' in target ? [target] : target;
-  const frame: PropertyIndexedKeyframes = {};
-  if (props.scale != null) frame.scale = props.scale;
-  if (props.rotate != null) frame.rotate = `${props.rotate}deg`;
-  for (const property of Object.keys(props)) {
-    if (!(property in TRANSFORM)) frame[property] = props[property];
-  }
+  const frame: Record<string, string | number | undefined> = { ...props };
+  if (frame.rotate != null) frame.rotate += 'deg';
 
-  const [duration, easing] = options.duration != null
-    ? [options.duration, options.ease ?? 'ease']
-    : springLinear(options.spring);
+  let { duration, ease: easing = 'ease' } = options;
+  if (duration == null) [duration, easing] = springLinear(options.spring);
   const reduced = options.reducedMotion
     ?? globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  let template: KeyframeEffect | undefined;
   const animations = Array.from(source, (element, index) => {
-    const animation = element.animate(frame, {
+    const timing: KeyframeAnimationOptions = {
       duration: reduced ? 0 : duration,
       easing: reduced ? 'linear' : easing,
       delay: reduced ? 0 : (options.delay ?? 0) + (options.stagger ?? 0) * index,
       fill: 'both',
-    });
+    };
+    // У чужого документа своя шкала времени. Для одиночной цели копия не нужна.
+    if (element === target || element.ownerDocument?.defaultView !== globalThis) {
+      return element.animate(frame, timing);
+    }
+    // Браузер разбирает linear() один раз. Шаблон недоступен даже генератору
+    // целей, который меняет уже запущенные эффекты между yield.
+    template ??= new KeyframeEffect(null, frame, timing);
+    const effect = new KeyframeEffect(template);
+    effect.updateTiming({ delay: timing.delay });
+    effect.target = element;
+    const animation = new Animation(effect);
+    animation.play();
     return animation;
   }) as NativeControls;
   animations.finished = Promise.all(animations.map(nativeFinished));

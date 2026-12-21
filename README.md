@@ -1,36 +1,25 @@
 # Lab Motion
 
-Анимации для веб-интерфейсов на JavaScript и TypeScript. Lab Motion поддерживает
-пружины, жесты и переходы между состояниями. Для работы не нужны другие библиотеки.
+Библиотека анимаций для JavaScript и TypeScript без зависимостей. Компилирует пружины в нативные анимации браузера и на лету перестраивает траекторию, сохраняя инерцию.
 
-[![npm](https://img.shields.io/npm/v/%40labpics%2Fmotion)](https://www.npmjs.com/package/@labpics/motion)
-[![CI](https://github.com/Labpics-Team/lab-motion/actions/workflows/ci.yml/badge.svg)](https://github.com/Labpics-Team/lab-motion/actions/workflows/ci.yml)
-[![license](https://img.shields.io/npm/l/%40labpics%2Fmotion)](LICENSE)
+[**962 байта gzip**](https://github.com/Labpics-Team/lab-motion/tree/v0.6.0/src/native "@labpics/motion/native 0.6.0") для нативных переходов. **0 вызовов JavaScript на кадр.**
 
-## Установка
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.png">
+  <img src="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.gif" alt="Подсветка переключателя периода разворачивается на пути к кнопке «Год» и останавливается под кнопкой «Неделя».">
+</picture>
 
-```bash
+```sh
 pnpm add @labpics/motion
 ```
 
-Для браузера нужны ES2022 и `WeakRef`, для сервера — Node.js 22 или новее.
-В пакет входят ESM, CommonJS и типы TypeScript. Если используете привязку
-к фреймворку, установите сам фреймворк отдельно.
+```js
+import { animate } from '@labpics/motion'
 
-## Подключение
+animate('.card', { x: 240 })
+```
 
-- [Запустить анимацию и остановить её при удалении компонента](docs/getting-started.md)
-- [Связать анимацию с состоянием приложения](docs/bindings.md)
-- [Анимировать появление и удаление элементов](docs/presence.md)
-- [Найти параметры и методы управления](docs/api.md)
-- [Перейти с прежней версии](docs/migration.md)
+[Начало работы](docs/getting-started.md) · [Рецепты](docs/recipes.md) · [API](docs/api.md) · [Переход с другой библиотеки](docs/migration.md)
 
-## Разработка
-
-[Как выполняется анимация](docs/architecture.md) ·
-[Методика измерений и команда `pnpm size`](docs/benchmark.md)
-
-[Запустить проект и тесты](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md#запустить-проект) ·
-[Сообщить об уязвимости](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md).
-
-MIT. Labpics.
+[Участие в проекте](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md) ·
+[Безопасность](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md) · [MIT](LICENSE)

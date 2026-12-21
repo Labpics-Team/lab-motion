@@ -19,6 +19,38 @@ it('последовательные CSS-шаги получают разреш�
   }
 });
 
+it('явные CSS-шаги сохраняют единицы своей позы при удержании, перемотке и перехвате', async () => {
+  const h = harness();
+  const run = h.runtime.sequence([
+    [h.element, { width: [0, 120] }, linear],
+    [h.element, { width: ['30%', '75%'] }, { ...linear, at: 160 }],
+  ]);
+  run.pause();
+  let next: Playback | undefined;
+  try {
+    for (const [time, width] of [[50, '60px'], [145, '120px'], [185, '41.25%'], [160, '30%'], [50, '60px']] as const) {
+      run.seek(time); expect(h.values.get('width')).toBe(width);
+    }
+    next = h.runtime.animate(h.element, { width: 160 }, linear);
+    expect(h.values.get('width')).toBe('60px');
+    next.seek(50); expect(h.values.get('width')).toBe('110px');
+    expect(await run.finished).toEqual({ status: 'stopped' });
+    next.finish(); expect(h.values.get('width')).toBe('160px');
+  } finally { run.stop(); next?.stop(); }
+});
+
+it('несовместимые типы CSS в одной дорожке не отменяют текущее движение', () => {
+  const h = harness(); const active = h.runtime.animate(h.element, { '--value': [0, 100] }, linear);
+  try {
+    active.seek(40);
+    expect(() => h.runtime.sequence([
+      [h.element, { '--value': ['#f00', '#00f'] }, linear],
+      [h.element, { '--value': [20, 40] }, linear],
+    ])).toThrow('Разные единицы from/to');
+    active.seek(60); expect(h.values.get('--value')).toBe('60');
+  } finally { active.stop(); }
+});
+
 it('sequence сохраняет ранний канал для обратной перемотки и не наследует обычный timeline', async () => {
   const h = harness(); const first = h.runtime.animate(h.element, { x: 100 }, linear);
   let run: Playback | undefined;
@@ -35,6 +67,35 @@ it('пустой шаг не расходует общую задержку', ()
   const run = h.runtime.sequence([[[], { x: 100 }, linear], [h.element, { x: [0, 100] }, linear]], { delay: 100 });
   try { expect(run.duration).toBe(200); run.seek(50); expect(h.x()).toBe(0); run.seek(150); expect(h.x()).toBe(50); }
   finally { run.stop(); }
+});
+
+it('поток целей продолжает движение, даже если WAAPI не успевает стартовать', async () => {
+  const h = harness(true);
+  const update = (i: number) => h.runtime.animate(h.element, { x: 100, y: 10 * i, opacity: 1 - i / 10 }, linear);
+  const first = update(1);
+  let last = first;
+  try {
+    expect(h.effects).toHaveLength(2);
+    // Время нативных эффектов остаётся в нуле до замены на следующем кадре.
+    h.step(10);
+    last = update(2);
+    for (let i = 3; i <= 5; i++) {
+      const x = h.pose('x'), y = h.pose('y'), opacity = h.pose('opacity');
+      h.step(10 * (i - 1));
+      last = update(i);
+      expect(h.pose('x')).toBeGreaterThan(x);
+      expect(h.pose('y')).toBeGreaterThan(y);
+      expect(h.pose('opacity')).toBeLessThan(opacity);
+    }
+    expect(await first.finished).toEqual({ status: 'stopped' });
+    h.step(140);
+    expect(await last.finished).toEqual({ status: 'finished' });
+    expect([h.pose('x'), h.pose('y'), h.pose('opacity')]).toEqual([100, 50, .5]);
+    expect(h.updates.size).toBe(0);
+
+    last = h.runtime.animate(h.element, { x: 0 }, linear);
+    expect(h.effects.at(-1)?.cancelled).toBe(false);
+  } finally { last.stop(); }
 });
 
 for (const native of [false, true]) it(`повторная цель сохраняет паузу и умеет продолжиться, native=${native}`, async () => {

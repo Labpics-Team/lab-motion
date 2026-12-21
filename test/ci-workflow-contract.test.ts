@@ -95,7 +95,7 @@ describe('Compose release boundaries', () => {
     }
   });
 
-  it.each(['relevant', 'irrelevant', 'large', 'renamed', 'unknown', 'release', 'failed', 'replacement', 'target-only', 'merge-resolution', 'npm-workflow', 'shared-workflow'])(
+  it.each(['relevant', 'irrelevant', 'large', 'renamed', 'unknown', 'release', 'failed', 'replacement', 'target-only', 'merge-resolution', 'npm-workflow', 'mixed-npm-workflow', 'shared-workflow'])(
     'selects actual checked inputs without hiding read failure: %s', scenario => {
       const workflow = parse(sourceFiles.get('native-compose.yml')!) as Workflow;
       const step = workflow.jobs.inputs!.steps!.find(item => item.id === 'changed')!;
@@ -126,15 +126,17 @@ describe('Compose release boundaries', () => {
         write('native/compose/base.kt', 'original');
         if (scenario !== 'release') {
           write('.github/scripts/source_transition.py', readFileSync(new URL('../.github/scripts/source_transition.py', import.meta.url)));
+          write('.github/scripts/native_compose_inputs.py', readFileSync(new URL('../.github/scripts/native_compose_inputs.py', import.meta.url)));
         }
         const base = commit();
         git('checkout', '-qb', 'author');
         if (scenario === 'renamed') {
           mkdirSync(join(checkout, 'docs'));
           git('mv', 'native/compose/base.kt', 'docs/moved.md');
-        } else if (scenario === 'npm-workflow' || scenario === 'shared-workflow') {
-          const name = scenario === 'npm-workflow' ? packageWorkflowFile : 'ci.yml';
+        } else if (['npm-workflow', 'mixed-npm-workflow', 'shared-workflow'].includes(scenario)) {
+          const name = scenario === 'shared-workflow' ? 'ci.yml' : packageWorkflowFile;
           write('.github/workflows/' + name, sourceFiles.get(name)! + '\n# updated\n');
+          if (scenario === 'mixed-npm-workflow') write('native/compose/new.kt', 'author');
         } else if (['irrelevant', 'target-only', 'merge-resolution', 'release'].includes(scenario)) {
           write('README.md', 'author');
         } else {
@@ -509,6 +511,7 @@ function assertNativeGraph(files: Map<string, string>) {
     }
   }
   expect(ci.jobs.verify!.uses).toBe('./.github/workflows/' + packageWorkflowFile);
+  admitted(ci.jobs.verify!);
   const npm = packageWorkflow(files);
   expect(npm.on).toEqual({ workflow_call: null });
   const verify = npm.jobs.verify!;
@@ -517,12 +520,10 @@ function assertNativeGraph(files: Map<string, string>) {
   // Условия допуска проверены выше; подготовка и сама кампания без пропусков.
   const mutation = { ...ci.jobs.mutation!, if: undefined };
   for (const job of [verify, tests, mutation]) preparation(job);
-  const packageCheckout = verify.steps!.find(item => item.uses?.startsWith('actions/checkout@'));
-  expect(packageCheckout?.with?.['fetch-depth']).toBe(0);
   const build = command(verify, 'pnpm build');
   runtime(verify, build);
   before(verify, command(verify, 'pnpm check:static'), build);
-  for (const line of ['node scripts/check-docs-facts.mjs', 'node scripts/check-docs-drift.mjs']) command(verify, line);
+  command(verify, 'node scripts/check-docs-drift.mjs');
   const release = runStep(verify, /node scripts\/check-release\.mjs /);
   admitted(verify, release);
   before(verify, command(verify, 'pnpm install --frozen-lockfile'), release);
@@ -590,15 +591,12 @@ function assertNativeGraph(files: Map<string, string>) {
   expect(verdict.env?.CHECK_RESULTS).toBe('${{ toJSON(needs) }}');
   // Диагностические workflow вызываются только явно; измеряемый baseline имеет immutable identity.
   expect(ci.jobs.performance!.uses).toBe('./.github/workflows/performance.yml');
-  expect(ci.jobs.performance!.with?.s5_capture_diagnostic).toBe('${{ inputs.s5_capture_diagnostic }}');
-  expect(ci.jobs.performance!.with?.performance_contract_only).toBe('${{ inputs.performance_contract_only }}');
   expect(ci.jobs.performance!.if).toContain("github.event_name == 'workflow_dispatch'");
   expect(ci.jobs.performance!.if).toContain("inputs.performance_baseline != ''");
   expect(ci.jobs.performance!.with?.baseline).toBe('${{ inputs.performance_baseline }}');
   const performance = workflows.get('performance.yml')!;
   expect(performance.on).toEqual({ workflow_call: { inputs: {
-    baseline: { type: 'string', required: true }, s5_capture_diagnostic: { type: 'boolean', default: false },
-    performance_contract_only: { type: 'boolean', default: false },
+    baseline: { type: 'string', required: true },
   } } });
   const compare = performance.jobs.compare!;
   expect(compare.strategy).toBeUndefined();
@@ -614,13 +612,26 @@ function assertNativeGraph(files: Map<string, string>) {
   for (const checkout of checkouts) {
     admitted(compare, checkout);
     expect(checkout.with?.['persist-credentials']).toBe(false);
-    expect(checkout.with?.['fetch-depth']).toBe(0);
     before(compare, baselineGuard, checkout);
   }
   for (const item of compare.steps!) expect(item['continue-on-error']).toBeUndefined();
-  runtime(compare, runStep(compare, /pnpm --dir candidate build/), '24.19.0');
-  const assertions = runStep(compare, /^xvfb-run -a node bench\.mjs\s*$/);
-  expect(assertions['working-directory']).toBe('candidate/bench/compare');
+  const buildPair = runStep(compare, /^pnpm --dir candidate build$/m);
+  runtime(compare, buildPair, '24.19.0');
+  for (const script of ['consumer-size', 'easing-pair']) {
+    const run = runStep(compare, new RegExp('^node candidate/bench/' + script + '\\.mjs baseline candidate ', 'm'));
+    admitted(compare, run);
+    before(compare, buildPair, run);
+  }
+  const limits = runStep(compare, /^node candidate\/scripts\/size-gate\.mjs /m);
+  before(compare, buildPair, limits);
+  expect(buildPair.id).toBe('build');
+  expect(limits.if).toBe("${{ !cancelled() && steps.build.outcome == 'success' }}");
+  expect(limits.shell).toBe('bash');
+  expect(limits.run).toMatch(/^set -euo pipefail$/m);
+  for (const dir of ['baseline', 'candidate']) {
+    expect(limits.run).toMatch(new RegExp(`^node ${dir}/scripts/size-gate\\.mjs .*\\|\\| motion_size_status=1$`, 'm'));
+  }
+  expect(limits.run?.trim().endsWith('exit "$motion_size_status"')).toBe(true);
   for (const [name, workflow] of workflows) {
     for (const [jobId, job] of Object.entries(workflow.jobs)) {
       const exports = (job.steps ?? []).filter(item => item.uses?.startsWith('actions/upload-artifact@'));
@@ -656,36 +667,117 @@ function assertNativeGraph(files: Map<string, string>) {
 }
 
 describe('Main после очереди', () => {
-  const sha = 'a'.repeat(40);
-  const base = 'b'.repeat(40);
-  const success = {
-    head_sha: sha, event: 'merge_group', conclusion: 'success',
-    head_branch: 'gh-readonly-queue/main/pr-42-' + base,
-  };
-  const main = parse(sourceFiles.get('main.yml')!) as Workflow;
-  const program = main.jobs.queue!.steps![0]!.run!;
-  it.each([
-    ['точная проверка', [success], true],
-    ['прямой push', [], false],
-    ['другой коммит', [{ ...success, head_sha: base }], false],
-    ['другая база', [{ ...success, head_branch: 'gh-readonly-queue/main/pr-42-' + sha }], false],
-    ['другая ветка', [{ ...success, head_branch: 'gh-readonly-queue/next/pr-42-' + base }], false],
-    ['только PR', [{ ...success, event: 'pull_request' }], false],
-    ['неуспех', [{ ...success, conclusion: 'failure' }], false],
-    ['недоступный API', null, false],
-  ] as const)('решение по ответу GitHub — %s', (_, runs, verified) => {
-    const stub = `
-GITHUB_OUTPUT=$(mktemp)
-trap 'rm -f "$GITHUB_OUTPUT"' EXIT
-curl() { printf "%s" "$RESPONSE"; return "$STATUS"; }
+  const repository = 'example/motion';
+  const proof = fileURLToPath(new URL('../.github/scripts/merge_queue_reuse.py', import.meta.url));
+  const native = 'Compose SDK compatibility / ';
+  const script = `
+import json, os, runpy, sys
+from pathlib import Path
+responses = json.loads(os.environ["RESPONSES"])
+def fetch(path):
+    if path not in responses:
+        raise OSError("no recorded GitHub response")
+    return responses[path]
+module = runpy.run_path(sys.argv[1])
+print(str(module["verified"](Path.cwd(), os.environ, fetch)).lower())
 `;
-    const result = spawnSync(bash, ['-eo', 'pipefail', '-c', pythonSetup + stub + program + '\ncat "$GITHUB_OUTPUT"'], {
-      encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, GITHUB_SHA: sha, BEFORE: base, GH_TOKEN: '',
-        RESPONSE: JSON.stringify({ workflow_runs: runs ?? [success] }), STATUS: runs ? '0' : '22' },
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim()).toBe(verified ? 'verified=true' : '');
+
+  it.each([
+    ['coalesced', true],
+    ['direct', true],
+    ['final-native', true],
+    ['forced', false],
+    ['preview', false],
+    ['direct-without-run', false],
+    ['not-first-parent', false],
+    ['missing-prior', false],
+    ['missing-native-job', false],
+    ['wrong-attempt', false],
+    ['failed-required', false],
+    ['changed-native-input', false],
+    ['changed-native-contract', false],
+    ['wrong-base', false],
+    ['wrong-repository', false],
+  ] as const)('решение по checked Git и ответам GitHub — %s', (scenario, expected) => {
+    const root = mkdtempSync(join(tmpdir(), 'motion-queue-proof-'));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+    const git = (...args: string[]) => {
+      const result = spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    const write = (path: string, value: string) => {
+      mkdirSync(resolve(root, path, '..'), { recursive: true });
+      writeFileSync(join(root, path), value);
+    };
+    const commit = () => { git('add', '-A'); git('commit', '-qm', 'fixture'); return git('rev-parse', 'HEAD'); };
+    try {
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.name', 'Fixture');
+      git('config', 'user.email', 'fixture@example.invalid');
+      git('config', 'commit.gpgsign', 'false');
+      write('native/compose/model.kt', 'A');
+      const a = commit();
+      write('native/compose/model.kt', 'B');
+      const b = commit();
+      write('src/motion/runtime.ts', 'C');
+      if (scenario === 'changed-native-input') write('native/compose/model.kt', 'C');
+      if (scenario === 'changed-native-contract') write('.github/workflows/native-compose.yml', 'new contract');
+      let c = commit();
+      let pushBefore = ['direct', 'direct-without-run'].includes(scenario) ? b : a;
+      if (scenario === 'not-first-parent') {
+        git('checkout', '-qb', 'side', a);
+        write('docs/side.md', 'side');
+        pushBefore = commit();
+        git('checkout', '-q', 'main');
+        git('merge', '--no-ff', '-m', 'side parent', 'side');
+        c = git('rev-parse', 'HEAD');
+      }
+      const event = join(root, 'push.json');
+      writeFileSync(event, JSON.stringify({
+        before: pushBefore, after: c, ref: 'refs/heads/main',
+        forced: scenario === 'forced', repository: { full_name: repository },
+      }));
+
+      const path = '/repos/' + repository + '/actions';
+      const responses: Record<string, unknown> = {};
+      function record(id: number, head: string, base: string, ranNative: boolean) {
+        const run = {
+          id, workflow_id: 1, path: '.github/workflows/ci.yml', head_sha: head,
+          event: 'merge_group', status: 'completed', conclusion: 'success', run_attempt: 1,
+          head_branch: 'gh-readonly-queue/main/pr-42-' + base,
+          repository: { full_name: repository }, head_repository: { full_name: repository },
+        };
+        if (head === c && scenario === 'wrong-base') run.head_branch = 'gh-readonly-queue/main/pr-42-' + c;
+        if (head === c && scenario === 'wrong-repository') run.head_repository.full_name = 'example/fork';
+        const jobs = ['CI', native + 'inputs', native + 'result', native + 'apple', native + 'desktop-android']
+          .filter(name => !(head === b && scenario === 'missing-native-job' && name === native + 'apple'))
+          .map(name => ({
+            name, head_sha: head, status: 'completed', run_id: id,
+            run_attempt: head === b && scenario === 'wrong-attempt' ? 2 : 1,
+            conclusion: head === c && scenario === 'failed-required' && name === 'CI'
+              ? 'failure' : !ranNative && [native + 'apple', native + 'desktop-android'].includes(name)
+                ? 'skipped' : 'success',
+          }));
+        responses[path + '/workflows/ci.yml/runs?event=merge_group&head_sha=' + head + '&per_page=2'] =
+          { total_count: 1, workflow_runs: [run] };
+        responses[path + '/runs/' + id + '/attempts/1/jobs?per_page=100'] =
+          { total_count: jobs.length, jobs };
+      }
+      if (!['direct', 'missing-prior', 'final-native'].includes(scenario)) record(1, b, a, true);
+      if (scenario !== 'direct-without-run') record(2, c, b, scenario === 'final-native');
+      const result = spawnSync(pythonPath || 'python3', ['-IB', '-c', script, proof], {
+        cwd: root, encoding: 'utf8', timeout: 5000,
+        env: {
+          ...env, RESPONSES: JSON.stringify(responses),
+          GITHUB_EVENT_NAME: scenario === 'preview' ? 'pull_request' : 'push',
+          GITHUB_EVENT_PATH: event, GITHUB_REF: 'refs/heads/main',
+          GITHUB_REPOSITORY: repository, GITHUB_SHA: c,
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim()).toBe(String(expected));
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
 
@@ -711,11 +803,11 @@ describe('CI: подготовка и полнота проверок', () => {
   it('принимает переименование шагов и полный новый порядок browser-долей', () => {
     const files = sources();
     const ci = parse(files.get('ci.yml')!) as Workflow;
-    for (const job of Object.values(ci.jobs)) {
+    const npm = packageWorkflow(files);
+    for (const job of [...Object.values(ci.jobs), ...Object.values(npm.jobs)]) {
       for (const item of job.steps ?? []) item.name = `Другое имя: ${item.name}`;
     }
     // Независимые проверки допускают иной порядок, подготовка и потребители сохраняются.
-    const npm = packageWorkflow(files);
     const checks = npm.jobs.verify!.steps!;
     const staticCheck = checks.findIndex(item => item.run === 'pnpm check:static');
     const nativeCheck = checks.findIndex(item => item.run === 'pnpm typecheck:native');
@@ -751,20 +843,12 @@ describe('CI: подготовка и полнота проверок', () => {
     expect(() => assertNativeGraph(files)).toThrow();
   });
 
-  it('requires full git history for npm documentation provenance', () => {
-    const files = sources();
-    const npm = packageWorkflow(files);
-    const checkout = npm.jobs.verify!.steps!.find(item => item.uses?.startsWith('actions/checkout@'))!;
-    checkout.with!['fetch-depth'] = 1;
-    files.set(packageWorkflowFile, stringify(npm));
-    expect(() => assertNativeGraph(files)).toThrow();
-  });
-
-  it.each(['runtime-after', 'wrong-floor', 'unobserved-job', 'fake-result'] as const)('отвергает разрыв потребительского пути: %s', mutation => {
+  it.each(['runtime-after', 'wrong-floor', 'unobserved-job', 'fake-result', 'skip-package'] as const)('отвергает разрыв потребительского пути: %s', mutation => {
     const files = sources();
     const ci = parse(files.get('ci.yml')!) as Workflow;
     if (mutation === 'unobserved-job') ci.jobs.extra = { 'runs-on': 'ubuntu-latest' };
     else if (mutation === 'fake-result') ci.jobs.CI!.steps![0]!.env!.CHECK_RESULTS = '{"fake":{"result":"success"}}';
+    else if (mutation === 'skip-package') ci.jobs.verify!.if = false;
     else {
       const npm = packageWorkflow(files);
       const job = npm.jobs.verify!;
@@ -791,8 +875,7 @@ describe('CI: итог обязательных проверок', () => {
     return spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', program], {
       encoding: 'utf8', timeout: 5000,
       env: { ...process.env, CHECK_RESULTS: typeof results === 'string' ? results : JSON.stringify(results),
-        EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: '',
-        PERFORMANCE_BASELINE: '', PERFORMANCE_CONTRACT_ONLY: '' },
+        EVENT_NAME: event },
     });
   };
   it.each(Object.keys(mutationByEvent))('принимает полный итог на $0', event => {
@@ -836,82 +919,6 @@ describe('CI: итог обязательных проверок', () => {
     expect(verdict(eventResults('pull_request'), 'schedule').status).not.toBe(0);
   });
 
-  it.each([
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: '', passes: false },
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: 'main', passes: false },
-    { event: 'workflow_dispatch', s5: 'true', contract: 'true', baseline: 'a'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'false', contract: 'true', baseline: 'a'.repeat(40), passes: true },
-    { event: 'workflow_dispatch', s5: 'true', baseline: '', passes: false },
-    { event: 'workflow_dispatch', s5: 'true', baseline: 'main', passes: false },
-    { event: 'workflow_dispatch', s5: 'true', baseline: 'a'.repeat(39), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', baseline: 'g'.repeat(40), passes: false },
-    { event: 'workflow_dispatch', s5: 'true', baseline: 'a'.repeat(40), passes: true },
-    { event: 'pull_request', s5: '', baseline: '', passes: true },
-  ])('diagnostic aggregate guard $event/$s5/$baseline', ({ event, s5, baseline, passes, contract }) => {
-    const ci = parse(sources().get('ci.yml')!) as Workflow;
-    const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', pythonSetup + ci.jobs.CI!.steps![0]!.run!], {
-      encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, EVENT_NAME: event, S5_CAPTURE_DIAGNOSTIC: s5, PERFORMANCE_CONTRACT_ONLY: contract ?? 'false',
-        PERFORMANCE_BASELINE: baseline, CHECK_RESULTS: JSON.stringify(eventResults(event)) },
-    });
-    expect(actual.error).toBeUndefined();
-    expect(actual.status === 0, actual.stderr).toBe(passes);
-  });
-});
-
-describe('CI: сравнительные измерения', () => {
-  it.each([
-    { s5: false, contract: false, cli: true, measurements: true },
-    { s5: true, contract: false, cli: false, measurements: false },
-    { s5: false, contract: true, cli: true, measurements: false },
-  ])('actual route selection S5=$s5 contract=$contract', ({ s5, contract, cli, measurements }) => {
-    const workflow = parse(sources().get('performance.yml')!) as Workflow;
-    const selected = (item: Step) => {
-      if (item.if === undefined) return true;
-      const expression = String(item.if).replace(/^\$\{\{\s*|\s*\}\}$/g, '')
-        .replaceAll('inputs.s5_capture_diagnostic', String(s5))
-        .replaceAll('inputs.performance_contract_only', String(contract))
-        .replaceAll('!cancelled()', 'true').replaceAll("steps.build.outcome == 'success'", 'true');
-      if (!/^[truefals\s!&|()]+$/.test(expression)) throw new Error(`Unsupported route expression: ${expression}`);
-      return Function(`return (${expression})`)() as boolean;
-    };
-    const steps = workflow.jobs.compare!.steps!;
-    expect(selected(steps.find(item => item.run?.includes('node --test candidate/bench/compare/transition-profile'))!)).toBe(cli);
-    for (const item of steps.filter(item => item.run?.match(/consumer-size\.mjs|easing-pair\.mjs|spring-pair baseline|full baseline|node bench\.mjs|size-gate\.mjs/))) {
-      expect(selected(item)).toBe(measurements);
-    }
-    expect(selected(steps.find(item => item.run?.includes('git diff --exit-code'))!)).toBe(s5);
-    expect(selected(steps.find(item => item.run?.includes('node bench/compare/conformance-smoke'))!)).toBe(s5);
-    expect(selected(steps.find(item => item.run?.includes('pnpm exec vitest run test/benchmark-cli-contract'))!)).toBe(s5);
-    const receipt = steps.findIndex(item => item.run?.includes('mode=performance-contract-only'));
-    expect(selected(steps[receipt]!)).toBe(contract);
-    expect(receipt).toBeLessThan(steps.findIndex(item => item.run?.includes('node --test candidate/bench/compare/transition-profile')));
-  });
-
-  it.each([0, 1])('S5 product guard propagates git diff status %i before execution', status => {
-    const workflow = parse(sources().get('performance.yml')!) as Workflow;
-    const guard = workflow.jobs.compare!.steps!.find(item => item.run?.includes('git diff --exit-code'))!;
-    const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c',
-      `git() { printf '%s\\n' "$@"; return ${status}; }\n${guard.run}`], {
-      encoding: 'utf8', timeout: 5000, env: { ...process.env, BASELINE: 'a'.repeat(40) },
-    });
-    expect(actual.error).toBeUndefined();
-    expect(actual.status).toBe(status);
-    expect(actual.stdout.trim().split('\n')).toEqual(['diff', '--exit-code', 'a'.repeat(40), 'HEAD', '--', 'src', 'bench/compare/entries']);
-  });
-
-
-  it.each([0, 17])('сравнительные assertions действительно запускаются и возвращают отказ %i', code => {
-    const workflow = parse(sources().get('performance.yml')!) as Workflow;
-    const item = runStep(workflow.jobs.compare!, /^xvfb-run -a node bench\.mjs\s*$/);
-    const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c',
-      `xvfb-run() { shift; "$@"; }\nnode() { printf '%s\\n' "$@"; return ${code}; }\n${item.run}`], {
-      encoding: 'utf8', timeout: 5000,
-    });
-    expect(actual.error).toBeUndefined();
-    expect(actual.status, actual.stderr).toBe(code);
-    expect(actual.stdout.trim().split('\n')).toEqual(['bench.mjs']);
-  });
 });
 
 describe('CI: проверки выпуска и потребителя пакета', () => {

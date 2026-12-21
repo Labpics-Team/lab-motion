@@ -1,25 +1,11 @@
-/**
- * Engine-only стенд: p50/p95/p99 массового старта и JS-кадра,
- * структурный rAF-фан-аут и алгоритмические hot-paths. Меряет собранный dist —
- * ровно тот код, который получает потребитель.
- *
- * Абсолютные наносекунды не являются CI-гейтом: они зависят от CPU/JIT/нагрева.
- * Жёсткий гейт здесь только машинонезависимый: N=1/100/1000 обязан давать один
- * native requestFrame на кадр; после cancel допустим ровно один уже queued drain,
- * но ни одной новой idle-заявки. p99 сравнивается
- * с бюджетами 120/240 Гц только как доля JS-engine работы: реальный DOM/style/
- * layout/paint здесь намеренно отсутствуют и проверяются browser-стендом.
- *
- * Запуск: pnpm bench:ceiling (dist пересобирается; checkout fingerprinted)
- */
-
+/** pnpm bench:ceiling — массовый старт, время кадра и число вызовов requestAnimationFrame. */
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import os from 'node:os';
 import {
   assertCheckoutUnchanged,
   prepareBenchmarkCheckout,
-} from '../bench/compare/provenance.mjs';
+} from '../bench/provenance.mjs';
 import {
   createBenchClock,
   interiorUnit,
@@ -33,7 +19,6 @@ const dist = (path) => pathToFileURL(resolve(ROOT, path)).href;
 
 const provenance = prepareBenchmarkCheckout({
   root: ROOT,
-  benchDirectory: ROOT,
   requireClean: false,
   requiredDist: [
     'dist/animate/index.js',

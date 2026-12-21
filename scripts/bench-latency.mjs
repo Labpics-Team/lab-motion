@@ -1,33 +1,11 @@
-/**
- * scripts/bench-latency.mjs — латентный стенд M2: main-thread cost горячих путей
- * ретаргета и хендоффа (dependency-free, против собранного dist).
- *
- * Зачем ОТДЕЛЬНО от bench.mjs: bench.mjs меряет ПРОПУСКНУЮ способность (ns/оп,
- * ops/sec, медиана по батчам). Здесь — РАСПРЕДЕЛЕНИЕ латентности ОДНОЙ операции
- * (p50/p95/p99, НЕ средние — методология research-дайджеста «ТЕМА 2 → M2»):
- * one-shot событие (ретаргет, хендофф) должно уложиться в бюджет кадра, и важен
- * ХВОСТ (p99), а не среднее. Каждая операция таймится индивидуально через
- * process.hrtime.bigint() (наносекундное разрешение); warmup прогревает JIT;
- * репортится медиана каждого перцентиля по нескольким прогонам (устойчивость к
- * GC-паузам).
- *
- * Бюджеты кадра (research-дайджест): 16.66 / 8.33 / 4.17 ms при 60 / 120 / 240 Hz —
- * печатаются как ориентир: сколько таких операций влезает в кадр.
- *
- * ГЕЙТОМ НЕ ЯВЛЯЕТСЯ (ns wall-clock машинозависимы; тот же принцип, что bench.mjs).
- * Браузерный слой (PerformanceObserver LoAF / Event Timing, presentationTime) —
- * вне CI (нужен реальный Chrome + tracing для compositor-резидентности), ручная
- * валидация; см. docs/compositor.md «Латентность → Границы замера».
- *
- * Запуск: pnpm bench:latency (стенд пересобирает и fingerprint'ит checkout/dist)
- */
+/** pnpm bench:latency — p50/p95/p99 отдельных операций смены цели и передачи управления. */
 import { pathToFileURL } from 'node:url';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assertCheckoutUnchanged,
   prepareBenchmarkCheckout,
-} from '../bench/compare/provenance.mjs';
+} from '../bench/provenance.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(__dirname, '..');
@@ -35,7 +13,6 @@ const distUrl = (p) => pathToFileURL(resolve(pkgRoot, p)).href;
 
 const provenance = prepareBenchmarkCheckout({
   root: pkgRoot,
-  benchDirectory: pkgRoot,
   requireClean: false,
   requiredDist: ['dist/compositor/index.js', 'dist/compositor/stagger/index.js'],
 });
@@ -198,7 +175,7 @@ for (const N of [10, 50, 200]) {
 
 // ── Печать ──
 const fmtNs = (n) => (n >= 1e3 ? (n / 1e3).toFixed(2) + ' µs' : n.toFixed(0) + ' ns');
-console.log('\nlab-motion латентный стенд M2 — main-thread cost горячих путей (dist)\n');
+console.log('\nLab Motion — время операции в Node.js\n');
 console.log(`  checkout ${provenance.revisionLabel}; worktree ${provenance.worktreeSha256}; dist ${provenance.distRuntime.sha256}\n`);
 console.log('  распределение ОДНОЙ операции: p50/p95/p99 (не средние), медиана по прогонам\n');
 console.log('  ' + 'путь'.padEnd(46) + 'p50'.padStart(11) + 'p95'.padStart(11) + 'p99'.padStart(11));
@@ -215,9 +192,4 @@ for (const [hz, ms] of Object.entries(FRAME_BUDGETS)) {
   const share = ((handoffP99Ns / 1e6) / ms) * 100;
   console.log('  ' + hz.padEnd(10) + `${ms} ms — хендофф p99 = ${share.toFixed(2)}% кадра`);
 }
-console.log(
-  '\n  примечание: числа машинозависимы, гейтом НЕ являются; compositor-резидентность\n' +
-    '  и input→photon НЕ наблюдаемы из Node — только реальный Chrome + tracing (см. docs/compositor.md).\n',
-);
-
 assertCheckoutUnchanged(pkgRoot, provenance);

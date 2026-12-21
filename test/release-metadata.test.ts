@@ -11,7 +11,7 @@ function metadata() {
     name: '@labpics/motion',
     version: '0.3.0',
     private: false,
-    description: 'Zero-dependency headless motion engine for interruptible UI animation, browser-native playback, and 9 framework bindings.',
+    description: 'Animations for the web.',
     author: 'Labpics',
     keywords: ['animation', 'motion', 'spring', 'physics', 'keyframes', 'timeline', 'flip', 'waapi', 'headless', 'zero-dependency'],
     license: 'MIT',
@@ -51,7 +51,6 @@ function metadata() {
       'docs/api.md', 'docs/adr/0003-color-interpolation-contract.md',
       'docs/architecture.md',
       'docs/behaviors.md',
-      'docs/benchmark.md',
       'docs/bindings.md',
       'docs/compiler.md',
       'docs/compositor.md',
@@ -136,9 +135,6 @@ describe('release metadata SSOT', () => {
     ['consumer install hook', (pkg: any) => { pkg.scripts.install = 'node steal.mjs'; }],
     ['pack hook', (pkg: any) => { pkg.scripts.prepare = 'pnpm build'; }],
     ['parallel publish path', (pkg: any) => { pkg.scripts.prepublishOnly = 'pnpm build'; }],
-    ['missing benchmark methodology', (pkg: any) => {
-      pkg.files = pkg.files.filter((file: string) => file !== 'docs/benchmark.md');
-    }],
     ['missing referenced recipes', (pkg: any) => {
       pkg.files = pkg.files.filter((file: string) => file !== 'docs/recipes.md');
     }],
@@ -148,7 +144,7 @@ describe('release metadata SSOT', () => {
     ['unapproved published file', (pkg: any) => { pkg.files.push('private-notes.md'); }],
     ['wrong Node floor', (pkg: any) => { pkg.engines.node = '>=24'; }],
     ['missing peer', (pkg: any) => { delete pkg.peerDependencies.react; }],
-    ['description drift', (pkg: any) => { pkg.description = 'faster'; }],
+    ['empty description', (pkg: any) => { pkg.description = ' '; }],
     ['keyword drift', (pkg: any) => { pkg.keywords.pop(); }],
     ['non-optional peer', (pkg: any) => { pkg.peerDependenciesMeta.react.optional = false; }],
     ['wildcard export', (pkg: any) => { pkg.exports['./*'] = './dist/*'; }],
@@ -158,11 +154,12 @@ describe('release metadata SSOT', () => {
     expect(() => validateReleaseMetadata(pkg)).toThrow();
   });
 
-  it.each(['version', 'exports', 'typesVersions', 'sideEffects', 'files', 'peerDependencies'])
+  it.each(['version', 'description', 'exports', 'typesVersions', 'sideEffects', 'files', 'peerDependencies'])
   ('rejects archive drift in %s', (field) => {
     const root = metadata() as any;
     const archive = structuredClone(root);
     if (field === 'version') archive.version = '0.3.1';
+    else if (field === 'description') archive.description = 'Another package';
     else if (field === 'exports') archive.exports['./compositor/stagger'].import.default = './dist/other.js';
     else if (field === 'typesVersions') archive.typesVersions = { '*': { '*': ['wrong'] } };
     else if (field === 'sideEffects') archive.sideEffects = [];

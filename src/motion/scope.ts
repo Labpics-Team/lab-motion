@@ -38,14 +38,15 @@ export interface MotionScope extends Disposable {
   readonly disposed: boolean;
 }
 
-function own<T extends Disposable>(resources: Set<Disposable>, resource: T): T {
-  const owner = new WeakRef(resources);
+function own<T extends Disposable>(releases: Set<() => void>, resource: T, active: boolean): T {
+  if (!active) { resource.dispose(); return resource; }
+  const owner = new WeakRef(releases);
   const dispose = resource.dispose.bind(resource);
-  resource.dispose = (): void => {
-    owner.deref()?.delete(resource);
+  const release = (): void => {
+    owner.deref()?.delete(release);
     dispose();
   };
-  resources.add(resource);
+  releases.add(resource.dispose = release);
   return resource;
 }
 
@@ -53,21 +54,14 @@ export function scope(root: ParentNode, defaults?: MotionOptions): MotionScope {
   if (!root || typeof root.querySelectorAll !== 'function') failMotion('scope ожидает Element, Document или ShadowRoot');
   let owner: ParentNode | undefined = root;
   let settings: MotionOptions = snapshotOptions(defaults);
-  const playbacks = new Set<Playback>(), resources = new Set<Disposable>();
-  const listeners = new Set<() => void>();
+  const releases = new Set<() => void>();
   function adopt(run: Playback): Playback {
-    playbacks.add(run);
-    const release = (): void => { playbacks.delete(run); };
-    void run.finished.then(release, release);
-    if (!owner) run.stop();
+    if (!owner) { run.stop(); return run; }
+    const stop = (): void => run.stop();
+    releases.add(stop);
+    const settled = (): void => { releases.delete(stop); };
+    void run.finished.then(settled, settled);
     return run;
-  }
-  function drain(): unknown[] {
-    const errors = attemptAll(playbacks, run => run.stop());
-    attemptAll(resources, resource => resource.dispose(), errors);
-    attemptAll(listeners, release => release(), errors);
-    resources.clear(); listeners.clear();
-    return errors;
   }
   return {
     get disposed(): boolean { return owner === undefined; },
@@ -97,27 +91,24 @@ export function scope(root: ParentNode, defaults?: MotionOptions): MotionScope {
     },
     value(initial): MotionValue {
       if (!owner) failMotion('Область уже освобождена');
-      return own(resources, value(initial));
+      return own(releases, value(initial), owner !== undefined);
     },
     scope(root, defaults): MotionScope {
       if (!owner) failMotion('Область уже освобождена');
-      return own(resources, scope(root, mergeOptions(settings, defaults)));
+      return own(releases, scope(root, mergeOptions(settings, defaults)), owner !== undefined);
     },
     on(target, event, listener, options): () => void {
       if (!owner) return () => {};
       const elements: EventTarget[] = typeof target === 'string' ? [...owner.querySelectorAll(target)] : [target];
       if (!owner) return () => {};
-      return listen(elements, event, listener as EventListener, options, listeners, () => owner !== undefined);
+      return listen(elements, event, listener as EventListener, options, releases, () => owner !== undefined);
     },
     dispose(): void {
       if (!owner) return;
       owner = undefined; settings = {};
-      const errors = drain();
-      // Запуск, ещё находящийся в пользовательском callback, увидит отзыв до следующего кадра.
-      queueMicrotask(() => {
-        const late = drain(); playbacks.clear();
-        for (const error of late) globalThis.reportError?.(error);
-      });
+      // Resources returned by in-flight callbacks see the closed scope when adopted.
+      const errors = attemptAll(releases, release => release());
+      releases.clear();
       rethrow(errors, 'Ошибки освобождения scope');
     },
   };

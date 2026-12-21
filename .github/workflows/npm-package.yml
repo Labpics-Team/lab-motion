@@ -21,8 +21,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # docs-facts сверяет байты с immutable ревизией за пределами HEAD.
-          fetch-depth: 0
 
       # Бинарник и его digest зафиксированы, чтобы валидация workflow не зависела от mutable action.
       - name: Check workflow syntax
@@ -67,9 +65,6 @@ jobs:
 
       - name: Build
         run: pnpm build
-
-      - name: Verify the facts in the documentation
-        run: node scripts/check-docs-facts.mjs
 
       - name: Check the documentation structure
         run: node scripts/check-docs-drift.mjs

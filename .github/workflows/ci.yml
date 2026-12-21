@@ -7,17 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       performance_baseline:
-        description: 'Commit для парного сравнения полной стоимости движения'
+        description: 'Полный SHA для сравнения веса импортов и скорости расчёта кривых'
         type: string
         default: ''
-      s5_capture_diagnostic:
-        description: 'Диагностика S5 с полными raw/PNG; обязателен performance_baseline (полный SHA)'
-        type: boolean
-        default: false
-      performance_contract_only:
-        description: 'Только контракты CLI в Chromium без парных измерений; обязателен performance_baseline (полный SHA)'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -33,12 +25,10 @@ env:
 jobs:
   performance:
     name: Animation performance
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.performance_baseline != '' && !(inputs.s5_capture_diagnostic && inputs.performance_contract_only) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.performance_baseline != '' }}
     uses: ./.github/workflows/performance.yml
     with:
       baseline: ${{ inputs.performance_baseline }}
-      s5_capture_diagnostic: ${{ inputs.s5_capture_diagnostic }}
-      performance_contract_only: ${{ inputs.performance_contract_only }}
 
   verify:
     uses: ./.github/workflows/npm-package.yml
@@ -188,15 +178,8 @@ jobs:
         env:
           CHECK_RESULTS: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
-          S5_CAPTURE_DIAGNOSTIC: ${{ inputs.s5_capture_diagnostic }}
-          PERFORMANCE_CONTRACT_ONLY: ${{ inputs.performance_contract_only }}
-          PERFORMANCE_BASELINE: ${{ inputs.performance_baseline }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == workflow_dispatch && ( "$S5_CAPTURE_DIAGNOSTIC" == true || "$PERFORMANCE_CONTRACT_ONLY" == true ) ]]; then
-            [[ "$PERFORMANCE_BASELINE" =~ ^[0-9a-f]{40}$ ]]
-            [[ "$S5_CAPTURE_DIAGNOSTIC" != true || "$PERFORMANCE_CONTRACT_ONLY" != true ]]
-          fi
           python3 - <<'PY'
           import json, os
           results = json.loads(os.environ['CHECK_RESULTS'])

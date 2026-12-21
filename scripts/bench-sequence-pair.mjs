@@ -5,7 +5,7 @@ import { resolve, relative, sep, isAbsolute } from 'node:path';
 import { cpus, platform } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { chromium, firefox, webkit } from '@playwright/test';
-import { hashFileTree } from '../bench/compare/provenance.mjs';
+import { hashFileTree } from '../bench/provenance.mjs';
 import { summarizeDistribution } from './bench-support.mjs';
 
 // Сравниваются готовые dist: сборка и установка не входят в измеряемое время.
@@ -20,7 +20,7 @@ export function parseSequencePairArgs(args) {
 
 async function measure(page, name, kind, count) {
   return page.evaluate(async ({ name, kind, count }) => {
-    const api = await import(`/${name}/motion/index.js`);
+    const api = await import(/* @vite-ignore */ `/${name}/motion/index.js`);
     const element = document.createElement('div');
     element.style.cssText = 'position:absolute;height:1px;width:0;padding:0;border:0;box-sizing:content-box';
     document.body.append(element);

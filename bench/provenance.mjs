@@ -1,11 +1,4 @@
-/**
- * Единый контур происхождения сравнительных бенчмарков.
- *
- * Стенд обязан измерять байты текущего checkout, а не случайно оставшийся dist.
- * Поэтому подготовка всегда сначала пересобирает пакет, затем фиксирует точные
- * отпечатки исходного дерева, lock/package-файлов и runtime-файлов dist.
- */
-
+/** Сборка и отпечатки входов для измерений на текущей ревизии. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -37,56 +30,16 @@ function publishedRuntimeFiles(packageMetadata) {
   return files;
 }
 
-function localRuntimeImports(root, entry) {
-  const source = readFileSync(entry, 'utf8');
-  const specifiers = new Set();
-  const patterns = [
-    /\b(?:import\s+(?:[^'\"]*?\s+from\s+)?|export\s+[^'\"]*?\s+from\s+)['\"]([^'\"\r\n]+)['\"]/g,
-    /\bimport\s*\(\s*['\"]([^'\"\r\n]+)['\"]\s*\)/g,
-  ];
-  for (const pattern of patterns) {
-    for (const match of source.matchAll(pattern)) specifiers.add(match[1]);
-  }
-  const imports = [];
-  for (const specifier of specifiers) {
-    if (!specifier.startsWith('.')) continue;
-    const absolute = path.resolve(path.dirname(entry), specifier);
-    const relative = path.relative(root, absolute).split(path.sep).join('/');
-    if (!relative.startsWith('dist/') || !RUNTIME_FILE.test(relative)) continue;
-    imports.push(relative);
-  }
-  return imports;
-}
-
-/**
- * Бенч не может объявить артефактом или импортировать удалённый публичный вход.
- * Проверка идёт до дорогой сборки/браузера и выводится из package.exports —
- * отдельного списка существующих subpath здесь нет.
- */
 export function assertBenchmarkExportSurface({
   root,
   requiredDist = [],
-  requiredEntries = [],
 }) {
   const packageMetadata = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
   const published = publishedRuntimeFiles(packageMetadata);
-  const required = new Set();
   for (const declared of requiredDist) {
     const relative = declared.replace(/^\.\//, '').split(path.sep).join('/');
     if (!published.has(relative)) {
       throw new Error(`provenance: requiredDist ${declared} не соответствует package export`);
-    }
-    required.add(relative);
-  }
-  for (const [label, entry] of requiredEntries) {
-    if (!existsSync(entry)) throw new Error(`provenance: benchmark entry отсутствует: ${entry}`);
-    for (const relative of localRuntimeImports(root, entry)) {
-      if (!published.has(relative)) {
-        throw new Error(`provenance: ${label} ссылается на отсутствующий package export ${relative}`);
-      }
-      if (!required.has(relative)) {
-        throw new Error(`provenance: ${label} импортирует ${relative}, не закреплённый в requiredDist`);
-      }
     }
   }
 }
@@ -298,22 +251,22 @@ function installedPnpmVersion() {
 const EXACT_PACKAGE_VERSION = /^\d+\.\d+\.\d+(?:[-+].+)?$/;
 
 /** Единый контракт точной версии для фиксации и проверки происхождения. */
-export function isExactPackageVersion(version) {
+function isExactPackageVersion(version) {
   return typeof version === 'string' && EXACT_PACKAGE_VERSION.test(version);
 }
 
-function captureInstalledPackages(baseDirectory, packageJson, requiredPackages, owner) {
+function captureInstalledPackages(baseDirectory, packageJson, requiredPackages) {
   const packages = {};
   for (const name of requiredPackages) {
     const expected = packageJson.devDependencies?.[name] ?? packageJson.dependencies?.[name];
     if (!isExactPackageVersion(expected)) {
-      throw new Error(`provenance: ${name} должен иметь точную версию в ${owner} package.json`);
+      throw new Error(`provenance: ${name} должен иметь точную версию в package.json`);
     }
     let packageDirectory;
     try {
       packageDirectory = realpathSync(path.join(baseDirectory, 'node_modules', name));
     } catch {
-      throw new Error(`provenance: ${name}@${expected} не установлен в ${owner} node_modules`);
+      throw new Error(`provenance: ${name}@${expected} не установлен в node_modules`);
     }
     const installed = JSON.parse(readFileSync(path.join(packageDirectory, 'package.json'), 'utf8'));
     if (installed.version !== expected) {
@@ -348,20 +301,11 @@ export function assertInstalledPackageTreesUnchanged(baseDirectory, expectedPack
   }
 }
 
-/**
- * Проверяет фактический toolchain и установленные vendor-байты, а не только
- * обещания lock-файла. Node 24 — канонический publish-runtime бенчмарков.
- */
-export function captureBenchmarkEnvironment(
-  root,
-  benchDirectory,
-  requiredPackages = [],
-  options = {},
-) {
+export function captureBenchmarkEnvironment(root, options = {}) {
   const nodeVersion = options.nodeVersion ?? process.version;
   const nodeMajor = Number(/^v?(\d+)/.exec(nodeVersion)?.[1]);
   if (nodeMajor !== 24) {
-    throw new Error(`provenance: benchmark publish требует Node 24, получено ${nodeVersion}`);
+    throw new Error(`provenance: измерения требуют Node 24, получено ${nodeVersion}`);
   }
   const rootPkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
   const manager = /^pnpm@(\d+\.\d+\.\d+)$/.exec(rootPkg.packageManager ?? '');
@@ -372,29 +316,11 @@ export function captureBenchmarkEnvironment(
     throw new Error(`provenance: требуется pnpm ${expectedPnpm}, получено ${pnpmVersion}`);
   }
 
-  const benchPkg = JSON.parse(readFileSync(path.join(benchDirectory, 'package.json'), 'utf8'));
-  if (benchPkg.packageManager !== rootPkg.packageManager) {
-    throw new Error(
-      `provenance: packageManager benchmark package должен совпадать с root (${rootPkg.packageManager})`,
-    );
-  }
-  const packages = captureInstalledPackages(
-    benchDirectory,
-    benchPkg,
-    requiredPackages,
-    'benchmark',
-  );
-  const rootPackages = captureInstalledPackages(
-    root,
-    rootPkg,
-    options.requiredRootPackages ?? [],
-    'root',
-  );
+  const rootPackages = captureInstalledPackages(root, rootPkg, options.requiredRootPackages ?? []);
   return {
     node: nodeVersion,
     nodeExecutableSha256: options.nodeVersion === undefined ? sha256File(process.execPath) : undefined,
     pnpm: pnpmVersion,
-    packages,
     rootPackages,
   };
 }
@@ -414,14 +340,11 @@ export function buildCurrentCheckout(root) {
   }
 }
 
-function inputHashes(root, benchDirectory, requiredInputs = []) {
+function inputHashes(root, requiredInputs) {
   const candidates = [
     ['root/package.json', path.join(root, 'package.json'), true],
     ['root/pnpm-lock.yaml', path.join(root, 'pnpm-lock.yaml'), true],
     ['root/pnpm-workspace.yaml', path.join(root, 'pnpm-workspace.yaml'), false],
-    ['bench/package.json', path.join(benchDirectory, 'package.json'), true],
-    ['bench/pnpm-lock.yaml', path.join(benchDirectory, 'pnpm-lock.yaml'), true],
-    ['bench/pnpm-workspace.yaml', path.join(benchDirectory, 'pnpm-workspace.yaml'), false],
     ...requiredInputs.map(([label, file]) => [label, file, true]),
   ];
   const hashes = {};
@@ -435,32 +358,22 @@ function inputHashes(root, benchDirectory, requiredInputs = []) {
   return hashes;
 }
 
-/**
- * Пересобирает checkout и возвращает манифест ровно тех локальных байтов, из
- * которых затем собираются адаптеры. build/readState инжектируются только для
- * герметичных тестов; production-вызовы используют реальные pnpm/git.
- */
 export function prepareBenchmarkCheckout({
   root,
-  benchDirectory,
   requiredDist = [],
   build = buildCurrentCheckout,
   readState = readCheckoutState,
-  requiredPackages = [],
   requiredRootPackages = [],
-  captureEnvironment = (r, b) => captureBenchmarkEnvironment(r, b, requiredPackages, {
-    requiredRootPackages,
-  }),
+  captureEnvironment = captureBenchmarkEnvironment,
   requireClean = true,
   requiredInputs = [],
-  requiredEntries = [],
 }) {
   const before = readState(root);
   if (requireClean && before.dirty) {
-    throw new Error('provenance: publish-бенчмарк требует clean checkout');
+    throw new Error('provenance: сравнение требует clean checkout');
   }
-  assertBenchmarkExportSurface({ root, requiredDist, requiredEntries });
-  const environment = captureEnvironment(root, benchDirectory);
+  assertBenchmarkExportSurface({ root, requiredDist });
+  const environment = captureEnvironment(root, { requiredRootPackages });
   build(root);
   for (const relative of requiredDist) {
     const file = path.join(root, relative);
@@ -479,7 +392,7 @@ export function prepareBenchmarkCheckout({
   return {
     ...checkout,
     builtAt: new Date().toISOString(),
-    inputs: inputHashes(root, benchDirectory, [...requiredInputs, ...requiredEntries]),
+    inputs: inputHashes(root, requiredInputs),
     distRuntime: hashFileTree(path.join(root, 'dist'), (file) => RUNTIME_FILE.test(file)),
     environment,
   };
@@ -512,44 +425,4 @@ export function assertFileHashesUnchanged(artifacts) {
       throw new Error(`provenance: ${name} изменился во время benchmark-прогона`);
     }
   }
-}
-
-export function formatProvenanceMarkdown(prepared, adapters) {
-  const lines = [
-    '## Происхождение измеренных байтов',
-    '',
-    `- Checkout: \`${prepared.revisionLabel}\` (полный commit \`${prepared.revision}\`).`,
-    `- Рабочее дерево: ${prepared.dirty ? '**dirty**' : 'clean'}; SHA-256 \`${prepared.worktreeSha256}\`.`,
-    `- Runtime-дерево dist: ${prepared.distRuntime.files} файлов; SHA-256 \`${prepared.distRuntime.sha256}\`.`,
-    `- Runtime: Node \`${prepared.environment?.node ?? 'н/д'}\`, pnpm \`${prepared.environment?.pnpm ?? 'н/д'}\`.`,
-    ...(prepared.environment?.nodeExecutableSha256
-      ? [`- Node executable SHA-256: \`${prepared.environment.nodeExecutableSha256}\`.`]
-      : []),
-    '- Lock/package inputs:',
-  ];
-  for (const [name, hash] of Object.entries(prepared.inputs)) {
-    lines.push(`  - \`${name}\`: \`${hash}\``);
-  }
-  const packageEntries = Object.entries(prepared.environment?.packages ?? {});
-  if (packageEntries.length > 0) {
-    lines.push('- Фактически установленные benchmark-пакеты:');
-    for (const [name, info] of packageEntries) {
-      lines.push(`  - \`${name}@${info.version}\`: ${info.files} файлов; SHA-256 \`${info.sha256}\``);
-    }
-  }
-  const rootPackageEntries = Object.entries(prepared.environment?.rootPackages ?? {});
-  if (rootPackageEntries.length > 0) {
-    lines.push('- Фактически установленный root-tooling:');
-    for (const [name, info] of rootPackageEntries) {
-      lines.push(`  - \`${name}@${info.version}\`: ${info.files} файлов; SHA-256 \`${info.sha256}\``);
-    }
-  }
-  lines.push('- Собранные адаптеры:');
-  for (const [name, hashes] of Object.entries(adapters)) {
-    const size = hashes.sizeBundleSha256 === undefined
-      ? ''
-      : `; size-bundle \`${hashes.sizeBundleSha256}\``;
-    lines.push(`  - \`${name}\`: runtime \`${hashes.runtimeSha256}\`${size}`);
-  }
-  return lines.join('\n');
 }

@@ -1,3 +1,4 @@
+import { parse } from 'yaml';
 import { spawnSync } from 'node:child_process';
 import {
   mkdtempSync,
@@ -299,6 +300,12 @@ function runBlocks(): string[] {
 }
 
 describe('release workflow: граница тега и npm OIDC', () => {
+  it('проверка предка релиза получает полную историю', () => {
+    const release = parse(workflow) as { jobs: { verify: { steps: { uses?: string; with?: Record<string, unknown> }[] } } };
+    const checkout = release.jobs.verify.steps.find(item => item.uses?.startsWith('actions/checkout@'));
+    expect(checkout?.with?.['fetch-depth']).toBe(0);
+  });
+
   it('release проверяет выбранный режим даты', () => {
     expect(job('verify'))
       .toContain('node scripts/check-release.mjs "$RELEASE_TAG" "$RELEASE_DATE"');

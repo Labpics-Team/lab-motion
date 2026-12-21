@@ -12,6 +12,24 @@ it('новая transform Surface не повторяет чтение конст
   finally { run.stop(); }
 });
 
+it('оси стартуют из одной позы, публикация сохраняет более свежий неназначенный поворот', () => {
+  const h = harness();
+  let captured = false;
+  h.host.styles = () => {
+    const matrix = captured ? 'translate(36px,60px) rotate(28deg)' : 'translate(20px,40px) rotate(12deg)';
+    captured = true;
+    return { getPropertyValue: () => matrix } as unknown as CSSStyleDeclaration;
+  };
+  const run = h.runtime.animate(h.element, { x: 100, y: 100 }, options);
+  try {
+    expect([h.x(), h.y()]).toEqual([20, 40]);
+    run.seek(500);
+    expect([h.x(), h.y()]).toEqual([60, 70]);
+    const angle = /rotate\(([^)]+)\)/.exec(h.values.get('transform') ?? '')?.[1];
+    expect(Number.parseFloat(angle ?? '')).toBe(28);
+  } finally { run.stop(); }
+});
+
 for (const native of [false, true]) it(`внешний transform обновляет пустую Surface, native=${native}`, () => {
   const h = harness(native); h.runtime.animate(h.element, { x: 100 }, options).finish();
   h.values.set('transform', 'translateX(20px)');

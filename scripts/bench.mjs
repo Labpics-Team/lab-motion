@@ -1,21 +1,4 @@
-/**
- * scripts/bench.mjs — микро/макро-бенчи горячих путей движка (dependency-free).
- *
- * Зачем: у пакета нет фикс-порогов рантайм-перфа (size-gate меряет ВЕС, не
- * скорость). Этот скрипт меряет РЕАЛЬНЫЕ горячие пути против собранного dist —
- * тот же артефакт, что шипится, — и печатает ns/операцию + ops/sec. Числа
- * стабилизируются warmup'ом (JIT прогревается) и медианой по нескольким сэмплам
- * (устойчива к GC-паузам). Sink-аккумулятор глушит dead-code-elimination V8.
- *
- * Запуск: pnpm bench (dist пересобирается; checkout/dist получают fingerprint)
- * Гейтом НЕ является (ns/op wall-clock машинозависимы) — сила seal'а в
- * test/perf-hot-path.test.ts: детерминированный инвариант работы (число кадров
- * до сходимости = вызовов солвера, машинонезависим). Здесь — справочные числа.
- *
- * Результаты — профиль текущей реализации, не вечный вердикт: оптимизация
- * принимается только после differential-паритета и повторного замера этого же
- * собранного артефакта. Машинозависимые числа не копируются в документацию.
- */
+/** pnpm bench — медиана времени операций на собранном пакете после прогрева JIT. */
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { resolve, dirname } from 'node:path';
@@ -24,11 +7,11 @@ import os from 'node:os';
 import {
   assertCheckoutUnchanged,
   prepareBenchmarkCheckout,
-} from '../bench/compare/provenance.mjs';
+} from '../bench/provenance.mjs';
 import {
   assertBalancedRunBlocks,
   makeRoundRobinOrders,
-} from '../bench/compare/methodology.mjs';
+} from '../bench/order.mjs';
 import {
   checksumTransformOutputs,
   createMotionValueDefaultBenchmark,
@@ -47,10 +30,8 @@ const distUrl = (p) => pathToFileURL(resolve(pkgRoot, p)).href;
 
 const provenance = prepareBenchmarkCheckout({
   root: pkgRoot,
-  benchDirectory: pkgRoot,
   requireClean: false,
   requiredDist: [
-    'dist/index.js',
     'dist/driver/index.js',
     'dist/utils/index.js',
     'dist/compositor/index.js',
@@ -60,7 +41,7 @@ const provenance = prepareBenchmarkCheckout({
   ],
 });
 
-const { spring, drive, MotionValue } = await import(distUrl('dist/index.js'));
+const { spring, drive, MotionValue } = await import('#kernel');
 const { createDriver } = await import(distUrl('dist/driver/index.js'));
 const utils = await import(distUrl('dist/utils/index.js'));
 const compositor = await import(distUrl('dist/compositor/index.js'));
@@ -309,13 +290,13 @@ row('пустой loop/sink baseline', 'итерация', measure((i) => i & 1,
   row(`createDriver clamp:false (${frames} кадров)`, 'прогон', r);
 }
 
-// ── E. spring() публичный (микро: solver + валидация на каждый вызов) ──
+// ── E. spring() ядра (микро: solver + валидация на каждый вызов) ──
 {
   const r = measure((i) => spring(SPRING, (i % 2000) * (1 / 60)).value, {
     iters: 200000,
     samples: 9,
   });
-  row('spring() публичный вызов (solver+validate)', 'вызов', r);
+  row('spring() ядра (solver+validate)', 'вызов', r);
 }
 
 // ── F. utils.interpolate 5-стоп (новый субпуть) ──
@@ -327,7 +308,7 @@ row('пустой loop/sink baseline', 'итерация', measure((i) => i & 1,
 
 // ── G. compositor: холодная компиляция пружина → linear() (uncached) ──
 // Изолированный кэш ёмкости 1 + чередование двух пружин → КАЖДЫЙ вызов промах
-// (одна вытесняет другую), измеряется реальная стоимость компиляции (сетка+RDP).
+// (одна вытесняет другую), измеряется реальная стоимость компиляции.
 {
   const springsF = [
     { mass: 1, stiffness: 170, damping: 26 },
@@ -335,7 +316,7 @@ row('пустой loop/sink baseline', 'итерация', measure((i) => i & 1,
   ];
   const c = compositor.createSpringLinearCache(1);
   const r = measure((i) => c.compile(springsF[i & 1]).length, { iters: 20000, samples: 7 });
-  row('compositor.compileSpringLinear COLD (сетка+RDP)', 'компиляция', r);
+  row('compositor.compileSpringLinear COLD', 'компиляция', r);
 }
 
 // ── H. compositor: попадание в кэш (zero-alloc hot-path) ──

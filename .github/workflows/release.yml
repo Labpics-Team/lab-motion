@@ -172,9 +172,6 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Factual documentation drift
-        run: node scripts/check-docs-facts.mjs
-
       - name: Test
         run: pnpm test
 

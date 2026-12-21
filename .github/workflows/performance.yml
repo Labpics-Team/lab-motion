@@ -1,4 +1,4 @@
-name: Animation performance comparison
+name: Import size and easing comparison
 
 on:
   workflow_call:
@@ -6,12 +6,6 @@ on:
       baseline:
         type: string
         required: true
-      s5_capture_diagnostic:
-        type: boolean
-        default: false
-      performance_contract_only:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -23,23 +17,21 @@ env:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 25
     steps:
-      - name: Check the baseline commit and test options
+      - name: Check the baseline commit
         shell: bash
         env:
           BASELINE: ${{ inputs.baseline }}
         run: |
           set -euo pipefail
           [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
-          [[ "${{ inputs.s5_capture_diagnostic }}" != true || "${{ inputs.performance_contract_only }}" != true ]]
 
       - name: Check out the candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: candidate
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Check out the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,17 +39,6 @@ jobs:
           path: baseline
           ref: ${{ inputs.baseline }}
           persist-credentials: false
-          fetch-depth: 0
-
-      - name: Confirm that S5 uses unchanged animation code
-        if: ${{ inputs.s5_capture_diagnostic }}
-        working-directory: candidate
-        shell: bash
-        env:
-          BASELINE: ${{ inputs.baseline }}
-        run: |
-          set -euo pipefail
-          git diff --exit-code "$BASELINE" HEAD -- src bench/compare/entries
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -78,75 +59,15 @@ jobs:
           pnpm --dir candidate build
 
       - name: Measure bundle size for each public root import
-        if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
         run: |
           mkdir -p "$RUNNER_TEMP/motion-performance"
           node candidate/bench/consumer-size.mjs baseline candidate "$RUNNER_TEMP/motion-performance/consumer-size.json"
 
       - name: Compare easing calculations
-        if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
         run: node candidate/bench/easing-pair.mjs baseline candidate "$RUNNER_TEMP/motion-performance/easing.json"
 
-      - name: Install benchmark dependencies
-        run: pnpm --dir candidate/bench/compare install --frozen-lockfile
-
-      - name: Install Chromium
-        run: pnpm --dir candidate/bench/compare exec playwright install --with-deps chromium
-
-      - name: Record that only CLI checks were requested
-        if: ${{ inputs.performance_contract_only }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/motion-performance"
-          printf 'mode=performance-contract-only\n' > "$RUNNER_TEMP/motion-performance/contract-only.txt"
-
-      - name: Test the benchmark CLI in Chromium
-        if: ${{ !inputs.s5_capture_diagnostic }}
-        run: xvfb-run -a node --test candidate/bench/compare/transition-profile.contract.test.mjs
-
-      - name: Check the S5 benchmark and workflow settings
-        if: ${{ inputs.s5_capture_diagnostic }}
-        working-directory: candidate
-        run: pnpm exec vitest run test/benchmark-cli-contract.test.ts test/ci-workflow-contract.test.ts
-
-      - name: Capture 16 S5 traces and screenshots
-        if: ${{ inputs.s5_capture_diagnostic }}
-        working-directory: candidate
-        shell: bash
-        env:
-          S5_CAPTURE_DIAGNOSTIC: '1'
-          S5_CAPTURE_DIAGNOSTIC_DIR: ${{ runner.temp }}/motion-performance/s5-capture
-        run: |
-          set -euo pipefail
-          [[ "$S5_CAPTURE_DIAGNOSTIC_DIR" = /* ]]
-          mkdir -p "$RUNNER_TEMP/motion-performance"
-          xvfb-run -a node bench/compare/conformance-smoke.mjs
-
-      - name: Compare spring and JavaScript performance
-        if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          xvfb-run -a node candidate/bench/compare/transition-profile.mjs candidate "$RUNNER_TEMP/motion-performance/spring" spring-pair baseline
-          xvfb-run -a node candidate/bench/compare/transition-profile.mjs candidate "$RUNNER_TEMP/motion-performance/js" js-pair baseline
-
-      - name: Compare total animation cost in the same browser
-        if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          xvfb-run -a node candidate/bench/compare/transition-profile.mjs candidate "$RUNNER_TEMP/motion-performance/transition" full baseline
-
-      - name: Check benchmark comparisons
-        if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only }}
-        working-directory: candidate/bench/compare
-        env:
-          BENCH_OUTPUT: ${{ runner.temp }}/motion-performance/comparison
-        run: xvfb-run -a node bench.mjs
-
       - name: Check bundle size limits for both versions
-        if: ${{ !inputs.s5_capture_diagnostic && !inputs.performance_contract_only && !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -165,4 +86,3 @@ jobs:
             ${{ runner.temp }}/motion-performance/
           retention-days: 5
           if-no-files-found: error
-

@@ -272,15 +272,26 @@ describe('animate: жизненный цикл WAAPI-юнита', () => {
     let settled = false;
     void controls.finished.then(() => { settled = true; });
     controls.pause();
+    controls.seek(60);
+    const selected = translateXSeries(target.writes).at(-1)!;
+    controls.seek(180);
+    const held = translateXSeries(target.writes).at(-1)!;
 
     expect(() => controls.play()).toThrow('replay animate failed');
     await Promise.resolve();
     expect(settled).toBe(false);
     expect(initialCancel).toHaveBeenCalledTimes(1);
 
+    expect(translateXSeries(target.writes).at(-1)).toBe(held);
+    controls.seek(0);
+    expect(translateXSeries(target.writes).at(-1)).toBe(0);
+    controls.seek(60);
+    expect(translateXSeries(target.writes).at(-1)).toBe(selected);
+
     failReplay = false;
     controls.play();
     expect(animateCalls).toBe(3);
+    expect(readTranslateX(String(target.animateCalls[2]!.keyframes[0]!['transform']))).toBe(selected);
     await Promise.resolve();
     expect(settled).toBe(false);
 
@@ -323,14 +334,25 @@ describe('animate: жизненный цикл WAAPI-юнита', () => {
     let settled = false;
     void controls.finished.then(() => { settled = true; });
     controls.pause();
+    controls.seek(60);
+    const selected = translateXSeries(target.writes).at(-1)!;
+    controls.seek(180);
+    const held = translateXSeries(target.writes).at(-1)!;
 
     expect(() => controls.play()).toThrow('replay timer failed');
     await Promise.resolve();
     expect(settled).toBe(false);
     expect(animationCancels[1]).toHaveBeenCalledTimes(1);
 
+    expect(translateXSeries(target.writes).at(-1)).toBe(held);
+    controls.seek(0);
+    expect(translateXSeries(target.writes).at(-1)).toBe(0);
+    controls.seek(60);
+    expect(translateXSeries(target.writes).at(-1)).toBe(selected);
+
     controls.play();
     expect(animateCalls).toBe(3);
+    expect(readTranslateX(String(target.animateCalls[2]!.keyframes[0]!['transform']))).toBe(selected);
     expect(timerCalls).toBe(3);
     failedTimerCallback!(); // отменённый host-callback не трогает новый replay
     for (let index = 0; index < 3; index++) await Promise.resolve();

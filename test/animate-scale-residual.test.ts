@@ -579,13 +579,25 @@ describe('animate: конфликт uniform и осевого scale', () => {
     compatible.cancel();
   });
 
-  it('seek переводит 1-ULP несовместимые effect-speeds на независимый main', () => {
+  it('после seek оси с разницей скоростей в один ULP продолжают движение независимо', () => {
+    // Ищем момент расхождения на текущей кривой. Смена её узлов меняет
+    // округление позиции и может сделать прежний момент совместимым.
+    const [, samples, duration] = compileSpringExecutionArtifactTupleUnchecked(SPRING, 0, DEFAULT_TOLERANCE);
+    let at = 0;
+    for (let t = 1; t < duration; t++) {
+      const { value: p, velocity: v } = sampleSerializedSpring(samples, duration, t);
+      const speed = (to: number) => v * (to - 1) / (to - ((1 - p) + p * to));
+      const [x, y] = new BigUint64Array(new Float64Array([speed(2), speed(4)]).buffer);
+      if (x! - y! === 1n || y! - x! === 1n) { at = t; break; }
+    }
+    expect(at).toBeGreaterThan(0);
+
     const target = fakeEl({}, true);
     const clock = makeClock();
     let requests = 0;
     const controls = animate(target.el, {
-      scaleX: [2.998266875266529e-11, 9.325277294421096e-10],
-      scaleY: [-1.0238667362138987e-8, -2.1550411860147135e-10],
+      scaleX: [1, 2],
+      scaleY: [1, 4],
     }, {
       spring: SPRING,
       now: () => 0,
@@ -597,10 +609,7 @@ describe('animate: конфликт uniform и осевого scale', () => {
     });
 
     expect(target.animateCalls).toHaveLength(1);
-    controls.seek(120);
-    // IEEE-rounded positions дают разные effect-space v0. Ни один общий WAAPI
-    // progress не сохраняет обе абсолютные скорости точно, поэтому C1 важнее
-    // compositor residency и каналы продолжаются независимо.
+    controls.seek(at);
     expect(target.animateCalls).toHaveLength(1);
     expect(requests).toBeGreaterThan(0);
     controls.cancel();

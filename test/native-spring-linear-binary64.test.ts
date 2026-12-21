@@ -49,6 +49,19 @@ function expectBitExact(input: NativeSpring): void {
 }
 
 describe('native springLinear: binary64 underdamped envelope', () => {
+  it('reuses equal curves and reads changed coefficients on every call', () => {
+    const spring = { mass: 2, stiffness: 100, damping: 8 };
+    const curve = springLinear(spring);
+    expect(springLinear({ ...spring })).toBe(curve);
+    // Эти параметры дали бы те же коэффициенты после деления на массу.
+    expect(() => springLinear({ mass: -2, stiffness: -100, damping: -8 })).toThrow(RangeError);
+
+    for (const key of ['stiffness', 'damping', 'mass'] as const) {
+      spring[key] *= 2;
+      expectBitExact(spring);
+    }
+  });
+
   it.each([
     [{ mass: 1, stiffness: 100, damping: 10 }, 'position bound'],
     [{ mass: 1, stiffness: 10_000, damping: 100 }, 'velocity bound'],
@@ -105,5 +118,20 @@ describe('native springLinear: binary64 underdamped envelope', () => {
 
     expect(Object.is(durationSabotage[0], actual[0])).toBe(false);
     expect(artifactSabotage[1]).not.toBe(actual[1]);
+  });
+});
+
+describe('monotone native springs', () => {
+  it.each([1, 2])('settles velocity even when position rounds to one (fast pole ×%s)', (ratio) => {
+    const w = 2 ** 60;
+    const slow = w / ratio;
+    const fast = w * ratio;
+    const [duration] = springLinear({ mass: 1, stiffness: w * w, damping: slow + fast });
+    const velocity = (t: number) => slow === fast
+      ? w * w * t * Math.exp(-w * t)
+      : w * w / (fast - slow) * (Math.exp(-slow * t) - Math.exp(-fast * t));
+    const end = duration / 1000;
+    expect(velocity(end)).toBeLessThanOrEqual(30 * EPSILON);
+    expect(velocity(end - 1 / (30 * slow))).toBeGreaterThan(30 * EPSILON);
   });
 });

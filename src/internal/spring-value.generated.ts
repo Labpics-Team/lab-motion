@@ -4,7 +4,7 @@ import type { SpringParams } from './types.js';
 export function makeSpringValueSampler(params: SpringParams, v0: number): (t: number) => number {
   const { mass: m, stiffness: k, damping: c } = params;
   const omega0 = Math.sqrt(k / m);
-  const zeta = c / (2 * m * omega0);
+  const zeta = c / m / (2 * omega0);
   if (zeta < 1) {
     const omegaD = omega0 * Math.sqrt(1 - zeta * zeta);
     const B = (v0 - zeta * omega0) / omegaD;

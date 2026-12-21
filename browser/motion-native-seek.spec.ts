@@ -228,3 +228,44 @@ test('external native cancellation preserves the latest sought pose without over
     { x: 42, from: 42, outcome: { status: 'stopped' } },
   ]);
 });
+
+
+test('Paused spring scrub reverses at the next visible frame', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const state = await page.evaluateHandle(async () => {
+    const { animate } = await import('/dist/animate/index.js');
+    const range = document.createElement('input');
+    range.type = 'range'; range.min = '0'; range.max = '360'; range.step = '60'; range.value = '0';
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#28a880;width:16px;height:16px';
+    document.body.append(range, card);
+    const playback = animate(card, { x: [0, 100] }, { spring: { mass: 1, stiffness: 170, damping: 26 } });
+    const native = card.getAnimations().length;
+    playback.pause();
+    let inputIsTrusted = false;
+    range.addEventListener('input', event => { inputIsTrusted = event.isTrusted; playback.seek(range.valueAsNumber); });
+    return {
+      async pose() {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        return { x: new DOMMatrixReadOnly(getComputedStyle(card).transform).m41, native, inputIsTrusted };
+      },
+      stop() { playback.cancel(); range.remove(); card.remove(); },
+    };
+  });
+  const range = page.getByRole('slider');
+  try {
+    await range.press('ArrowRight');
+    const first = await state.evaluate(value => value.pose());
+    expect(first.native).toBe(1);
+    expect(first.inputIsTrusted).toBe(true);
+    expect(first.x).toBeGreaterThan(5);
+    await range.press('End');
+    await range.press('Home');
+    expect((await state.evaluate(value => value.pose())).x).toBeCloseTo(0, 5);
+    await range.press('ArrowRight');
+    expect((await state.evaluate(value => value.pose())).x).toBeCloseTo(first.x, 5);
+  } finally {
+    await state.evaluate(value => value.stop());
+    await state.dispose();
+  }
+});

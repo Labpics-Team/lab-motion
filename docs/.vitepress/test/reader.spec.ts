@@ -22,7 +22,7 @@ test('start, read and navigate without runtime failures', async ({ page, baseURL
   });
   await page.goto('');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru-RU');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Анимация для интерфейсов.');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Lab Motion');
   await page.screenshot({ path: info.outputPath('home.png'), fullPage: true });
   await page.getByRole('link', { name: 'Начать', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Начало работы[\s\u200b]*$/);

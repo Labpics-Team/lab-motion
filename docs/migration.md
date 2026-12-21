@@ -1,135 +1,80 @@
-## Нативный исполнитель (0.6.0)
+# Переход на Lab Motion
 
-Для обычных анимаций используйте `animate` из `@labpics/motion`.
-Путь `@labpics/motion/nano` переименован в `@labpics/motion/native`.
-Он предназначен для прямой работы с браузерными `Animation` и не требуется
-для автоматического выбора нативного исполнения. Контракт контролов сохранён.
+```js
+import { animate } from '@labpics/motion'
 
-# Переход на root API
+animate('.card', { x: 100 }, { duration: 300 })
+```
 
-Версия 0.5 переносит обычную работу в `@labpics/motion`. Прежние прямые модули
-сохраняются для специализированных интеграций. Не смешивайте двух независимых
-владельцев одного CSS-свойства на одном элементе.
+Время указывайте в миллисекундах. Для движения на пружине опустите
+`duration` и передайте одно конечное значение. Вызовите `animate`
+с новой целью, пока карточка едет, и пружина подхватит её скорость.
 
-| Прежний вызов | Root API |
+## С Motion
+
+| Motion | Lab Motion |
 | --- | --- |
-| `import { animate } from '@labpics/motion/animate'` | `import { animate } from '@labpics/motion'` |
-| `createAnimateScope(root)` / `destroy()` | `scope(root)` / `dispose()` |
+| `animate(el, { x: 100 })` | `animate(el, { x: 100 })` |
+| `{ duration: 0.3, delay: 0.1 }` | `{ duration: 300, delay: 100 }` |
+| `{ delay: stagger(0.05) }` | `{ stagger: 50 }` |
+| `{ type: 'spring', mass: 1, stiffness: 200, damping: 20 }` | `{ spring: { mass: 1, stiffness: 200, damping: 20 } }` |
+| `await animate(…)` | `await animate(…).finished` |
+| `a.time = 0.5` | `a.seek(500)` |
+
+`pause()`, `play()` и `stop()` управляют текущим переходом. Чтобы повторить
+завершённый переход, создайте новый. `stop()` оставляет элемент на месте.
+Если нужен возврат к началу, пока переход активен, вызовите `a.seek(0)`
+перед `a.stop()`.
+
+## С Anime.js
+
+| Anime.js | Lab Motion |
+| --- | --- |
+| `animate(cards, { translateX: 100, duration: 300 })` | `animate(cards, { x: 100 }, { duration: 300 })` |
+| `translateY: 40` | `y: 40` |
+| `delay: stagger(50)` | `stagger: 50` |
+| `ease: 'inOutCirc'` | `ease: circInOut` из `@labpics/motion/easing` |
+
+Если карточки должны появиться на своих местах в сетке, достаточно
+`reveal(cards, { stagger: 50 })`. Для панели, которую можно раскрыть жестом,
+[задайте два положения](recipes.md#панель-и-карусель).
+
+## Что проверить при переносе
+
+- `animate` меняет CSS. Для числа вне DOM подойдёт `value`. Для SVG-атрибутов,
+  инерции и бесконечных повторов потребуются отдельные решения.
+- Проценты и пиксели нельзя смешивать в одном переходе. Задайте начальное
+  значение CSS-переменной в той же единице, что и цель.
+- Перед удалением элемента проверьте `result.status === 'finished'`.
+  [Пример с уведомлением](recipes.md#вернуть-уведомление) показывает, как
+  пережить отмену в последний момент.
+- При удалении компонента вызовите `scope.dispose()`. Область снимает
+  подписки и останавливает анимации в текущем положении. Если элемент
+  остаётся на странице, верните нужные стили в самом компоненте.
+
+## С ранних версий Lab Motion
+
+| Раньше | Сейчас |
+| --- | --- |
+| `animate` из `@labpics/motion/animate` | `animate` из `@labpics/motion` |
+| `createAnimateScope(root)` и `destroy()` | `scope(root)` и `dispose()` |
 | `controls.cancel()` | `controls.stop()` |
-| `await controls.finished` без результата | Проверка `result.status` перед удалением DOM |
-| `new MotionValue(...)` для обычного числа | `value(initial)` или `scope.value(initial)` |
-| Выбор Nano/WAAPI/JS | Исполнитель выбирается внутри root `animate` |
+| `new MotionValue(0)` для одного числа | `value(0)` или `scope(root).value(0)` |
+| `@labpics/motion/nano` с прямым доступом к `Animation[]` | `@labpics/motion/native` |
+| `createBottomSheet` | `snap` для двух позиций или [панель с несколькими остановками](recipes.md#панель-с-несколькими-остановками) |
+| `createCarousel` | [Карусель для LTR и RTL](recipes.md#карусель-для-ltr-и-rtl) |
+| `createDragDismiss` | `createPan` для жеста и [presence](presence.md) для удаления |
+| `createPullToRefresh` | `createCompositorFollow` для движения. Порог и запрос обновления задаёт компонент |
 
-Обычная одиночная цель продолжает актуальное движение. Массив значений явно
-задаёт перезапускаемую траекторию; без настроек он использует 200 мс и linear.
-Повтор той же цели передаёт controller новому вызову, сохраняя исполняемую
-траекторию. Прежний controller завершается как `stopped`.
+При повторной передаче той же цели `animate` продолжает движение. Управление
+переходит к последнему вызову. Если нужен повтор с начала, задайте
+траекторию массивом, например `{ opacity: [0, 1] }`.
 
-Числовые модели прежнего ядра доступны в низкоуровневом `@labpics/motion/driver`.
-Фреймворк-адаптеры прежней модели сохраняют собственные контракты. Для нового
-компонента достаточно создать `scope` в lifecycle-эффекте и вызвать `dispose`
-при очистке; пример приведён в [начале работы](getting-started.md).
+У `MotionValue` из `@labpics/motion/driver` повтор `setTarget` с прежним
+значением тоже продолжает путь. Для явного перезапуска сначала вызовите
+`stop()`. Смена цели сохраняет скорость. Если значение уже на месте
+и скорость близка к нулю, дополнительного `onChange` не будет.
 
-## Переход с 0.3 на 0.4: правила компонентов
-
-Из `@labpics/motion/behaviors` удалены четыре фабрики и связанные с ними
-типы `Sheet*`, `Carousel*`, `Dismiss*`, `Pull*`, `BehaviorState`,
-`BehaviorPhase`, `BehaviorPoint` и `BehaviorAxis`.
-
-| Прежний API | Подключение |
-| --- | --- |
-| `createBottomSheet` | `createCompositorFollow`; точки остановки, выбранная точка и ограничения принадлежат компоненту. [Прямой ввод панели](recipes.md#прямой-ввод-панель-и-карусель) |
-| `createCarousel` | Тот же `createCompositorFollow`; приложение переводит страницу и направление в координату. [Прямой ввод страниц](recipes.md#прямой-ввод-панель-и-карусель) |
-| `createDragDismiss` | Жест распознаётся через `createPan`; приложение решает, достигнут ли порог, и передаёт цель в `follow.settle`. Видимость и завершение ухода координирует [presence](presence.md) |
-| `createPullToRefresh` | Компонент владеет порогом, запросом обновления и состоянием ожидания; `createCompositorFollow` ведёт значение и доводит его до выбранной позиции |
-
-Для явной передачи движения между живым и нативным исполнением доступны
-отдельные рецепты на `CompositorSpring`: [панель](recipes.md#sheet-живая-фаза-и-автономный-snap)
-и [страницы](recipes.md#pager-страницы-и-rtl-принадлежат-компоненту).
-
-`createStateCascade` остаётся в `./behaviors`, `createReorder` в
-`./behaviors/reorder`. Основные импорты `./animate`, `./nano`, `./compositor/follow`
-и биндинги фреймворков сохраняются. Повторная цель и новый ввод продолжают
-движение через того же владельца; вручную переносить скорость не требуется.
-
-Обновите вызовы и импорты типов до установки 0.4. Компонентные фабрики
-доступны только в прежнем выпуске 0.3; совместимых псевдонимов в 0.4 нет.
-
-## Перенос с Motion JS / Anime.js
-
-Корневой `animate` даёт похожую one-liner форму для перечисленного ниже подмножества
-одиночных переходов CSS-стилей DOM- и SVG-элементов. Таблицы — карта переноса
-конкретных вызовов, а не утверждение о совпадении возможностей, поведения или
-lifecycle. Полный целевой пользовательский охват ведётся в
-[roadmap #106](https://github.com/Labpics-Team/lab-motion/issues/106).
-
-## Motion JS → root API
-
-| Motion JS | `@labpics/motion` | Заметка |
-|---|---|---|
-| `animate(el, { x: 100 })` | `animate(el, { x: 100 })` | совпадает этот `x/y`-срез; у Motion набор transform-осей шире |
-| `animate(el, { opacity: [0, 1] })` | `animate(el, { opacity: [0, 1] })` | пара `[from, to]` — тот же смысл |
-| `animate(el, { x: 100 }, { type: 'spring', stiffness: 200 })` | `animate(el, { x: 100 }, { spring: { mass: 1, stiffness: 200, damping: 20 } })` | пружина как `SpringParams` |
-| `animate(el, { x: 100 }, { duration: 0.3 })` | `animate(el, { x: 100 }, { duration: 300 })` | **мс, не секунды** |
-| `animate(el, { x: 100 }, { delay: 0.1 })` | `animate(el, { x: 100 }, { delay: 100 })` | мс |
-| `animate('.item', …, { delay: stagger(0.05) })` | `animate('.item', …, { stagger: 50 })` | шаг-мс между целями |
-| `const a = animate(…); a.pause(); a.play()` | то же | после естественного завершения Motion перезапускается, Lab Motion — нет |
-| `await animate(…)` или `animate(…).then(…)` | `await animate(…).finished` | у Motion контрол — thenable; у Lab Motion — отдельный Promise `finished` |
-| `a.time = 0.5` | `a.seek(500)` | у Motion — секунды; Lab Motion использует мс, чтение — `playhead(a).time` (может быть `undefined` при разных фазах или при позднем создании playhead после завершения) |
-| `a.stop()` | `a.stop()` | оба сохраняют текущую позу |
-| `a.cancel()` | прямого эквивалента нет | Motion возвращает initial pose; Lab Motion сохраняет текущую |
-| `animate(el, { '--x': 100 })` | `animate(el, { '--x': ['0px', '100px'] })` | CSS-переменная с юнитом |
-
-## Anime.js (v4) → root API
-
-| Anime.js v4 | `@labpics/motion` | Заметка |
-|---|---|---|
-| `animate(el, { translateX: 100 })` | `animate(el, { x: 100 })` | Anime v4 также допускает shorthand `x`; Lab Motion использует `x/y` |
-| `animate(el, { opacity: [0, 1], duration: 300 })` | `animate(el, { opacity: [0, 1] }, { duration: 300 })` | у Anime параметры — во втором объекте; у Lab Motion опции — третий аргумент |
-| `{ ease: 'inOutCirc' }` | `{ ease: circInOut }` | `circInOut` импортируется из `./easing` |
-| `{ delay: stagger(50) }` | `{ stagger: 50 }` | в Anime v4 `stagger` — именованный импорт |
-| `animate(targets, parameters)` | `animate(targets, props, options)` | разные сигнатуры, общий только one-liner характер |
-
-## Границы root API
-
-Root API объединяет одиночные цели, keyframes, последовательности, числовые
-значения, области компонентов и управление временем. См. [API](api.md) для
-точных поддерживаемых опций. Root animate не поддерживает repeat/mirror/repeatDelay,
-inertia/decay, произвольные object targets и SVG-атрибуты.
-
-Прежний `./animate` сохранён для совместимости; это не ускоренный вариант root.
-Прямой `./native` возвращает браузерные `Animation` и предназначен для
-интеграций с WAAPI, а не для выбора уровня производительности.
-
-## Компонентные области
-
-Для нового кода используйте `scope(root)` из `@labpics/motion` и
-вызывайте `dispose()` у возвращённой области при cleanup. Область управляет локальными анимациями,
-подписками, дочерними областями и значениями. `createAnimateScope` из
-`./animate` остаётся прежним контрактом для мигрирующих потребителей.
-`dispose()` не восстанавливает прежние inline-стили и не заменяет полностью
-Motion useAnimate, Anime Scope или GSAP Context/revert. Если cleanup должен
-вернуть исходный внешний вид оставшегося DOM, восстановите стили отдельно.
-
-## Контролируемая перестановка вместо собственного sortable resolver
-
-Для list/grid используйте `createReorder` из `@labpics/motion/behaviors/reorder`.
-`onReorder` предлагает новый порядок, который обязан принять владелец данных,
-после чего передать новый snapshot через `update`. Это сохраняет привычную
-controlled-модель values/onReorder, но не копирует React `Reorder.Group`.
-
-Resolver headless: вместо wrapper-компонентов получает stable keys и измеренную
-geometry. Для pointer/keyboard + layout используйте [проверяемый рецепт](recipes.md#перестановка-списка-или-сетки).
-Нет неявного drag-follow, автопрокрутки, cross-list transfer или virtualizer.
-Неизмеренные ячейки не угадываются. Native TypeError/RangeError относятся к
-структуре snapshot; ошибки физики внешнего projection сохраняют свой контракт.
-## Обновление непрерывного слежения MotionValue
-
-При `setTarget` в полёте больше нет дополнительного кадра с остановленными часами.
-При обычном перенаправлении `value` и `velocity` на самой границе остаются прежними;
-следующий timestamp продолжает движение от времени этого snapshot. Возврат к уже
-достигнутому значению при `|velocity| < 1e-10` завершает движение и обнуляет
-остаточную скорость без дополнительного `onChange`. Повтор неизменной активной цели
-теперь сохраняет текущую траекторию. Код, намеренно перезапускавший движение через
-повтор `setTarget(sameTarget)`, должен явно выполнить `stop()` перед новым запуском.
-Не используйте повтор цели как способ задерживать движение на кадр.
+При [перестановке элементов](recipes.md#перестановка-списка-или-сетки)
+`createReorder` предлагает порядок через `onReorder`. Обновите список в приложении,
+затем передайте новый порядок в `update`.

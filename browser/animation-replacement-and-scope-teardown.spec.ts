@@ -51,15 +51,18 @@ test('область снимает DOM-listener с однажды прочит�
 test('пример подключения из документации запускает повтор и освобождает компонент', async ({ page }) => {
   await page.clock.install();
   await page.clock.pauseAt(new Date());
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   const initial = await page.evaluate(async () => {
     const { mountMotion } = await import('/browser/.artifacts/motion-root.js');
-    const root = document.createElement('section') as HTMLElement & { dispose(): void };
+    const root = document.createElement('section') as HTMLElement & { dispose(): void; mount(): void };
     root.id = 'motion-recipe';
     root.innerHTML = '<button data-replay>Повтор</button><div class="item"></div><div class="item"></div>';
-    document.body.append(root); root.dispose = mountMotion(root);
-    root.querySelector('button')!.click();
+    document.body.append(root);
+    root.mount = () => { root.dispose = mountMotion(root); };
+    root.mount();
     return root.getAnimations({ subtree: true }).length;
   });
+  await page.locator('#motion-recipe button').press('Enter');
   await page.clock.runFor(80);
   const moved = await page.evaluate(() => {
     const root = document.getElementById('motion-recipe')! as HTMLElement & { dispose(): void };
@@ -72,11 +75,16 @@ test('пример подключения из документации запу
   });
   await page.clock.runFor(80);
   const after = await page.evaluate(() => {
-    const root = document.getElementById('motion-recipe')!;
-    const state = { x: new DOMMatrixReadOnly(getComputedStyle(root.querySelector('.item')!).transform).m41,
-      remaining: root.getAnimations({ subtree: true }).length };
-    root.remove(); return state;
+    const root = document.getElementById('motion-recipe')! as HTMLElement & { dispose(): void; mount(): void };
+    const item = root.querySelector('.item')!;
+    const x = new DOMMatrixReadOnly(getComputedStyle(item).transform).m41;
+    const remaining = root.getAnimations({ subtree: true }).length;
+    root.mount();
+    const remounted = item.getAnimations().length;
+    item.remove(); root.dispose(); root.remove();
+    return { x, remaining, remounted, detached: item.getAnimations().length };
   });
   expect(initial).toBeGreaterThan(0); expect(Math.abs(moved.before)).toBeGreaterThan(.1);
   expect(after.x).toBeCloseTo(moved.stopped, 5); expect(after.remaining).toBe(0);
+  expect(after.remounted).toBeGreaterThan(0); expect(after.detached).toBe(0);
 });

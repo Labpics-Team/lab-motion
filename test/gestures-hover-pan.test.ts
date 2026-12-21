@@ -152,3 +152,30 @@ describe('gestures/pan: порог и события', () => {
     }
   });
 });
+
+it('отмена из onPanStart завершает текущий жест до следующего движения', () => {
+  const calls: string[] = [];
+  const pan = createPan({
+    onPanStart() { calls.push('start'); pan.pointerCancel(); },
+    onPan() { calls.push('move'); },
+    onPanEnd() { calls.push('end'); },
+  });
+  pan.pointerDown({ x: 0, y: 0, t: 0 });
+  pan.pointerMove({ x: 20, y: 0, t: .1 });
+  expect(calls).toEqual(['start', 'end']);
+  expect(pan.panning).toBe(false);
+});
+
+it('даже после исключения в onPanEnd следующий жест начинает свой отсчёт', () => {
+  const moves: number[] = [];
+  const pan = createPan({
+    onPan: event => moves.push(event.dx),
+    onPanEnd() { throw new Error('render'); },
+  });
+  pan.pointerDown({ x: 0, y: 0, t: 0 });
+  pan.pointerMove({ x: 40, y: 0, t: .1 });
+  expect(() => pan.pointerUp({ x: 40, y: 0, t: .2 })).toThrow('render');
+  pan.pointerDown({ x: 80, y: 0, t: .3 });
+  pan.pointerMove({ x: 85, y: 0, t: .4 });
+  expect(moves).toEqual([40, 5]);
+});
