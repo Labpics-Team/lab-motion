@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
-const exportsSource = ['animate', 'sequence', 'scope', 'layout', 'value', 'playhead', 'MotionError']
+const exportsSource = ['move', 'Timeline', 'pause']
   .map(name => `export const ${name} = x => x;`).join('\n');
 
 function put(root: string, path: string, text: string) {
@@ -17,11 +17,11 @@ function put(root: string, path: string, text: string) {
 function fixture(directory: string, name: string) {
   const root = join(directory, name);
   mkdirSync(root);
-  for (const path of ['scripts', 'bench/compare']) {
-    cpSync(join(repository, path), join(root, path), {
-      recursive: true,
-      filter: source => !source.split(/[\\/]/).some(part => ['node_modules', 'results', 'evidence'].includes(part)),
-    });
+  // The consumer-size CLI needs only these oracle inputs, not the live scripts tree.
+  for (const path of ['scripts/size-gate.mjs', 'scripts/compression-oracle.mjs', 'bench/provenance.mjs']) {
+    const target = join(root, path);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(repository, path), target);
   }
   symlinkSync(join(repository, 'node_modules'), join(root, 'node_modules'), 'junction');
   // Только чтение существующего HEAD: фикстура не создаёт Git-коммиты.
@@ -87,19 +87,37 @@ process.on('uncaughtExceptionMonitor', error => {
 }
 
 describe('контракты настоящих CLI сравнительных измерений', () => {
-  it('consumer-size сохраняет восемь реальных esbuild-графов и неизменность входов', async () => {
+  it('consumer-size измеряет каждый экспорт и весь пакет по отдельности', async () => {
     await isolated(async (directory, baseline, candidate) => {
       const output = join(directory, 'report.json');
       const result = await run(directory, 'bench/consumer-size.mjs', [baseline, candidate, output]);
       expect(result.code, result.stderr).toBe(0);
       const report = JSON.parse(readFileSync(output, 'utf8'));
       expect(report.verification).toEqual({ artifactsUnchanged: true, toolchainUnchanged: true, samePublicExports: true });
-      expect(report.results).toHaveLength(8);
+      expect(report.results.map((row: { name: string }) => row.name)).toEqual([
+        'root Timeline', 'root move', 'root pause', 'full root',
+      ]);
       for (const row of report.results) {
         expect(row.baseline.totalGzBytes).toBeGreaterThan(0);
         expect(row.candidate.totalGzBytes).toBe(row.baseline.totalGzBytes);
         expect(row.candidate.exports).toEqual(row.baseline.exports);
       }
+    });
+  }, 120_000);
+
+  it('измеряет новый экспорт без вымышленного исходного веса', async () => {
+    await isolated(async (directory, baseline, candidate) => {
+      put(candidate, 'dist/index.js', `${exportsSource}\nexport const extra = 1;`);
+      const output = join(directory, 'report.json');
+      const result = await run(directory, 'bench/consumer-size.mjs', [baseline, candidate, output]);
+      expect(result.code, result.stderr).toBe(0);
+      const report = JSON.parse(readFileSync(output, 'utf8'));
+      expect(report.schemaVersion).toBe(2);
+      expect(report.verification.samePublicExports).toBe(false);
+      expect(report.results).toContainEqual(expect.objectContaining({
+        name: 'root extra', baseline: null, change: null,
+        candidate: expect.objectContaining({ totalGzBytes: expect.any(Number), exports: ['extra'] }),
+      }));
     });
   }, 120_000);
 
@@ -110,7 +128,7 @@ describe('контракты настоящих CLI сравнительных �
         put(candidate, 'outside.js', 'globalThis.externalRuntime = true;');
         put(candidate, 'dist/index.js', `import '../outside.js';\n${exportsSource}`);
       }
-      if (fault === 'exports') put(candidate, 'dist/index.js', `${exportsSource}\nexport const extra = 1;`);
+      if (fault === 'exports') put(baseline, 'dist/index.js', `${exportsSource}\nexport const extra = 1;`);
       const preload = fault === 'dist' ? mutateOnRead(directory, join(candidate, 'dist/index.js'), 2) : undefined;
       const output = join(directory, 'report.json');
       const result = await run(directory, 'bench/consumer-size.mjs', [baseline, candidate, output], observeRefusal(directory, preload));
@@ -121,8 +139,8 @@ describe('контракты настоящих CLI сравнительных �
       if (fault === 'root') expect(refusal.expected).toBe('string');
       if (fault === 'external') expect(refusal.actual).toBe(false);
       if (fault === 'exports') {
-        expect(refusal.actual).toContain('extra');
-        expect(refusal.expected).not.toContain('extra');
+        expect(refusal.expected).toContain('extra');
+        expect(refusal.actual).not.toContain('extra');
       }
       if (fault === 'dist') {
         expect(readFileSync(join(candidate, 'dist/index.js'), 'utf8')).toBe(`${exportsSource}\n// changed\n`);
@@ -167,17 +185,6 @@ describe('контракты настоящих CLI сравнительных �
         expect(readFileSync(join(candidate, 'dist/easing/index.js'), 'utf8')).toBe('export const cubicBezier = () => x => x;\n// changed\n');
         expect(refusal.actual).not.toBe(refusal.expected);
       }
-      expect(existsSync(output)).toBe(false);
-    });
-  }, 120_000);
-
-  it('transition-profile отвергает одинаковые checkout до запуска браузера', async () => {
-    await isolated(async (directory, _baseline, candidate) => {
-      const output = join(directory, 'transition');
-      const result = await run(directory, 'bench/compare/transition-profile.mjs', [candidate, output, 'js-pair', candidate], observeRefusal(directory));
-      expect(result.code).toBe(1);
-      const refusal = JSON.parse(readFileSync(join(directory, 'refusal.json'), 'utf8'));
-      expect(refusal.frames[0]).toContain(pathToFileURL(join(repository, 'bench/compare/transition-profile.mjs')).href + ':');
       expect(existsSync(output)).toBe(false);
     });
   }, 120_000);

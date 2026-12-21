@@ -1,7 +1,5 @@
 /**
  * test/lit-reconnect.test.ts
- * Класс: А (unit — Lit ReactiveController lifecycle) + Б (regression: reconnect
- * must not permanently freeze the MotionValue).
  *
  * Bug (s18): hostDisconnected() called `this._mv.destroy()`, which sets the
  * MotionValue's internal `_destroyed = true` PERMANENTLY. Since the same
@@ -11,19 +9,6 @@
  * it) resumes `hostConnected()` (re-subscribes onChange) but `setTarget()` is
  * now a permanent no-op forever: the spring is dead, only `destroy()`'s
  * terminal state remains.
- *
- * ── RED PROOF ──────────────────────────────────────────────────────────────
- * On current PR #18 HEAD, hostDisconnected() calls `this._mv.destroy()`.
- * disconnect → reconnect → setTarget(10) → drain the virtual clock queue:
- * the value never leaves its pre-disconnect starting point (0) because
- * `MotionValue.setTarget` early-returns on `this._destroyed`. This test's
- * final assertion (`value` moved past the reconnect starting point toward 10)
- * FAILS on that HEAD — RED for the correct reason (frozen animation, not a
- * missing/broken assertion).
- *
- * After the fix (hostDisconnected() calls `this._mv.stop()` instead of
- * `destroy()`), the same MotionValue instance keeps `_destroyed === false`,
- * so setTarget() after reconnect resumes animating normally → GREEN.
  */
 
 import { describe, expect, it } from 'vitest';

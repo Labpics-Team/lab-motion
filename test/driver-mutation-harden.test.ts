@@ -7,12 +7,12 @@
  *
  * ТЕКУЩИЙ КОНТРАКТ исполняемый: `stryker.driver.config.mjs` мутирует весь
  * `src/driver.ts`, использует capability-shaped driver suite и имеет break >=80;
- * native `ci.yml` требует этот gate на каждом candidate. Точный mutation score
+ * каденцию обязательного прогона задаёт native `ci.yml`. Точный mutation score
  * принадлежит CI/report artifact конкретного SHA, а не устаревающему комментарию.
  *
  * Этот файл остаётся одной частью oracle. Точные state-machine, convergence,
  * fallback, re-entrancy и terminal границы дополнительно закрываются соседними
- * `driver-*-adversarial` / `driver-mutation-phase2b` тестами.
+ * `driver-*-adversarial` / `driver-playback-and-clock-semantics` тестами.
  *
  * Закрываемые КЛАССЫ:
  *   D1 thenable: await резолвится на settle (natural/complete/cancel/stop).

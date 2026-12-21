@@ -1,6 +1,5 @@
 /**
  * test/timeline-settle-contract.test.ts
- * Класс: А (unit/regression) — settle()/tick() API-контракт после merge-gate ревью PR #15.
  *
  * Закрывает 3 находки CodeRabbit на src/timeline/index.ts (commit a6b8a1f):
  *
@@ -12,19 +11,6 @@
  * 3. Ре-энтрантный guard `_tickActive` обязан сброситься даже если onStep
  *    бросает исключение внутри tick() — иначе повторная/дублирующая доставка
  *    кадра от адверсариального scheduler'а навсегда проглатывается (freeze).
- *
- * ── RED PROOF ──────────────────────────────────────────────────────────────
- * Тест 1/2: убрать `if (snapToEnd) _vt = _totalDuration;` из settle() →
- *   `time`/`progress` после complete() без предшествующего тика читаются
- *   как 0 → RED.
- * Тест 3: заменить `try { emit(emitT); } finally { _resolve(); }` на просто
- *   `emit(emitT); _resolve();` → при throwing onStep `_resolve()` не
- *   вызывается → `await tl` (в отдельном `.then` перехвате) никогда не
- *   разрешается → тест таймаутит → RED.
- * Тест 4: убрать `try { ... } finally { _tickActive = false; }` из tick() →
- *   после throw второй вызов того же callback'а (адверсариальная повторная
- *   доставка) молча проглатывается guard'ом → второй onStep не вызывается →
- *   RED.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -186,4 +172,21 @@ describe('timeline settle-contract: endTime-overflow изолирован от �
 
     tl.cancel();
   });
+});
+
+it('external positions are reversible until the caller cancels', () => {
+  const values: number[] = [];
+  const tl = createTimeline({
+    clock: 'external',
+    labels: { middle: 1 },
+    segments: [{ from: 0, to: 80, duration: 2, onStep: (value) => values.push(value) }],
+  });
+  tl.seek(Infinity);
+  tl.seek('middle');
+  expect(tl.time).toBe(1);
+  tl.cancel();
+  tl.seek(0);
+  expect(values).toEqual([80, 40]);
+  expect(tl.time).toBe(1);
+  expect('play' in tl || 'then' in tl).toBe(false);
 });

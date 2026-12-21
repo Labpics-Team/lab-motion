@@ -10,10 +10,6 @@
  *
  * Оракул: ручной lerp v0 + (v1 − v0) · localT против sampleKeyframes на
  * (а) детерминированной сетке точек и (б) seeded-LCG прогоне сегментов.
- *
- * RED-proof (диверсия): в src/internal/sample-keyframes.ts заменить
- *   `const value = from + (to - from) * eased;` → `const value = from;`
- * → оба теста ниже красные (оракул расходится в середине сегмента).
  */
 
 import { describe, expect, it } from 'vitest';

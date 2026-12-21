@@ -2,7 +2,7 @@
  * compositor-compile-work.test.ts — машинный бюджет работы компилятора.
  *
  * Время на разных машинах шумит, поэтому seal считает доминирующую работу:
- * построение адаптивной сетки/RDP. Публичный план обязан построить диагностические
+ * построение адаптивной выборки узлов. Публичный план обязан построить диагностические
  * nodes ровно один раз, а production-путь детей — переиспользовать bounded cache
  * без скрытого построения неиспользуемых diagnostics.
  */
@@ -134,7 +134,7 @@ describe('compositor: бюджет компиляции curve', () => {
     const second = compileSpringPlan(options);
 
     // Внутренняя подготовленная кривая общая, наружу каждый раз выходит только
-    // свежая копия диагностики: повторный public-plan не должен заново гонять grid/RDP.
+    // свежая копия диагностики: повторный public-plan не должен заново гонять sampling.
     expect(work.builds - before).toBe(1);
     expect(first.nodes).not.toBe(second.nodes);
     const original = second.nodes[0]!.progress;

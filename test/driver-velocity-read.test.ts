@@ -2,8 +2,6 @@
  * test/driver-velocity-read.test.ts — ./driver: аналитическое чтение скорости
  * live-рана (геттер `AnimationControls.velocity`, #93 срез 3, контракт C3b).
  *
- * Классы: Б (пин поверхности + покой), А (direct oracle против солвера),
- * В (seeded property/fuzz), вертикаль (handoff driver → MotionValue).
  *
  * Зачем: пункт issue «live-run допускает аналитическое чтение (value, velocity)
  * в произвольный момент». MotionValue закрыл его геттерами value/velocity
@@ -22,25 +20,6 @@
  *       НЕ производная клампованного выхода (канон MotionValue.velocity:
  *       именно её наследует приёмник, clamp-режим не влияет);
  *   (4) всегда конечна.
- *
- * ── RED PROOF (вневременно) ──────────────────────────────────────────────────
- * src/driver.ts не имел `velocity` в AnimationControls: `c.velocity` —
- * undefined → пин `typeof === 'number'` красный, оракулы сравнивают число с
- * undefined, вертикаль сеет undefined в initialVelocity → MotionParamError.
- * RED по правильной причине: отсутствие контракта.
- *
- * ── MUTATION PROOF (тест обязан падать на своей мутации) ─────────────────────
- *   [oracle]    Вернуть progress/время/0 вместо скорости → бит-в-бит сверка
- *               с springUnchecked(...).velocity * range красная.
- *   [units]     Не умножать на range → оракул units/s красный (нормированная
- *               скорость ≠ units/s при range=200).
- *   [clamp-mix] Считать скорость от клампованного выхода (0 в насыщении) →
- *               оракул «overshoot-фаза: скорость отрицательна и аналитична
- *               при clamp:true» красный.
- *   [rest-zero] Убрать ветку покоя (settled → 0) → «после complete/cancel
- *               ровно 0» красный.
- *   [set-leak]  Добавить сеттер velocity → дескриптор-пин «set undefined»
- *               красный.
  */
 
 import { describe, expect, it } from 'vitest';

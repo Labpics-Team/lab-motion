@@ -2,24 +2,10 @@ import { createServer } from 'vite';
 import { chromium, firefox, webkit } from '@playwright/test';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { prepare } from '../prepare.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const receipt = JSON.parse(readFileSync(new URL('./.artifacts/package.json', import.meta.url)));
-const installedBytes = readFileSync(new URL('./node_modules/@labpics/motion/package.json', import.meta.url));
-const installed = JSON.parse(installedBytes);
-const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-const currentChanges = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: root, encoding: 'utf8' }).trim();
-if (receipt.source !== head || receipt.sourceDirty !== false || currentChanges !== '' ||
-    receipt.manifestSha256 !== hash(installedBytes) ||
-    receipt.archiveSha256 !== hash(readFileSync(new URL('./.artifacts/package.tgz', import.meta.url))) ||
-    receipt.projectionSha256 !== hash(readFileSync(new URL('./node_modules/@labpics/motion/dist/projection/index.js', import.meta.url))) ||
-    receipt.package !== installed.name || receipt.version !== installed.version) {
-  throw new Error('Пример не связан с установленным архивом текущего source');
-}
+prepare(import.meta.url);
 const server = await createServer({ root, server: { host: '127.0.0.1', port: 0 } });
 await server.listen();
 const address = server.httpServer.address();

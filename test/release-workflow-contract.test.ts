@@ -1,9 +1,8 @@
+import { parse } from 'yaml';
 import { spawnSync } from 'node:child_process';
 import {
-  existsSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -11,20 +10,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { bashExecutable } from './helpers/bash.js';
 
 const workflowUrl = new URL('../.github/workflows/release.yml', import.meta.url);
 const workflow = readFileSync(workflowUrl, 'utf8').replace(
   /\r\n?/g,
   '\n',
 );
-const ciWorkflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
-  .replace(/\r\n?/g, '\n');
 const releasePackage = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ) as { version: string };
 const releaseVersion = releasePackage.version;
 const releaseTag = `v${releaseVersion}`;
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
+const bash = bashExecutable();
 const supportedReplayTag = 'v0.3.0';
 const unsupportedReplayTag = 'v0.2.0';
 const releaseReplayProtocolBase = '851a37c9ff53beb3f46f466c0d1f1e92130fb46d';
@@ -81,19 +80,6 @@ function stepRun(jobName: string, stepName: string): string {
   return bashRun(namedStep(job(jobName), stepName), stepName);
 }
 
-function bashExecutable(): string {
-  if (process.platform !== 'win32') return 'bash';
-  const candidates = [
-    process.env['GIT_BASH_PATH'],
-    'C:\\Program Files\\Git\\bin\\bash.exe',
-    'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
-  ];
-  const executable = candidates.find((candidate): candidate is string =>
-    typeof candidate === 'string' && existsSync(candidate));
-  if (executable === undefined) throw new Error('Git Bash отсутствует');
-  return executable;
-}
-
 function gitOutput(args: string[], cwd = repositoryRoot): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
   if (result.status !== 0) {
@@ -135,13 +121,22 @@ function withCheckout<T>(ref: string, run: (workspace: string) => T): T {
 const taggedSourceSha = gitOutput(['rev-parse', `${supportedReplayTag}^{}`]);
 const mainSourceSha = gitOutput(['rev-parse', 'HEAD']);
 
-function executeResolve(scenario: ResolveScenario) {
+function executeResolve(scenario: ResolveScenario, {
+  inputVersion = releaseVersion,
+  tagSourceSha = taggedSourceSha,
+  manifestAvailable = true,
+} = {}) {
   const script = `
 GITHUB_OUTPUT=$(mktemp)
 trap 'rm -f "$GITHUB_OUTPUT"' EXIT
 export GITHUB_OUTPUT
 gh() {
   [[ "$1" == "api" ]] || return 90
+  if [[ "$2" == "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$GITHUB_SHA" ]]; then
+    [[ -z "$INPUT_VERSION" && "$MANIFEST_AVAILABLE" == "1" ]] || return 94
+    printf '%s\\n' "$MANIFEST_VERSION"
+    return 0
+  fi
   if [[ "$2" == "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$EXPECTED_TAG" ]]; then
     case "$GH_SCENARIO" in
       absent) return 0 ;;
@@ -170,7 +165,7 @@ ${stepRun('resolve', 'Resolve and validate version')}
 cat "$GITHUB_OUTPUT"
 `;
   return spawnSync(
-    bashExecutable(),
+    bash,
     ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script],
     {
       encoding: 'utf8',
@@ -183,8 +178,10 @@ cat "$GITHUB_OUTPUT"
         GITHUB_REPOSITORY: 'Labpics-Team/lab-motion',
         GITHUB_SHA: mainSourceSha,
         EXPECTED_TAG: releaseTag,
-        INPUT_VERSION: releaseVersion,
-        TAGGED_SOURCE_SHA: taggedSourceSha,
+        INPUT_VERSION: inputVersion,
+        TAGGED_SOURCE_SHA: tagSourceSha,
+        MANIFEST_VERSION: releaseVersion,
+        MANIFEST_AVAILABLE: manifestAvailable ? '1' : '0',
       },
     },
   );
@@ -226,7 +223,7 @@ ${stepRun('verify', 'Verify release source')}
 cat "$GITHUB_OUTPUT"
 `;
     return spawnSync(
-      bashExecutable(),
+      bash,
       ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script],
       {
         cwd: workspace,
@@ -242,98 +239,6 @@ cat "$GITHUB_OUTPUT"
       },
     );
   });
-}
-
-function gitFile(sha: string, path: string): string {
-  const result = spawnSync('git', ['show', `${sha}:${path}`], { cwd: repositoryRoot, encoding: 'utf8' });
-  if (result.status !== 0) throw new Error(result.stderr);
-  return result.stdout;
-}
-
-function executePnpmActivation(sourceSha: string, workflowSha = mainSourceSha,
-  program = stepRun('verify', 'Activate pinned pnpm')) {
-  const workspace = mkdtempSync(join(tmpdir(), 'labmotion-release-pnpm-'));
-  const captured = join(workspace, 'captured-installer.mjs');
-  const manifest = gitFile(sourceSha, 'package.json');
-  const expectedInstaller = gitFile(mainSourceSha, 'scripts/setup-pnpm.mjs');
-  writeFileSync(join(workspace, 'package.json'), manifest);
-  writeFileSync(join(workspace, 'expected-installer.mjs'), expectedInstaller);
-  try {
-    // Настоящие Git blobs обеих ревизий; node подставлен, npm не запускается.
-    const script = `
-RUNNER_TEMP=$(mktemp -d "$TEST_TEMP_ROOT/run.XXXXXXXX")
-export RUNNER_TEMP
-git() { command git -C "$OBJECT_REPO" "$@"; }
-node() {
-  [[ "$#" -eq 2 && "$2" == package.json ]] || return 90
-  cmp -s "$1" "$EXPECTED_INSTALLER" || { echo 'installer execution preceded binding' >&2; return 91; }
-  cp "$1" "$CAPTURED_INSTALLER"
-  echo activated_manifest=package.json
-}
-${program}
-`;
-    const result = spawnSync(bashExecutable(), ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script], {
-      cwd: workspace, encoding: 'utf8',
-      env: {
-        ...process.env,
-        TEST_TEMP_ROOT: workspace.replaceAll('\\', '/'),
-        OBJECT_REPO: repositoryRoot.replaceAll('\\', '/'),
-        EXPECTED_INSTALLER: join(workspace, 'expected-installer.mjs').replaceAll('\\', '/'),
-        CAPTURED_INSTALLER: captured.replaceAll('\\', '/'),
-        EXPECTED_SOURCE_SHA: sourceSha,
-        WORKFLOW_SHA: workflowSha,
-      },
-    });
-    return { ...result, manifest,
-      installer: existsSync(captured) ? readFileSync(captured, 'utf8') : undefined,
-      temporaryFiles: readdirSync(workspace).filter(name => name.startsWith('run.'))
-        .flatMap(name => readdirSync(join(workspace, name))),
-    };
-  } finally { rmSync(workspace, { recursive: true, force: true }); }
-}
-
-function assertVitestDiagnostics(source: string): void {
-  const vitestStep = namedStep(source, 'Vitest');
-  const id = /^        id: ([a-z][a-z0-9_-]*)$/m.exec(vitestStep)?.[1];
-  if (id === undefined) throw new Error('Vitest diagnostics: id шага отсутствует');
-  const artifactPath = 'vitest.log';
-  if (/uses:\s*actions\/upload-artifact@/.test(source)) {
-    throw new Error('Vitest diagnostics: журнал обычного CI не требует повторного архива');
-  }
-
-  const workspace = mkdtempSync(join(tmpdir(), 'labmotion-vitest-diagnostics-'));
-  try {
-    const diagnostic = 'forced Vitest diagnostic';
-    const result = spawnSync(
-      bashExecutable(),
-      [
-        '--noprofile',
-        '--norc',
-        '-e',
-        '-o',
-        'pipefail',
-        '-c',
-        `pnpm() { printf '%s\\n' "$FORCED_DIAGNOSTIC"; return 37; }\n${bashRun(vitestStep, 'Vitest')}`,
-      ],
-      {
-        cwd: workspace,
-        encoding: 'utf8',
-        env: { ...process.env, FORCED_DIAGNOSTIC: diagnostic },
-      },
-    );
-    if (result.status !== 37) {
-      throw new Error(`Vitest diagnostics: exit status ${String(result.status)} вместо 37`);
-    }
-    const uploadedFile = join(workspace, artifactPath);
-    if (!existsSync(uploadedFile)) {
-      throw new Error(`Vitest diagnostics: ${artifactPath} не создан шагом Vitest`);
-    }
-    if (!readFileSync(uploadedFile, 'utf8').includes(diagnostic)) {
-      throw new Error('Vitest diagnostics: stderr/stdout Vitest потерян');
-    }
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
-  }
 }
 
 function publishProgram(source = workflow): string {
@@ -395,32 +300,13 @@ function runBlocks(): string[] {
 }
 
 describe('release workflow: граница тега и npm OIDC', () => {
-  it('CI загружает историю для проверки provenance-предка', () => {
-    const checkoutStart = ciWorkflow.indexOf('      - name: Checkout');
-    const checkoutEnd = ciWorkflow.indexOf('      - name: GitHub Actions contract', checkoutStart);
-    const checkout = ciWorkflow.slice(checkoutStart, checkoutEnd);
-
-    expect(checkout).toContain('          fetch-depth: 0');
+  it('проверка предка релиза получает полную историю', () => {
+    const release = parse(workflow) as { jobs: { verify: { steps: { uses?: string; with?: Record<string, unknown> }[] } } };
+    const checkout = release.jobs.verify.steps.find(item => item.uses?.startsWith('actions/checkout@'));
+    expect(checkout?.with?.['fetch-depth']).toBe(0);
   });
 
-  it('CI сохраняет диагностический вывод и исходный отказ без отдельного архива', () => {
-    expect(() => assertVitestDiagnostics(ciWorkflow)).not.toThrow();
-
-    const mutants = [
-      ciWorkflow.replace('        id: vitest\n', ''),
-      ciWorkflow.replace(' 2>&1 | tee vitest.log', ''),
-      ciWorkflow.replace('status=${PIPESTATUS[0]}', 'status=0'),
-      ciWorkflow.replace('exit "$status"', 'exit 0'),
-      ciWorkflow + '\n# producer\nuses: actions/upload-artifact@0123456789012345678901234567890123456789\n',
-    ];
-    for (const mutant of mutants) {
-      expect(() => assertVitestDiagnostics(mutant)).toThrow(/Vitest diagnostics/);
-    }
-  });
-
-  it('CI валидирует сохранённую дату, а release проверяет выбранный режим даты', () => {
-    expect(ciWorkflow.split('\n'))
-      .toContain('          node scripts/check-release.mjs "v${version}" --validate-stored-date');
+  it('release проверяет выбранный режим даты', () => {
     expect(job('verify'))
       .toContain('node scripts/check-release.mjs "$RELEASE_TAG" "$RELEASE_DATE"');
   });
@@ -446,14 +332,34 @@ describe('release workflow: граница тега и npm OIDC', () => {
     expect(resolve).not.toContain('2>/dev/null || true');
   });
 
-  it('первый release intent сохраняет текущую UTC-дату и HEAD main', () => {
-    const result = executeResolve('absent');
+  it('обычный выпуск берёт версию и SHA выбранного main без ввода', () => {
+    const result = executeResolve('absent', { inputVersion: '' });
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(outputs(result.stdout)).toMatchObject({
       release_tag: releaseTag,
       release_date: '2026-09-05',
       source_sha: mainSourceSha,
+      version: releaseVersion,
     });
+  });
+
+  it('пустой ввод повторяет выпуск только при теге на выбранном SHA', () => {
+    const current = executeResolve('direct', { inputVersion: '', tagSourceSha: mainSourceSha });
+    expect(current.status, current.stderr).toBe(0);
+    expect(outputs(current.stdout)).toMatchObject({
+      release_date: '--validate-stored-date', source_sha: mainSourceSha,
+    });
+    const older = executeResolve('direct', { inputVersion: '' });
+    expect(older.status).not.toBe(0);
+    expect(older.stdout).toContain('не к выбранному');
+    expect(outputs(older.stdout)).not.toHaveProperty('source_sha');
+  });
+
+  it('отказ чтения manifest не выбирает старый выпуск или текущую дату', () => {
+    const result = executeResolve('direct', { inputVersion: '', manifestAvailable: false });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toContain('не удалось прочитать версию package.json');
+    expect(outputs(result.stdout)).not.toHaveProperty('source_sha');
   });
 
   it.each(['direct', 'annotated'] as const)(
@@ -498,46 +404,6 @@ describe('release workflow: граница тега и npm OIDC', () => {
 
     const check = executeTaggedReleaseCheck(supportedReplayTag);
     expect(check.status, `${check.stdout}\n${check.stderr}`).toBe(0);
-  });
-
-  it.each([['current', mainSourceSha], ['historical v0.3.0', releaseReplayProtocolBase]])(
-    '%s использует установщик workflow и manifest выпускаемого source', (_, sourceSha) => {
-      const result = executePnpmActivation(sourceSha!);
-      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-      expect(result.installer).toBe(gitFile(mainSourceSha, 'scripts/setup-pnpm.mjs'));
-      expect(result.manifest).toBe(gitFile(sourceSha!, 'package.json'));
-      expect(JSON.parse(result.manifest).packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+$/);
-      expect(outputs(result.stdout)).toMatchObject({ activated_manifest: 'package.json' });
-      expect(result.temporaryFiles).toEqual([]);
-      if (sourceSha === releaseReplayProtocolBase) {
-        expect(() => gitFile(sourceSha, 'scripts/setup-pnpm.mjs')).toThrow();
-      }
-    },
-  );
-
-  it.each(['main', '0'.repeat(40), releaseReplayProtocolBase])(
-    'не исполняет установщик при неверной или неподдержанной ревизии workflow: %s', (workflowSha) => {
-      const result = executePnpmActivation(releaseReplayProtocolBase, workflowSha);
-      expect(result.status).not.toBe(0);
-      expect(result.installer).toBeUndefined();
-      expect(outputs(result.stdout)).not.toHaveProperty('activated_manifest');
-      expect(result.temporaryFiles).toEqual([]);
-    },
-  );
-
-  it('отвергает подмену ревизии source, отсутствующий helper и исполнение до привязки bytes', () => {
-    const program = stepRun('verify', 'Activate pinned pnpm');
-    for (const mutant of [
-      program.replaceAll('$WORKFLOW_SHA', '$EXPECTED_SOURCE_SHA'),
-      program.replaceAll('scripts/setup-pnpm.mjs', 'scripts/missing-pnpm.mjs'),
-      program.replace('git show "$WORKFLOW_SHA:scripts/setup-pnpm.mjs" > "$installer"\n', ''),
-    ]) {
-      const result = executePnpmActivation(releaseReplayProtocolBase, mainSourceSha, mutant);
-      expect(result.status).not.toBe(0);
-      expect(result.installer).toBeUndefined();
-      expect(outputs(result.stdout)).not.toHaveProperty('activated_manifest');
-      expect(result.temporaryFiles).toEqual([]);
-    }
   });
 
   it('до setup/install отклоняет настоящий v0.2.0 checkout с неподдерживаемым протоколом', { timeout: 15000 }, () => {
@@ -716,7 +582,7 @@ describe('release workflow: fail-closed npm registry state machine', () => {
       { status: 0, stderr: '' };
     expect(yaml.status, yaml.stderr).toBe(0);
     for (const block of runBlocks()) {
-      const shell = spawnSync(bashExecutable(), ['--noprofile', '--norc', '-n'], {
+      const shell = spawnSync(bash, ['--noprofile', '--norc', '-n'], {
         input: block,
         encoding: 'utf8',
         timeout: 5000,

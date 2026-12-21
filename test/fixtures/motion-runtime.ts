@@ -12,7 +12,7 @@ export function harness(native = false) {
     render: cb => { renders.add(cb); return () => { renders.delete(cb); }; },
     cancelAll() { updates.clear(); renders.clear(); },
   };
-  const effects: Array<{ currentTime: number | null; playbackRate: number; updatePlaybackRate(rate: number): void; cancelled: boolean; keys: Keyframe[]; timing: KeyframeAnimationOptions; finished: Promise<unknown>; complete(): void; cancel(): void }> = [];
+  const effects: Array<{ currentTime: number | null; readonly playState: AnimationPlayState; playbackRate: number; updatePlaybackRate(rate: number): void; pause(): void; play(): void; cancelled: boolean; keys: Keyframe[]; timing: KeyframeAnimationOptions; finished: Promise<unknown>; complete(): void; cancel(): void }> = [];
   const host: RuntimeHost = { frame: loop, now: () => time, reduced: () => false,
     styles: element => (element as HTMLElement).style, supports: () => native };
   const engine = new Runtime(host);
@@ -27,17 +27,37 @@ export function harness(native = false) {
     setProperty(key: string, value: string) { values.set(key, value); writes.push([key, value]); },
     getPropertyValue(key: string) { return values.get(key) ?? ''; },
   }, ...(native ? { animate(keys: Keyframe[], timing: KeyframeAnimationOptions) {
-    let finish!: () => void;
-    const effect = { keys, timing, currentTime: 0 as number | null, playbackRate: 1, cancelled: false,
+    let finish!: () => void; let completed = false, paused = false;
+    let time: number | null = 0;
+    const completion = () => new Promise<void>(resolve => { finish = resolve; });
+    let finished = completion();
+    const effect = { keys, timing, get currentTime() { return time; },
+      set currentTime(value: number | null) {
+        time = value;
+        if (completed && value !== null && value < Number(timing.duration) + (timing.delay ?? 0)) { completed = false; finished = completion(); }
+      },
+      playbackRate: 1, cancelled: false,
       updatePlaybackRate(rate: number) { effect.playbackRate = rate; },
-      finished: new Promise<void>(resolve => { finish = resolve; }),
-      complete() { finish(); }, cancel() { effect.cancelled = true; } };
+      pause() { paused = true; }, play() { paused = false; },
+      get playState(): AnimationPlayState { return effect.cancelled ? "idle" : paused ? "paused" : completed ? "finished" : "running"; },
+      get finished() { return finished; },
+      complete() { completed = true; finish(); }, cancel() { effect.cancelled = true; } };
     effects.push(effect); return effect;
   } } : {}) } as unknown as HTMLElement;
-  return { host, runtime, element, effects, writes, values, updates, renders,
-    setClock(at: number) { time = at; },
-    update(at: number) { time = at; for (const cb of [...updates]) cb(); },
-    paint() { for (const cb of [...renders]) cb(); },
+  // Linear native effects cover these model tests. Read their own keyframes, not the underlying CSS.
+  function pose(key: 'x' | 'y' | 'opacity'): number {
+    const property = key === 'opacity' ? key : 'transform';
+    const read = (text: string): number => key === 'opacity' ? Number(text || 1)
+      : Number((key === 'x' ? /translate\(([^p]+)px/ : /translate\([^,]+,([^p]+)px/).exec(text)?.[1] ?? 0);
+    const effect = effects.slice().reverse().find(e => !e.cancelled && e.currentTime !== null && e.keys[0]![property] !== undefined);
+    if (!effect) return read(values.get(property) ?? '');
+    if (effect.timing.easing !== 'linear') throw Error('Use a browser for non-linear native poses');
+    const duration = Number(effect.timing.duration), elapsed = effect.currentTime! - (effect.timing.delay ?? 0);
+    const progress = elapsed < 0 ? 0 : duration === 0 ? 1 : Math.min(1, elapsed / duration);
+    const from = read(String(effect.keys[0]![property])), to = read(String(effect.keys[1]![property]));
+    return from + (to - from) * progress;
+  }
+  return { host, runtime, element, effects, writes, values, updates, renders, pose,
     step(at: number) { time = at; for (const cb of [...updates]) cb(); for (const cb of [...renders]) cb(); },
     x() { return Number(/translate\(([^p]+)px/.exec(values.get('transform') ?? '')?.[1] ?? 0); },
     y() { return Number(/translate\([^,]+,([^p]+)px/.exec(values.get('transform') ?? '')?.[1] ?? 0); },

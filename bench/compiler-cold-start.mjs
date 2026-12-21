@@ -6,7 +6,7 @@
  * КАЖДЫЙ вызов; animateCompiled читает precomputed-литерал и сразу зовёт WAAPI.
  * element.animate заглушён (одинаков для обоих путей) — изолируем именно
  * элиминированное вычисление. Это НЕ CI-гейт (структурную элиминацию из бандла
- * запечатывают scripts/compiler-acceptance.mjs и browser/17-compiler-native);
+ * запечатывают scripts/compiler-acceptance.mjs и browser/compiler-native-equivalence);
  * тут — воспроизводимая величина per-call выигрыша, публикуемая как факт.
  */
 

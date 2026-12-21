@@ -1,8 +1,6 @@
 /**
  * test/compositor-fallback-matrix.test.ts — матрица деградации compositor-пути (M4).
  *
- * Классы: А (маршрутизация тира → движок: WAAPI/linear/matchMedia моки),
- * Д (mutation/RED + негативные контроли), contract (диагностический `tier`).
  *
  * Каждый РЯД матрицы проверяется отдельным моком отсутствия возможности:
  *   compositor      — WAAPI + CSS.supports(linear)=true  → Element.animate вызван.
@@ -10,18 +8,6 @@
  *   raf             — нет WAAPI, requestFrame инжектирован → живой rAF сходится.
  *   reduced         — matchMedia reduce=true               → снап к цели, animate НЕ вызван.
  *   ssr             — нет WAAPI, нет DOM, нет requestFrame  → тир 'ssr' (движок = живой rAF-шим).
- *
- * ── RED PROOF (мутанты, которые ловит файл) ────────────────────────────────────
- * - Снять reduce-проверку в resolveCompositorTier → reduced-ряд получит 'compositor'
- *   (есть target+CSS) → animate вызван → «reduced: animate НЕ вызван» RED.
- * - Снять linear()-проверку (всегда true) → waapi-no-linear-ряд станет 'compositor'
- *   → animate вызван → «waapi-no-linear: живой путь» RED.
- * - Инвертировать precedence (WAAPI раньше reduce) → «reduced перекрывает WAAPI» RED.
- * - Убрать мемо supportsLinearEasing → «CSS.supports вызван один раз» RED (2 вызова).
- *
- * Герметичность: globalThis.CSS/Element мокаются и восстанавливаются в afterEach;
- * __resetDetectionCache() сбрасывает мемо linear() между рядами (иначе первый ряд
- * отравил бы последующие). matchMedia инжектируется пер-контроллер (не глобаль).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

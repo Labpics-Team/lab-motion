@@ -1,19 +1,11 @@
 /**
  * test/animate-facade-ssr.test.ts — SSR-безопасность субпутя ./animate.
  *
- * Класс: contract (инвариант 4 пакета — импорт любого субпутя не трогает
- * window/document; DOM-обращения только внутри вызова animate()).
  *
  * Среда vitest — node: window/document отсутствуют. Если бы модуль читал DOM
  * на верхнем уровне, сам import упал бы ReferenceError'ом — тесты ниже
  * дополнительно пиняют, что импорт ничего не создал и вызов деградирует
  * ЧИСТОЙ доменной ошибкой (MotionParamError), а не ReferenceError.
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * На заглушке (export {}) «animate — функция» падал бы своим ассертом.
- * Mutation proof: добавить в модуль top-level `document.title` → import в node
- * бросает → весь файл красный; резолвить селектор через замыкание, захваченное
- * на импорте → тест «MotionParamError, не ReferenceError» красный.
  */
 
 import { describe, expect, it } from 'vitest';

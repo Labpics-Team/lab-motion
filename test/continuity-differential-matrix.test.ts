@@ -4,9 +4,6 @@
  * ПРОВЕРКИ. Все пары реализованы срезами 1–5 — сьют born-green фиксирует
  * контракт целиком; любой RED здесь = найденный дефект контракта.
  *
- * Классы: Б (characterization-пины стыков) + А (direct oracle: бит-в-бит
- * против solveSpring/readCompositorSpring/springUnchecked) + В (seeded LCG
- * fuzz на финитность) + Д (mutation proof ниже).
  *
  * ── ПАРЫ (строки матрицы) ────────────────────────────────────────────────────
  *   P1  mv-retarget         spring→spring: MotionValue.setTarget в полёте
@@ -53,39 +50,6 @@
  * drive, driver) и у сегментера (makeSpringValueSampler). Пин ниже фиксирует
  * бит-в-бит паритет всех трёх точек на сетке (under/critical/over × t × v0):
  * подмена/раздвоение солвера кусается точным toBe.
- *
- * ── MUTATION PROOF (8 мутантов посеяны руками в РАЗНЫЕ пары, каждый кусался,
- *    откачены; перечислены ФАКТИЧЕСКИЕ падения этого сьюта) ───────────────────
- *   [M1 sign-v0 → P1]      motion-value.ts setTarget: захват скорости с
- *                          минусом (−this._velocity) → 6 RED: P1×C1 (ratio −1),
- *                          P1×SIGN, P7×C1 (differential-хвост разошёлся),
- *                          P7×SIGN, P7×UNITS, P8×SIGN.
- *   [M2 capture-loss → P7/P8/P10] motion-value.ts: игнорировать
- *                          opts.initialVelocity (:= 0) → 9 RED: P1×NONFIN
- *                          (fail-fast донора исчез), P7×C1/SIGN/UNITS,
- *                          P8×C1/SIGN, P10×C1/SIGN/NONFIN.
- *   [M3 sample-sign → P5/P6] gestures pointerDown: синтетический сэмпл вдоль
- *                          +v (x + vx·Δt вместо x − vx·Δt) → 4 RED:
- *                          P5×SIGN/SETTLE, P6×SIGN/SETTLE (унаследованная
- *                          скорость зеркалится, объект едет назад).
- *   [M4 clamp-kill → P1/P7/P8] motion-value.ts _tick: velocity := 0 при
- *                          clamp:true → 9 RED: P1×C0/C1/SIGN/DEGEN/REST/CLAMP,
- *                          P7×CLAMP, P8×SIGN/CLAMP (hidden state мёртв).
- *   [M5 solver-swap → пин В] compositor readCompositorSpring: t·(1+1e-7)
- *                          (вторая «почти та же» математика) → 2 RED: оба
- *                          compositor-пина паритета (нормированный 0→1 и
- *                          денормализация) — toBe бит-в-бит кусается.
- *   [M6 units → P10]       driver.ts velocity: ÷1000 (units/ms) → 2 RED:
- *                          P10×UNITS (бит-оракул springUnchecked·range),
- *                          P10×CLAMP.
- *   [M7 units → P3/P9]     main-unit.ts tween dpdt: slope/durationMs без
- *                          ×1000 → 4 RED: P3×C1 (250→0.25), P3×SIGN,
- *                          P3×UNITS (500→0.5), P9×UNITS.
- *   [M8 v0-norm → P2]      drive.ts: нормировка v0·range вместо v0/range →
- *                          3 RED: P2×C1 (оракул расходится со 2-го кадра),
- *                          P2×UNITS, P2×CLAMP.
- *
- * Детерминизм: время только через инжектируемые часы; фазз — seeded LCG.
  */
 
 import { describe, expect, it } from 'vitest';

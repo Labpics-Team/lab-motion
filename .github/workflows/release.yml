@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Версия x.y.z — новый тег из HEAD main; rerun проверяет существующий тег"
-        required: true
+        description: "Только для повтора прежнего выпуска (x.y.z); по умолчанию — версия выбранного main"
+        required: false
         type: string
 
 # Каждый job объявляет только собственные полномочия.
@@ -44,6 +44,13 @@ jobs:
           VERSION="$INPUT_VERSION"
           [[ "$GITHUB_REF" == "refs/heads/main" ]] \
             || { echo "::error::релиз разрешён только ручным запуском с main, получено: $GITHUB_REF"; exit 1; }
+          if [[ -z "$VERSION" ]]; then
+            if ! VERSION=$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$GITHUB_SHA" \
+              --jq '.content | gsub("[[:space:]]"; "") | @base64d | fromjson | .version | strings'); then
+              echo "::error::не удалось прочитать версию package.json из $GITHUB_SHA"
+              exit 1
+            fi
+          fi
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
             || { echo "::error::version обязана быть x.y.z, получено: $VERSION"; exit 1; }
           RELEASE_TAG="v$VERSION"
@@ -75,6 +82,10 @@ jobs:
             [[ -n "${TAG_SOURCE_SHA:-}" ]] \
               || { echo "::error::$RELEASE_TAG не раскрывается в commit"; exit 1; }
             if [[ "$TAG_SOURCE_SHA" != "$GITHUB_SHA" ]]; then
+              if [[ -z "$INPUT_VERSION" ]]; then
+                echo "::error::$RELEASE_TAG уже относится к $TAG_SOURCE_SHA, не к выбранному $GITHUB_SHA. Для нового выпуска обновите package.json; для повтора явно укажите $VERSION."
+                exit 1
+              fi
               echo "::warning::$RELEASE_TAG уже существует на $TAG_SOURCE_SHA; релиз сверяется с тегом вместо HEAD main $GITHUB_SHA"
             fi
             SOURCE_SHA="$TAG_SOURCE_SHA"
@@ -95,7 +106,7 @@ jobs:
     if: >-
       github.repository == 'Labpics-Team/lab-motion' && !cancelled() &&
       needs.resolve.result == 'success'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
@@ -139,27 +150,15 @@ jobs:
           echo "artifact_name=npm-package-$SOURCE_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false
 
       - name: Activate pinned pnpm
-        shell: bash
-        env:
-          WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
-          set -euo pipefail
-          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] \
-            || { echo "::error::workflow_sha должен быть полным SHA"; exit 1; }
-          [[ "$(git cat-file -t "$WORKFLOW_SHA")" == commit ]] \
-            || { echo "::error::ревизия workflow недоступна или не commit"; exit 1; }
-          [[ "$(git cat-file -t "$WORKFLOW_SHA:scripts/setup-pnpm.mjs")" == blob ]] \
-            || { echo "::error::установщик отсутствует в ревизии workflow"; exit 1; }
-          installer=$(mktemp --suffix=.mjs "$RUNNER_TEMP/setup-pnpm.XXXXXXXX")
-          trap 'rm -f -- "$installer"' EXIT
-          git show "$WORKFLOW_SHA:scripts/setup-pnpm.mjs" > "$installer"
-          node "$installer" package.json
+          corepack enable
+          corepack install --global pnpm@11.11.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -170,24 +169,11 @@ jobs:
       - name: Verify release identity
         run: node scripts/check-release.mjs "$RELEASE_TAG" "$RELEASE_DATE"
 
-      - name: Issue forms schema
-        run: node scripts/check-issue-forms.mjs
-
       - name: Build
         run: pnpm build
 
-      - name: Install browser conformance engines
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
-
-      - name: Browser conformance
-        run: pnpm test:browser:all
-
-      - name: Factual documentation drift
-        run: node scripts/check-docs-facts.mjs
-
       - name: Test
         run: pnpm test
-
 
       - name: Size gate
         run: pnpm size
@@ -206,6 +192,14 @@ jobs:
             || { echo "::error::ожидался ровно один tgz, найдено: ${#archives[@]}"; exit 1; }
           echo "tarball_name=$(basename "${archives[0]}")" >> "$GITHUB_OUTPUT"
 
+      - name: Install browser conformance engines
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+
+      - name: Browser conformance
+        env:
+          LAB_MOTION_TARBALL: ${{ github.workspace }}/release-artifact/${{ steps.pack.outputs.tarball_name }}
+        run: pnpm test:browser:all
+
       - name: Pack smoke on release candidate
         env:
           TARBALL: release-artifact/${{ steps.pack.outputs.tarball_name }}
@@ -219,7 +213,7 @@ jobs:
       # pnpm 11 сам требует более новый patch Node 22, поэтому floor-проверка
       # получает уже собранный tgz и исполняет только consumer runtime.
       - name: Setup exact consumer Node floor
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.0.0"
           package-manager-cache: false
@@ -282,7 +276,7 @@ jobs:
 
     steps:
       - name: Setup Node for npm trusted publishing
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org

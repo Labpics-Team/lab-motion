@@ -1,4 +1,4 @@
-name: Полная стоимость движения
+name: Import size and easing comparison
 
 on:
   workflow_call:
@@ -16,10 +16,10 @@ env:
 
 jobs:
   compare:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
-    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - name: Проверить identity baseline
+      - name: Check the baseline commit
         shell: bash
         env:
           BASELINE: ${{ inputs.baseline }}
@@ -27,30 +27,30 @@ jobs:
           set -euo pipefail
           [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
 
-      - name: Получить проверяемый источник
+      - name: Check out the candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: candidate
           persist-credentials: false
-          fetch-depth: 0
 
-      - name: Получить baseline
+      - name: Check out the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: baseline
           ref: ${{ inputs.baseline }}
           persist-credentials: false
-          fetch-depth: 0
 
-      - name: Настроить Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
 
-      - name: Активировать pnpm
-        run: node candidate/scripts/setup-pnpm.mjs candidate/package.json
+      - name: Set up pnpm
+        run: |
+          corepack enable
+          corepack install --global pnpm@11.11.0
 
-      - name: Собрать обе версии
+      - name: Build both versions
         id: build
         run: |
           pnpm --dir baseline install --frozen-lockfile
@@ -58,41 +58,15 @@ jobs:
           pnpm --dir baseline build
           pnpm --dir candidate build
 
-      - name: Измерить каждый публичный root-импорт
+      - name: Measure bundle size for each public root import
         run: |
           mkdir -p "$RUNNER_TEMP/motion-performance"
           node candidate/bench/consumer-size.mjs baseline candidate "$RUNNER_TEMP/motion-performance/consumer-size.json"
 
-      - name: Сравнить численное ядро easing
+      - name: Compare easing calculations
         run: node candidate/bench/easing-pair.mjs baseline candidate "$RUNNER_TEMP/motion-performance/easing.json"
 
-      - name: Установить зависимости сравнения
-        run: pnpm --dir candidate/bench/compare install --frozen-lockfile
-
-      - name: Установить Chromium
-        run: pnpm --dir candidate/bench/compare exec playwright install --with-deps chromium
-
-      - name: Проверить контракты CLI в настоящем Chromium
-        run: xvfb-run -a node --test candidate/bench/compare/transition-profile.contract.test.mjs
-
-      - name: Сравнить spring и JS-исполнение с baseline
-        shell: bash
-        run: |
-          set -euo pipefail
-          xvfb-run -a node candidate/bench/compare/transition-profile.mjs candidate "$RUNNER_TEMP/motion-performance/spring" spring-pair baseline
-          xvfb-run -a node candidate/bench/compare/transition-profile.mjs candidate "$RUNNER_TEMP/motion-performance/js" js-pair baseline
-
-      - name: Сравнить полную стоимость в одном браузере
-        shell: bash
-        run: |
-          set -euo pipefail
-          xvfb-run -a node candidate/bench/compare/transition-profile.mjs candidate "$RUNNER_TEMP/motion-performance/transition" full baseline
-
-      - name: Проверить сравнительные утверждения
-        working-directory: candidate/bench/compare
-        run: xvfb-run -a node bench.mjs
-
-      - name: Измерить потребительские сборки
+      - name: Check bundle size limits for both versions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
@@ -103,3 +77,12 @@ jobs:
           node candidate/scripts/size-gate.mjs | tee "$RUNNER_TEMP/motion-performance/candidate-size.txt" || motion_size_status=1
           exit "$motion_size_status"
 
+      - name: Upload benchmark results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: motion-performance-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/motion-performance/
+          retention-days: 5
+          if-no-files-found: error

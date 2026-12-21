@@ -1,33 +1,5 @@
 /**
  * test/projection-driver.test.ts — headless-драйвер ./projection (driver.ts).
- * Классы: Б (контракт драйвера) + В (детерминизм, continuity-differential) +
- * Д (mutation-proof). Спека: §2.3 (модель прогресса §2.3.1, velocity continuity
- * §2.3.2, V0_CAP), §4 (interruption-матрица 4.1/4.3/4.6/4.8), §7.4.
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Namespace-import + pick-хелпер (канон test/animate-facade-helpers.ts:9-31) —
- * на заглушке src/projection каждый it падал бы СВОИМ ассертом
- * «createProjection is not a function»: RED for the right reason.
- *
- * Mutation proof:
- *   - v0' := 0 при перехвате (сброс скорости) → bite-test |v_after| >
- *     0.65·|v_before| красный (канон test/motion-value.test.ts:581-637).
- *   - Убрать ренормализацию (v0' := v̂ вместо v̂/(1−p̂)) → пин формулы v0' и
- *     differential «перехват ≡ непрерванной» красные.
- *   - Убрать clampMagnitude(V0_CAP) → пин release у p̂→1 (velocity === 1e4) красный.
- *   - Убрать generation-гард → stale-кадр старого полёта эмитит отрицательный tx
- *     после перехвата → «stale-кадры инертны» красный.
- *   - settle() эмитит последний p вместо ровно 1 → «точный identity» красный.
- *   - onRest в cancel() → «cancel без onRest» красный.
- *   - clamp default true → пин «overshoot эмитится в кадры» красный.
- *   - Снап reduce через кадры rAF → «ноль rAF» красный.
- *   - Убрать ребейз radii.first/opacity.from в release()/pickup → C⁰-пины
- *     «первый кадр release: radius 12px, opacity 0.5» красные.
- *   - Убрать мгновенный settle нулевого диапазона в release() → пин «release
- *     после rest: один синхронный кадр, ноль rAF» красный (пружина прогналась бы).
- *   - Не сбрасывать lastTs на кадре без ts (двойной счёт времени) → пин
- *     «чередование ts/без-ts ≡ прогону на FIXED_DT» красный.
- *   - seek() на девственном контроллере переводит playing → пин no-op красный.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -1,0 +1,45 @@
+name: Main
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  queue:
+    name: Check merge queue result
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      verified: ${{ steps.queue.outputs.verified }}
+    steps:
+      - id: source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event.forced == false }}
+        # This checkout only reads evidence; failure must still run full CI.
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          fetch-depth: 9
+          persist-credentials: false
+      - id: queue
+        if: ${{ steps.source.outcome == 'success' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if proof=$(timeout 45s python3 -IB .github/scripts/merge_queue_reuse.py) &&
+            [[ "$proof" == 'verified=true' ]]; then
+            printf '%s\n' "$proof" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify:
+    needs: queue
+    if: ${{ !cancelled() && needs.queue.outputs.verified != 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml

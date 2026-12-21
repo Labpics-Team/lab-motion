@@ -14,7 +14,6 @@ reports
 scripts/.compiler-acceptance-tmp
 peer_b.json
 scratchpad
-bench/compare/results/.*.iife.js
 test-results
 playwright-report
 blob-report
@@ -22,7 +21,5 @@ blob-report
 browser/.artifacts
 docs/.vitepress/dist
 docs/.vitepress/cache
-examples/reading-shelf/.artifacts
-examples/itinerary-sheet/.artifacts
-examples/call-sheet/.artifacts
-examples/audio-cue/.artifacts
+
+/bench/evidence/

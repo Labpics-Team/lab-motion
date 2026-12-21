@@ -7,17 +7,6 @@
  *
  * NO descoping: every name in the enumerated set must exist.
  * Extra unlisted names are also a failure (undocumented API surface leak).
- *
- * Mutation proof:
- *   Delete `export function clamp` from src/utils/index.ts:
- *   → `missing` contains 'clamp' → RED.
- *   Add an undocumented export `_lerp`:
- *   → `extra` contains '_lerp' → RED.
- *   Rename `mapRange` to `remap`:
- *   → missing 'mapRange', extra 'remap' → RED.
- *
- * RED proof (before implementation):
- *   The module does not exist yet → import fails → whole file RED.
  */
 
 import { describe, expect, it } from 'vitest';

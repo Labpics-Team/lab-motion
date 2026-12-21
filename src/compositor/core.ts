@@ -1,40 +1,8 @@
 /**
- * compositor/core.ts — ядро компилятора пружина → compositor-план.
- *
- * Тезис M1 (research «compass_1937 / compass_395597»): незанятая брешь индустрии —
- * ОБЪЕДИНЕНИЕ двух свойств, которых нет вместе ни у Motion, ни у GSAP, ни у Framer
- * Motion: (1) steady-state с НУЛЁМ работы main-потока (пружина скомпилирована один
- * раз в compositor-резидентный linear()-план на transform/opacity — браузер
- * гоняет её на compositor-потоке, переживая любые фризы) И (2) ONE-SHOT хендофф
- * с сохранением скорости фактической serialized-кривой за O(log K), без layout.
- *
- * Наше преимущество перед compositor-путём Motion (у которого spring→linear() —
- * СТАТИЧНЫЙ снимок, не умеющий перенацеливаться): O(log K)-семплер читает (value,
- * velocity) из тех же serialized stops по `Animation.currentTime`, поэтому
- * хендофф НЕ читает DOM (getComputedStyle форсил бы синхронный recalc) —
- * состояние исполняемой кривой держится в плане.
- *
- * ГРАНИЦЫ ПРИМЕНИМОСТИ (фазовая модель, red-team 2026-07-08): этот путь — для
- * АВТОНОМНЫХ переходов и RELEASE-фазы (fire-and-forget). Прерывание —
- * РЕДКОЕ ONE-SHOT событие, стоит ~один commit-кадр хендоффа. НЕПРЕРЫВНЫЙ ретаргет
- * КАЖДЫЙ кадр (gesture-follow: cancel+re-emit на кадр) — АНТИПАТТЕРН: follow-фаза
- * жестов остаётся на MAIN-потоке (существующие drive/MotionValue — НЕ зона этого
- * субпутя). will-change у потребителя — bounded-дисциплина: не плодить слои,
- * снимать после завершения.
- *
- * Что ОТВЕРГНУТО с доказательствами (контрфакты, НЕ реализованы —
- * см. docs/architecture.md «Отвергнутые пути»):
- * - WASM/SIMD для одиночных DOM-пружин: граница JS↔WASM не убирает DOM-запись;
- *   SIMD полезен большим однородным батчам, не одной автономной анимации;
- * - GPU compute: не может писать в DOM (readback-stall), только canvas при 10k+;
- * - движок в Worker: не снижает input→photon для DOM (ввод всё равно через
- *   compositor/main, +hop postMessage), SAB требует COOP/COEP;
- * - анимация CSS custom properties как «compositor-путь»: @property НЕ ускоряется
- *   на compositor, триггерит style invalidation каждый тик.
- *
- * Инварианты (наследуются от ядра): zero-deps, zero-DOM на импорте (SSR-safe),
- * детерминизм, финитность (NaN/∞ никогда в CSS), MotionParamError рано.
- * Ядро solver.ts НЕ тронуто — только импортируется.
+ * Браузер проигрывает автономный участок пружины. При прерывании берём позу
+ * и скорость из тех же точек кривой по Animation.currentTime без чтения DOM.
+ * При непрерывном ведении жеста пересборка эффекта на каждом кадре дороже
+ * прямого обновления. Компилируем только движение после отпускания.
  */
 
 import { MotionParamError } from '../errors.js';
@@ -422,8 +390,7 @@ type HostOwner = CompositorAnimation | (() => void) | null | undefined;
  * ПУТЬ ВЫБИРАЕТСЯ ОДИН РАЗ в конструкторе (resolveCompositorTier, detect.ts) —
  * fallback-матрица из 5 тиров; фактический тир виден как `.tier` (телеметрия),
  * `.mode` ('compositor' | 'fallback') сохранён для обратной совместимости.
- * Полная таблица «тир → поведение → что теряем» — docs/compositor.md
- * «Fallback-матрица».
+ * См. «Как браузер выполняет движение» в docs/compositor.md.
  *
  * ГРАНИЦЫ (red-team 2026-07-08): НЕ вызывать retarget() каждый кадр
  * (gesture-follow) — это АНТИПАТТЕРН (cancel+re-emit на кадр). Follow-фаза жестов

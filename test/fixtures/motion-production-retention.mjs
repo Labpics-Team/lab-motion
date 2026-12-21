@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
 import { setImmediate } from 'node:timers/promises';
 
-const { scope, layout, playhead } = await import(pathToFileURL(process.argv[2]).href);
+const { scope, layout, playhead } = process.argv[4] === 'cjs'
+  ? createRequire(import.meta.url)(process.argv[2]) : await import(process.argv[2]);
 assert.equal(typeof global.gc, 'function');
 const transport = process.argv[3] === 'playhead';
 const view = transport ? playhead : run => run;
@@ -56,12 +57,16 @@ function cycle(i, native, retained) {
 }
 const ownedResources = [];
 const persistent = scope({ querySelectorAll: () => [] });
-for (let i = 0; i < 1000; i++) {
-  const child = persistent.scope({ querySelectorAll: () => [] });
-  const scalar = persistent.value(i);
-  ownedResources.push(new WeakRef(child), new WeakRef(scalar));
-  child.dispose(); scalar.dispose();
+// Node 22 may retain the final loop bindings across a top-level await.
+function disposeChildren() {
+  for (let i = 0; i < 1000; i++) {
+    const child = persistent.scope({ querySelectorAll: () => [] });
+    const scalar = persistent.value(i);
+    ownedResources.push(new WeakRef(child), new WeakRef(scalar));
+    child.dispose(); scalar.dispose();
+  }
 }
+disposeChildren();
 const positive = cycle(-1, true, true);
 for (let i = 0; i < 10_000; i++) {
   cycle(i, i % 2 === 0, false);

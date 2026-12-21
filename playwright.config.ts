@@ -9,7 +9,7 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 export default defineConfig({
   testDir: 'browser',
   testMatch: /.*\.spec\.ts$/,
-  // Собирает compiled/uncompiled fixture-бандлы для 17-compiler-native.spec один
+  // Собирает compiled/uncompiled fixture-бандлы для compiler-native-equivalence.spec один
   // раз до прогона (реальный Vite + плагин, alias на dist). Прочие спеки грузят
   // dist напрямую и этот шаг игнорируют.
   globalSetup: './browser/fixtures/compile-artifacts.mjs',
@@ -22,7 +22,7 @@ export default defineConfig({
   // маскировать flaky-логику (её у детерминированных ассертов нет по построению).
   retries: isCI ? 2 : 0,
   workers: isCI ? 1 : undefined,
-  reporter: isCI ? [['github'], ['list']] : [['list']],
+  reporter: isCI ? [['github'], ['list'], ['./browser/fixtures/replay-reporter.ts']] : [['list']],
 
   use: {
     baseURL: BASE_URL,

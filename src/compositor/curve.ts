@@ -9,7 +9,7 @@
  */
 
 import { MotionParamError } from '../errors.js';
-import { settleTimeUpperBound, type SpringParams } from '../spring.js';
+import type { SpringParams } from '../spring.js';
 import {
   DEFAULT_CACHE_CAPACITY,
   clearSpringLinearCache,
@@ -23,7 +23,6 @@ import {
   assertSpringCurveBudget,
   buildRestingSpringNodesWithHorizon,
   tryBuildSpringNodes,
-  type SpringNode,
 } from './segmenter.js';
 
 export const DEFAULT_TOLERANCE: number = 1 / 400;
@@ -31,17 +30,13 @@ export const DEFAULT_TOLERANCE: number = 1 / 400;
 /** Чередование [percent, progress, ...]; percent — точное число CSS-токена в [0,100]. */
 export type SpringSerializedSamples = Float64Array;
 
-/** Защищённый SSOT фактически исполняемой кривой. */
+/** При перехвате читаем те же округлённые точки, которые получил браузер. */
 export interface SpringExecutionArtifact {
   readonly easing: string;
   readonly samples: SpringSerializedSamples;
 }
 
-/**
- * Внутреннее значение кэша без строковых runtime-полей. Четвёртый слот лениво
- * удерживает совместимый named-facade только если прямой диагностический seam
- * действительно вызван; production execution его не создаёт.
- */
+/** Объект с именованными полями нужен только при запросе самой кривой. */
 export type SpringExecutionArtifactTuple = [
   easing: string,
   samples: SpringSerializedSamples,
@@ -80,22 +75,20 @@ export function validateTolerance(tolerance: number): void {
 }
 
 function emitArtifact(
-  nodes: readonly SpringNode[],
+  samples: SpringSerializedSamples,
   tolerance: number,
   durationMs: number,
 ): SpringExecutionArtifactTuple {
-  // Raw-кривая доказанно занимает ≤13/16 tolerance. Ещё 1/8 делим поровну:
+  // На округление оставляем 1/8 допуска, поровну на время и положение.
   // округление progress ≤tol/16 и сдвиг времени ≤tol/16. Для кусочно-
   // линейной функции с максимальным наклоном L
   // time-rounding эквивалентен монотонной перепараметризации и даёт ошибку
   // ≤L·max|Δpercent|. minGap не позволяет соседним stops схлопнуться.
   let maxSlope = 0;
   let minGap = 100;
-  for (let i = 1; i < nodes.length; i++) {
-    const a = nodes[i - 1]!;
-    const b = nodes[i]!;
-    const gap = b.percent - a.percent;
-    const slope = Math.abs((b.progress - a.progress) / gap);
+  for (let i = 2; i < samples.length; i += 2) {
+    const gap = samples[i]! - samples[i - 2]!;
+    const slope = Math.abs((samples[i + 1]! - samples[i - 1]!) / gap);
     if (slope > maxSlope) maxSlope = slope;
     if (gap < minGap) minGap = gap;
   }
@@ -105,47 +98,42 @@ function emitArtifact(
     Math.ceil(Math.log10(8 * maxSlope / tolerance)),
     Math.ceil(Math.log10(2 / minGap)),
   );
-  const samples = new Float64Array(nodes.length * 2);
   let out = 'linear(';
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i]!;
+  for (let i = 0; i < samples.length; i += 2) {
     // Первый interior-stop — защищённая физическая касательная. Обычное
     // округление 4/3 меняло её slope на десятки процентов; shortest roundtrip
     // сохраняет оба double и тем самым v0 до машинной точности.
-    const progress = i === 1 || progressDigits > 100
-      ? String(node.progress)
-      : roundShortest(node.progress, progressDigits);
-    const percent = i === 1 || percentDigits > 100
-        ? String(node.percent)
-        : roundShortest(node.percent, percentDigits);
+    const progress = i === 2 || progressDigits > 100
+      ? String(samples[i + 1]!)
+      : roundShortest(samples[i + 1]!, progressDigits);
+    const percent = i === 2 || percentDigits > 100
+        ? String(samples[i]!)
+        : roundShortest(samples[i]!, percentDigits);
     out += (i === 0 ? '' : ', ') + progress + ' ' + percent + '%';
     // Number(token) моделирует CSS parser один раз на cold compile. TypedArray
-    // не совпадает по identity с caller-owned raw nodes и не выходит host-коду.
-    samples[i * 2] = +percent;
-    samples[i * 2 + 1] = +progress;
+    // до эмиссии принадлежит компилятору; затем тот же буфер становится
+    // защищённой частью внутреннего artifact, без передачи raw-узлов наружу.
+    samples[i] = +percent;
+    samples[i + 1] = +progress;
   }
   return [out + ')', samples, durationMs];
 }
 
 /**
  * Валидированная кривая → единый execution artifact. На hit возвращается тот же
- * защищённый объект до построения grid/RDP; prebuiltNodes не удерживаются.
+ * защищённый объект до построения sampling.
  */
 export function compileSpringExecutionArtifactTupleUnchecked(
   spring: SpringParams,
   v0: number,
   tolerance: number,
   cache: SpringLinearCache<SpringExecutionArtifactTuple> = sharedCache,
-  prebuiltNodes?: readonly SpringNode[],
-  prebuiltDurationMs?: number,
 ): SpringExecutionArtifactTuple {
   const artifact = tryCompileSpringExecutionArtifactTupleUnchecked(
     spring,
     v0,
     tolerance,
     cache,
-    prebuiltNodes,
-    prebuiltDurationMs,
   );
   if (!artifact) {
     // Ошибочный public compile остаётся fail-fast; production preflight читает
@@ -156,20 +144,28 @@ export function compileSpringExecutionArtifactTupleUnchecked(
 }
 
 /**
- * Compile-as-preflight: cache hit возвращается сразу; безопасный miss строит и
- * кэширует готовый artifact; over-cap заканчивается до grid/RDP.
+ * Cache hit returns the exact artifact. On a safe miss, defer requests only
+ * the canonical horizon; immediate compilation materializes and caches stops.
+ * Over-cap returns before sampling.
  */
+/** Validated cold request, never inserted into the artifact cache. */
+export type SpringExecutionRequest = readonly [easing: undefined, normalizedVelocity: number, durationMs: number, tolerance: number];
+export function tryCompileSpringExecutionArtifactTupleUnchecked(
+  spring: SpringParams, v0: number, tolerance: number,
+  cache?: SpringLinearCache<SpringExecutionArtifactTuple>, defer?: false,
+): SpringExecutionArtifactTuple | undefined;
+export function tryCompileSpringExecutionArtifactTupleUnchecked(
+  spring: SpringParams, v0: number, tolerance: number,
+  cache: SpringLinearCache<SpringExecutionArtifactTuple> | undefined, defer: true,
+): SpringExecutionArtifactTuple | SpringExecutionRequest | undefined;
 export function tryCompileSpringExecutionArtifactTupleUnchecked(
   spring: SpringParams,
   v0: number,
   tolerance: number,
   cache: SpringLinearCache<SpringExecutionArtifactTuple> = sharedCache,
-  prebuiltNodes?: readonly SpringNode[],
-  prebuiltDurationMs?: number,
-): SpringExecutionArtifactTuple | undefined {
+  defer?: boolean,
+): SpringExecutionArtifactTuple | SpringExecutionRequest | undefined {
   const { mass, stiffness, damping } = spring;
-  // Единственный production-consumer: inline оставляет functional core отдельно
-  // тестируемым в source, а import-cost ratchet контролирует итоговый артефакт.
   const hit = /* @__INLINE__ */ lookupSpringLinearCache(
     cache,
     mass,
@@ -179,19 +175,10 @@ export function tryCompileSpringExecutionArtifactTupleUnchecked(
     tolerance,
   );
   if (hit) return hit;
-  let nodes = prebuiltNodes;
-  let durationMs = prebuiltDurationMs;
-  if (nodes === undefined) {
-    const build = tryBuildSpringNodes(spring, v0, tolerance);
-    if (!build) return;
-    nodes = build[0];
-    durationMs = build[1] * 1000;
-  }
-  const artifact = emitArtifact(
-    nodes,
-    tolerance,
-    durationMs ?? settleTimeUpperBound(spring, v0) * 1000,
-  );
+  const build = tryBuildSpringNodes(spring, v0, tolerance, defer);
+  if (!build) return;
+  if (!build[0]) return [undefined, v0, build[1] * 1000, tolerance];
+  const artifact = emitArtifact(build[0], tolerance, build[1] * 1000);
   /* @__INLINE__ */ storeSpringLinearCache(
     cache,
     mass,
@@ -213,16 +200,12 @@ export function compileSpringExecutionArtifactUnchecked(
   v0: number,
   tolerance: number,
   cache: SpringLinearCache<SpringExecutionArtifactTuple> = sharedCache,
-  prebuiltNodes?: readonly SpringNode[],
-  prebuiltDurationMs?: number,
 ): SpringExecutionArtifact {
   const artifact = compileSpringExecutionArtifactTupleUnchecked(
     spring,
     v0,
     tolerance,
     cache,
-    prebuiltNodes,
-    prebuiltDurationMs,
   );
   return artifact[3] ??= { easing: artifact[0], samples: artifact[1] };
 }
@@ -233,16 +216,12 @@ export function compileSpringEasingUnchecked(
   v0: number,
   tolerance: number,
   cache: SpringLinearCache<SpringExecutionArtifactTuple> = sharedCache,
-  prebuiltNodes?: readonly SpringNode[],
-  prebuiltDurationMs?: number,
 ): string {
   return compileSpringExecutionArtifactTupleUnchecked(
     spring,
     v0,
     tolerance,
     cache,
-    prebuiltNodes,
-    prebuiltDurationMs,
   )[0];
 }
 

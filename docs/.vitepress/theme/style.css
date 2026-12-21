@@ -67,8 +67,6 @@
 .motion-home .vp-doc h1 + p + p a:first-child { background: var(--vp-button-brand-bg); color: #ffffff; }
 .motion-home .vp-doc h1 + p + p a:hover { background: var(--vp-c-divider); }
 .motion-home .vp-doc h1 + p + p a:first-child:hover { background: var(--vp-button-brand-hover-bg); }
-.motion-home .vp-doc h2 { border: 0; padding-top: 0; margin-top: 48px; }
-.motion-home .vp-doc h1 + p + p + h2 { margin-top: 72px; }
 .vp-doc { font-size: 16px; line-height: 1.75; }
 .vp-doc h1 { letter-spacing: -0.04em; line-height: 1.2; }
 .vp-doc h2 { letter-spacing: -0.025em; }
@@ -77,8 +75,8 @@
 :focus-visible { outline: 2px solid var(--vp-c-brand-1); outline-offset: 2px; }
 
 @media (max-width: 639px) {
-  .motion-home .VPDoc { padding-top: 56px; padding-bottom: 64px; }
-  .motion-home .vp-doc h1 + p { font-size: 18px; }
+  .motion-home .VPDoc { padding-top: 32px; padding-bottom: 38px; }
+  .motion-home .vp-doc h1 + p { margin-top: 14px; font-size: 17px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

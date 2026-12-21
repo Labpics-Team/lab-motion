@@ -1,6 +1,5 @@
 /**
  * test/keyframes.test.ts — S4 keyframes(): differential oracle + core behavior.
- * Класс: А (unit) + В (differential oracle, property).
  *
  * ── DIFFERENTIAL ORACLE ──────────────────────────────────────────────────────
  * `oracleSample()` ниже — НЕЗАВИСИМАЯ ручная реализация multi-keyframe
@@ -10,13 +9,6 @@
  * сегмент по offsets, линейно интерполировать локальную долю, применить easing.
  * Если `sampleKeyframes()` и `oracleSample()` расходятся — баг в реализации,
  * а не в оракуле (оракул тривиален и проверяем на глаз).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * До реализации src/keyframes/index.ts модуль не существовал → импорт падал
- * (RED). После реализации — GREEN. Для регрессии: заменить `raw` формулу
- * `v0 + range * eased` на `v0 + range * localT` (забыть применить easing)
- * в sampleKeyframes → oracle-diff тест с нелинейным easing (quadIn) обязан
- * разойтись → RED.
  */
 
 import { describe, expect, it } from 'vitest';

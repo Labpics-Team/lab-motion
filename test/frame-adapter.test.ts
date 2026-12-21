@@ -12,11 +12,6 @@
  *   А (behavior): D11-пин (один requestFrame на кадр при N живых значениях),
  *     сон/пробуждение цикла, churn (значение settled — цикл жив для соседей),
  *     re-entrancy (setTarget из чужого onChange).
- *
- * RED-proof: до реализации asRequestFrame файл падает на импорте (экспорта
- * нет). Mutation-цели: адаптер возвращает 0 вместо ненулевого handle →
- * «handle ненулевой» красный (ядро включило бы двойной setTimeout-путь);
- * подписка не {once:true} → D11-пин двойных вызовов красный.
  */
 
 import { describe, expect, it } from 'vitest';

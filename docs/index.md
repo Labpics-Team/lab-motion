@@ -9,22 +9,8 @@ title: Lab Motion
 titleTemplate: false
 ---
 
-# Анимация для интерфейсов.
+# Lab Motion
 
-Пружины, жесты и переходы между состояниями. JavaScript, TypeScript и ваш фреймворк.
+Библиотека анимаций для JavaScript и TypeScript без зависимостей. Компилирует пружины в нативные анимации браузера и на лету перестраивает траекторию, сохраняя инерцию.
 
 [Начать](getting-started.md) [Справочник API](api.md)
-
-## Один импорт
-
-```typescript
-import { animate, scope, sequence, layout, value } from '@labpics/motion';
-
-animate('.card', { x: 160, opacity: 1 });
-```
-
-Задайте движение и время его жизни. Исполнитель, продолжение при новой цели
-и освобождение ресурсов остаются внутри библиотеки.
-
-[Первый компонент](getting-started.md) · [Контролы и ошибки](api.md) ·
-[Примеры интеграции](recipes.md) · [Миграция](migration.md).

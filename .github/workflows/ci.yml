@@ -1,18 +1,13 @@
 name: CI
 
 on:
-  push:
-    branches: ["main"]
+  workflow_call:
   pull_request:
   merge_group:
   workflow_dispatch:
     inputs:
-      profile_baseline:
-        description: 'Снять зарегистрированный размерный baseline PROFILE-01'
-        type: boolean
-        default: false
       performance_baseline:
-        description: 'Commit для парного сравнения полной стоимости движения'
+        description: 'Полный SHA для сравнения веса импортов и скорости расчёта кривых'
         type: string
         default: ''
 
@@ -21,8 +16,6 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # push в main не отменяем: каждый merge-коммит обязан получить завершённый
-  # прогон (иначе красный промежуточный main живёт незамеченным, bisect ломается).
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -31,136 +24,21 @@ env:
 
 jobs:
   performance:
+    name: Animation performance
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.performance_baseline != '' }}
     uses: ./.github/workflows/performance.yml
     with:
       baseline: ${{ inputs.performance_baseline }}
 
-  # Только явный baseline-запрос: обычный кандидат может менять runtime и
-  # не обязан совпадать с зарегистрированным старым источником PROFILE-01.
-  profile-baseline:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.profile_baseline }}
-    uses: ./.github/workflows/profile-01.yml
-
   verify:
-    name: typecheck · build · size · package
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
-    timeout-minutes: 60
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # docs-facts сверяет байты с immutable ревизией за пределами HEAD.
-          fetch-depth: 0
-
-      # Бинарник и его digest зафиксированы, чтобы валидация workflow не зависела от mutable action.
-      - name: GitHub Actions contract
-        shell: bash
-        env:
-          ACTIONLINT_VERSION: 1.7.12
-          ACTIONLINT_ARCHIVE_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-        run: |
-          archive="$RUNNER_TEMP/actionlint.tar.gz"
-          install_dir="$RUNNER_TEMP/actionlint"
-          curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
-            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
-            --output "$archive"
-          printf '%s  %s\n' "$ACTIONLINT_ARCHIVE_SHA256" "$archive" | sha256sum --check --status -
-          mkdir "$install_dir"
-          tar -xzf "$archive" -C "$install_dir"
-          "$install_dir/actionlint"
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24"
-
-      - name: Activate pinned pnpm
-        run: node scripts/setup-pnpm.mjs
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Static contract
-        run: pnpm check:static
-
-      # Нативный TypeScript — обязательный merge-гейт (бриф D3), но отдельным
-      # шагом, а не внутри check:static: его отказ должен быть виден как свой
-      # красный чек, а release.yml зовёт check:static и не обязан зависеть от
-      # preview-компилятора. Согласованность шага с package.json стережёт
-      # check:native-ci — выпадение native-скрипта из CI ловится тестом.
-      - name: Native typecheck (TS7)
-        run: pnpm typecheck:native
-
-      - name: Build
-        run: pnpm build
-
-      - name: Factual documentation drift
-        run: node scripts/check-docs-facts.mjs
-
-      - name: Structural documentation drift
-        run: node scripts/check-docs-drift.mjs
-
-      - name: Repository issue forms contract
-        run: node scripts/check-issue-forms.mjs
-
-      - name: Release contract smoke
-        shell: bash
-        run: |
-          version="$(node -p "require('./package.json').version")"
-          node scripts/check-release.mjs "v${version}" --validate-stored-date
-
-      - name: Size gate
-        run: pnpm size
-
-      - name: Consumer compatibility
-        run: pnpm pack:compat
-
-      # Приёмка компиляторного среза (#208): реальный Vite-build fixture'а с
-      # плагином и без — доказывает элиминацию solver/parser/compiler из бандла
-      # потребителя и строго меньший вес. dist уже собран шагом Build выше.
-      - name: Compiler lowering acceptance
-        run: pnpm acceptance:compiler
-
-      # Сборка использует Node 24; оба consumer runtime читают один пакет
-      # из отдельной установки без dev dependencies и без передачи между jobs.
-      - name: Pack Node-floor candidate
-        run: |
-          mkdir node-floor-artifact
-          pnpm pack --pack-destination node-floor-artifact
-
-      - name: Consumer smoke on build runtime
-        shell: bash
-        run: |
-          shopt -s nullglob
-          archives=(node-floor-artifact/*.tgz)
-          [[ ${#archives[@]} -eq 1 ]] \
-            || { echo "::error::ожидался ровно один tgz, найдено: ${#archives[@]}"; exit 1; }
-          node scripts/pack-smoke.mjs "${archives[0]}"
-
-      - name: Setup consumer Node floor
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22.0.0"
-
-      - name: Consumer smoke on minimum runtime
-        shell: bash
-        run: |
-          test "$(node --version)" = v22.0.0
-          shopt -s nullglob
-          archives=(node-floor-artifact/*.tgz)
-          [[ ${#archives[@]} -eq 1 ]] \
-            || { echo "::error::ожидался ровно один tgz, найдено: ${#archives[@]}"; exit 1; }
-          node scripts/pack-smoke.mjs "${archives[0]}"
+    uses: ./.github/workflows/npm-package.yml
 
   # Независимые проверки исполняются на разных машинах, а не конкурируют
   # за CPU/RAM одного runner. Малый build дешевле дополнительного artifact join;
   # каждый suite проверяет dist собственного exact checkout, без result cache.
   tests:
-    name: test · fuzz
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
+    name: Animation runtime, adapters and accuracy
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -170,13 +48,15 @@ jobs:
           # Release replay-тесты читают старые теги и их историю.
           fetch-depth: 0
 
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
 
       - name: Activate pinned pnpm
-        run: node scripts/setup-pnpm.mjs
+        run: |
+          corepack enable
+          corepack install
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -184,8 +64,7 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Vitest
-        id: vitest
+      - name: Verify the runtime, adapters and numerical bounds
         shell: bash
         run: |
           set +e
@@ -193,48 +72,42 @@ jobs:
           status=${PIPESTATUS[0]}
           exit "$status"
 
-      # Проверяем настоящий C/header/API на зарегистрированном Node, сохраняя
-      # обычный suite выше на текущем Node24. Это не performance calibration.
-      - name: Setup registered native-clock Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24.19.0"
-
-      - name: Native CPU clock · actual source and refusal controls
-        run: node test/fixtures/server-thread-cpu-clock-check.mjs
-
   mutation:
-    name: driver mutation
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
+    name: Playback state mutation tests
+    # Обязательная merge queue проверяет полный driver на собранном источнике
+    # до слияния; PR и последующий main не повторяют эту тяжёлую кампанию.
+    # Ручной CI сохраняет полную квалификацию по явному запросу.
+    if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Stryker и выбранные тесты читают src; dist проверяется другими наборами.
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
 
       - name: Activate pinned pnpm
-        run: node scripts/setup-pnpm.mjs
+        run: |
+          corepack enable
+          corepack install
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build
-        run: pnpm build
-
-      # Исторический phase-2b driver был оставлен ниже mutation-пола. Гейт мутирует
-      # весь src/driver.ts и использует capability-shaped suite; unknown killable
-      # survivor становится красным PR, а не новым комментарием в техдолге.
-      - name: Driver mutation gate
+      # Мутируем весь src/driver.ts; неизвестный killable survivor ниже пола
+      # блокирует merge_group и не допускает слияние.
+      - name: Run playback mutation tests
         run: pnpm exec stryker run stryker.driver.config.mjs
 
   security:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
+    name: Dependency and source security
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -281,33 +154,44 @@ jobs:
           trap - EXIT
 
   documentation:
+    name: Documentation
     uses: ./.github/workflows/docs.yml
 
   browser-static:
+    name: Browser playback and rendering
     uses: ./.github/workflows/browser.yml
+
+  native-compose:
+    name: Compose SDK compatibility
+    uses: ./.github/workflows/native-compose.yml
 
   CI:
     name: CI
-    if: ${{ always() }}
-    needs: [verify, tests, mutation, browser-static, documentation, security]
+    if: ${{ !cancelled() }}
+    needs: [verify, tests, mutation, browser-static, documentation, security, native-compose]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require every candidate check
+      - name: Require all motion checks to pass
         shell: bash
         env:
-          VERIFY_RESULT: ${{ needs.verify.result }}
-          TESTS_RESULT: ${{ needs.tests.result }}
-          MUTATION_RESULT: ${{ needs.mutation.result }}
-          BROWSER_RESULT: ${{ needs.browser-static.result }}
-          DOCS_RESULT: ${{ needs.documentation.result }}
-          SECURITY_RESULT: ${{ needs.security.result }}
+          CHECK_RESULTS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          [[ "$VERIFY_RESULT" == success ]]
-          [[ "$TESTS_RESULT" == success ]]
-          [[ "$MUTATION_RESULT" == success ]]
-          [[ "$BROWSER_RESULT" == success ]]
-          [[ "$DOCS_RESULT" == success ]]
-          [[ "$SECURITY_RESULT" == success ]]
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ['CHECK_RESULTS'])
+          event = os.environ['EVENT_NAME']
+          if event not in {'pull_request', 'push', 'merge_group', 'workflow_dispatch'}:
+              raise SystemExit('Unexpected CI event')
+          mutation_result = 'success' if event in {'merge_group', 'workflow_dispatch'} else 'skipped'
+          if (not isinstance(results, dict) or not results
+              or not isinstance(results.get('mutation'), dict)
+              or results['mutation'].get('result') != mutation_result
+              or any(not isinstance(check, dict)
+                     or check.get('result') != 'success'
+                     for name, check in results.items() if name != 'mutation')):
+              raise SystemExit('Every required check must succeed; mutation must match the CI event')
+          PY

@@ -146,6 +146,7 @@ describe('приоритет ошибок при нескольких невал
     ['демпфирование −5 (поле бьёт LM169)', { mass: 1, stiffness: 100, damping: -5 }, 'LM090'],
     ['демпфирование NaN', { mass: 1, stiffness: 100, damping: Number.NaN }, 'LM090'],
     ['демпфирование ровно 0 при валидных полях', { mass: 1, stiffness: 100, damping: 0 }, 'LM169'],
+    ['отношение демпфирования к массе переполняется', { mass: .5, stiffness: 5e307, damping: 1e308 }, 'LM169'],
   ];
 
   for (const [label, params, code] of CASES) {

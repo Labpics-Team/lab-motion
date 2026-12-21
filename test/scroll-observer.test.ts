@@ -1,14 +1,8 @@
 /**
  * test/scroll-observer.test.ts — in-view машина, оркестратор, scrub-клей, пин.
- * Классы: А + Б (пин) + Д (mutation-proof).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Написаны до реализации. Mutation-proof: убрать порог amount в createInView →
- * тест «amount:'all'» RED; сломать once-семантику enter/leave → «повторный
- * enter без leave» RED; убрать clamp у scrubBinding → NaN-progress тест RED.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as scroll from '../src/scroll/index.js';
 import {
   createInView,
@@ -18,6 +12,7 @@ import {
   scrollProgress,
   scrubBinding,
 } from '../src/scroll/index.js';
+import { createTimeline } from '../src/timeline/index.js';
 
 // ─── createInView ─────────────────────────────────────────────────────────────
 
@@ -143,6 +138,48 @@ describe('scroll/observer: оркестратор', () => {
 // ─── scrubBinding ─────────────────────────────────────────────────────────────
 
 describe('scroll/scrub: клей прогресс → seek', () => {
+  it('scroll owns the pose through idle, the end, and the way back', () => {
+    vi.useFakeTimers();
+    const requestFrame = vi.fn(() => 1);
+    vi.stubGlobal('requestAnimationFrame', requestFrame);
+    try {
+      const values: number[] = [];
+      const tl = createTimeline({
+        clock: 'external',
+        segments: [{ from: 0, to: 80, duration: 2, onStep: (value) => values.push(value) }],
+      });
+      const observer = createScrollObserver({ onProgress: scrubBinding(tl) });
+      const scrollTo = (pos: number) => observer.update({ pos, contentLength: 1500, viewportLength: 500 });
+
+      scrollTo(250);
+      vi.advanceTimersByTime(4_000);
+      expect(values).toEqual([20]);
+
+      for (const pos of [1000, 500, 0]) scrollTo(pos);
+      expect(values).toEqual([20, 80, 40, 0]);
+      expect(tl.progress).toBe(0);
+      expect(requestFrame).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the reduced-motion pose while the scroll position changes', () => {
+    const values: number[] = [];
+    const tl = createTimeline({
+      clock: 'external',
+      matchMedia: (query) => ({ matches: query === '(prefers-reduced-motion: reduce)' }),
+      segments: [{ from: 0, to: 80, duration: 2, onStep: (value) => values.push(value) }],
+    });
+    const move = scrubBinding(tl);
+    move(0.25);
+    move(1);
+    move(0.5);
+    expect(values).toEqual([80]);
+  });
+
   function fakeTimeline() {
     const seeks: number[] = [];
     return { seeks, controls: { totalDuration: 4, seek: (t: number) => seeks.push(t) } };

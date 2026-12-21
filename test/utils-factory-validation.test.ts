@@ -7,10 +7,6 @@
  *
  * clamp is the deliberate exception: it accepts ±Infinity bounds (one-sided
  * clamp idiom) and throws ONLY on NaN bounds.
- *
- * Mutation proof: flip any `throw` to a silent return → the matching
- * `.toThrow(MotionParamError)` case goes RED. Widen a guard (e.g. accept
- * increment===0) → the control case that must throw goes RED.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -1,69 +1,25 @@
 # Lab Motion
 
-Библиотека анимаций для веб-интерфейсов: пружины, жесты, переходы между
-состояниями и управление движением. JavaScript и TypeScript, без runtime-зависимостей.
+Библиотека анимаций для JavaScript и TypeScript без зависимостей. Компилирует пружины в нативные анимации браузера и на лету перестраивает траекторию, сохраняя инерцию.
 
-[![npm](https://img.shields.io/npm/v/%40labpics%2Fmotion)](https://www.npmjs.com/package/@labpics/motion)
-[![CI](https://github.com/Labpics-Team/lab-motion/actions/workflows/ci.yml/badge.svg)](https://github.com/Labpics-Team/lab-motion/actions/workflows/ci.yml)
-[![license](https://img.shields.io/npm/l/%40labpics%2Fmotion)](LICENSE)
+[**962 байта gzip**](https://github.com/Labpics-Team/lab-motion/tree/v0.6.0/src/native "@labpics/motion/native 0.6.0") для нативных переходов. **0 вызовов JavaScript на кадр.**
 
-## Установка
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.png">
+  <img src="https://raw.githubusercontent.com/Labpics-Team/lab-motion/df5e8e17ca7229e63f0e63d05066c25d9cabdf26/docs/images/period-switch.gif" alt="Подсветка переключателя периода разворачивается на пути к кнопке «Год» и останавливается под кнопкой «Неделя».">
+</picture>
 
-```bash
+```sh
 pnpm add @labpics/motion
 ```
 
-ESM, CommonJS и типы TypeScript включены. Для серверного использования нужен
-Node.js 22 или новее; для браузерного runtime нужны ES2022 и `WeakRef`.
-Биндинги подключают фреймворк через optional peer dependency.
+```js
+import { animate } from '@labpics/motion'
 
-## Первое движение
-
-```typescript
-import { animate } from '@labpics/motion';
-
-const move = animate('.card', { x: 160, opacity: 1 });
-const result = await move.finished;
+animate('.card', { x: 240 })
 ```
 
-Задайте цель. Библиотека выбирает подходящее исполнение и возвращает одинаковые
-контролы: `pause`, `play`, `seek`, `stop`, `finish`. Новая цель продолжает движение,
-а явный массив значений проигрывает авторскую траекторию.
+[Начало работы](docs/getting-started.md) · [Рецепты](docs/recipes.md) · [API](docs/api.md) · [Переход с другой библиотеки](docs/migration.md)
 
-## Компонент
-
-```typescript
-import { scope } from '@labpics/motion';
-
-const ui = scope(document.querySelector('.panel')!);
-ui.animate('.item', { opacity: [0, 1], y: [8, 0] }, { duration: 180, stagger: 25 });
-ui.on('.replay', 'click', () => ui.animate('.item', { x: [0, -4, 4, 0] }));
-
-// При удалении компонента:
-ui.dispose();
-```
-
-Область локализует селекторы и освобождает движения, обработчики, значения и
-дочерние области. Системное уменьшенное движение учитывается автоматически.
-Остановка старого controller не отменяет движение, которым уже владеет новый.
-
-## Возможности
-
-`animate` задаёт движение. `scope` связывает его с компонентом. `sequence`
-объединяет шаги одной временной шкалой. `layout` показывает переход между
-состояниями DOM. `value` предоставляет реактивное анимируемое число.
-Все эти функции доступны из `@labpics/motion`.
-
-[Начало работы](docs/getting-started.md) · [API](docs/api.md) ·
-[Изменения версии](docs/migration.md) · [Устройство исполнения](docs/architecture.md).
-
-В репозитории `pnpm size` проверяет полный достижимый код потребительских сборок.
-Размер и производительность зависят от использованных возможностей; методика
-измерений описана в [руководстве по бенчмаркам](docs/benchmark.md).
-
-## Разработка
-
-[Участие в проекте](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md).
-[Сообщить об уязвимости](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md).
-
-MIT. Labpics.
+[Участие в проекте](https://github.com/Labpics-Team/lab-motion/blob/main/CONTRIBUTING.md) ·
+[Безопасность](https://github.com/Labpics-Team/lab-motion/blob/main/SECURITY.md) · [MIT](LICENSE)

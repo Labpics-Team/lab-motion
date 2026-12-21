@@ -7,7 +7,7 @@ import { expect, it } from 'vitest';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-it('runnable DOM setup снимает listener при броске; React recipe рендерится без DOM на сервере', async () => {
+it('Компонент из пакета рендерится без DOM и не оставляет подписку при ошибке монтажа', async () => {
   mkdirSync(join(root, 'scratchpad'), { recursive: true });
   const dir = mkdtempSync(join(root, 'scratchpad', 'scope recipes '));
   try {
@@ -40,21 +40,22 @@ it('runnable DOM setup снимает listener при броске; React recipe
       import {createElement} from 'react';
       import {renderToString} from 'react-dom/server';
       import {ScopedCard} from './react-card.js';
-      import {mountCardMotion} from './card-motion.js';
+      import {mountMotion} from './card-motion.js';
       import {mountCompositorSheet} from './compositor-sheet.js';
       import {mountCompositorPager} from './compositor-pager.js';
       assert.equal(typeof document, 'undefined');
       assert.equal(typeof mountCompositorSheet,'function');
       assert.equal(typeof mountCompositorPager,'function');
       const html=renderToString(createElement(ScopedCard));
-      assert(html.includes('data-replay')); assert(html.includes('motion-target'));
+      assert(html.includes('data-replay')); assert(html.includes('class="item"'));
       const listeners=new Set(); let calls=0;
       const failure=new Error('host setup failed');
       const button={addEventListener(_name,fn){listeners.add(fn)},removeEventListener(_name,fn){listeners.delete(fn)}};
       const target={style:{setProperty(){},getPropertyValue(){return ''}},animate(){calls++;throw failure}};
-      const host={querySelector(){return button},querySelectorAll(){return [target]}};
-      assert.throws(()=>mountCardMotion(host),e=>e===failure);
-      assert.equal(calls,1); assert.equal(listeners.size,0,'setup без controls оставил listener');
+      globalThis.CSS={supports:()=>true};
+      const host={querySelectorAll(selector){return [selector==='.item'?target:button]}};
+      assert.throws(()=>mountMotion(host),e=>e===failure);
+      assert.equal(calls,1); assert.equal(listeners.size,0,'неудачный mount оставил обработчик');
       console.log('scope-recipes: PASS');
     `);
     const result = await build({ absWorkingDir: root, entryPoints: [file], outfile: out, platform: 'node', format: 'cjs', bundle: true,

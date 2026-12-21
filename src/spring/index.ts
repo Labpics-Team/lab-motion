@@ -1,45 +1,5 @@
-/**
- * spring/index.ts — эргономика пружин (subpath ./spring).
- *
- * Закрывает хвост S3 суперсета (HIGH-гэп из gap-matrix): интуитивные
- * параметризации пружин поверх физического ядра {mass, stiffness, damping}.
- *
- * ТОЧНЫЕ преобразования (#218, #230, ADR-0002): каждый конструктор — чистая
- * биекция наблюдаемых координат в физические, БЕЗ тихой коэрсии под бюджеты
- * исполнителей. Медленные и незатухающие результаты физически валидны
- * (validateSpringPhysics); кадровый исполнитель проверяет СВОЙ бюджет сам
- * (validateSpringForFrameLoop) на своей границе.
- *
- * - fromBounce({duration, bounce}) — канон SwiftUI Spring(duration:bounce:):
- *     ζ = 1 − bounce, ω₀ = 2π/duration → k = m·ω₀², c = 2m·ζ·ω₀.
- *   bounce ∈ [−1, 1] — точный диапазон SwiftUI (0 = критическое, >0 = упругая,
- *   <0 = пере-демпфированная «плоская»); bounce = 1 → ζ = 0 → damping = 0 —
- *   математически незатухающий осциллятор, как и должно быть.
- * - fromVisualDuration — время ПЕРВОГО визуального касания цели (Motion):
- *   для ζ<1 решается точно из первого пересечения x(t)=1:
- *     ωd·t* = π − atan(ωd/(ζω₀)) → ω₀ = (π − atan(√(1−ζ²)/ζ)) / (√(1−ζ²)·Tv);
- *   формула непрерывна в ζ=0 (atan(∞)=π/2 → ω₀=π/(2·Tv), проверка: x=1−cos ω₀t).
- *   Для ζ≥1 пересечения нет — Tv трактуется как выход на ~99% цели
- *   (медленнейшая мода: ζω₀·Tv ≈ ln(100)).
- * - springFromPeak — точный обратный конструктор из наблюдаемого пика (#230):
- *   t_peak = π/ωd; overshoot = exp(−ζπ/√(1−ζ²)) ⇒ L = −ln(overshoot),
- *   ζ = L/√(π²+L²), ω₀ = √(π²+L²)/t_peak. Либо напрямую из dampingRatio:
- *   ω₀ = π/(t_peak·√(1−ζ²)).
- * - springFromOscillation — точный обратный конструктор из периода затухающих
- *   колебаний и огибающей (#230): ωd = 2π/period, α — из halfLife (ln2/T½),
- *   decayTime (1/τ) или dampingRatio (ωd·ζ/√(1−ζ²)); ω₀ = √(ωd²+α²), ζ = α/ω₀.
- * - springPresets — канонические пресеты react-spring (tension/friction
- *   при mass=1): default/gentle/wobbly/stiff/slow/molasses.
- * - springAsEasing(params) — пружина как easing-функция t∈[0,1]→value
- *   (совместима с keyframes/tween): шкала времени = время оседания
- *   параметров; эндпоинты точны (дисциплина NE2), форма OVERSHOOTING
- *   при ζ<1. Требует оседающую пружину (ζ>0): у незатухающей e(1)=1
- *   недостижимо — MotionParamError LM169.
- *
- * Инварианты: zero-DOM, zero-deps, детерминизм, MotionParamError рано,
- * обратимость: constructor(observables(params)) ≡ params с точностью IEEE-754.
- */
-
+// Из наблюдаемой величины (пика, отскока, периода) восстанавливаем физику.
+// Ограничение длительности зависит от того, где будет исполняться пружина.
 import { validateSpringPhysics, type SpringParams } from '../spring.js';
 export { validateSpringPhysics, validateSpringForFrameLoop } from '../spring.js';
 import { CONVERGENCE_THRESHOLD } from '../internal/constants.js';
@@ -366,34 +326,18 @@ export const springPresets: Readonly<Record<
   molasses: Object.freeze({ mass: 1, stiffness: 280, damping: 120 }),
 });
 
-// ─── springAsEasing ──────────────────────────────────────────────────────────
-
 /**
- * Пружина как easing-функция t∈[0,1] → value (форма OVERSHOOTING при ζ<1).
- * Шкала: t=1 соответствует времени оседания параметров (огибающая до 1%).
- * Эндпоинты точны: e(0)=0, e(1)=1; вход клампится, NaN→0 (дисциплина NE2/NE1).
- *
- * Требует ОСЕДАЮЩУЮ пружину (ζ > 0): у незатухающей шкала времени не
- * существует и e(1)=1 недостижимо — MotionParamError LM169. Медленные
- * оседающие пружины валидны: функция чистая, шкала нормирована.
+ * Нормирует время пружины на [0, 1]. При t = 1 положение равно цели,
+ * скорость равна нулю. Незатухающую пружину завершить так нельзя.
  */
 export function springAsEasing(params: SpringParams): (t: number) => number {
-  const omega0 = Math.sqrt(params.stiffness / params.mass);
-  // ζ = c/(2√(km)) = c/(2m·ω₀): тождество снимает второй sqrt и не переполняет
-  // произведение stiffness·mass — это было единственное место в репозитории,
-  // где ζ ещё считалась переполняющейся формой.
-  const zeta = params.damping / (2 * params.mass * omega0);
-  // Канонический приоритет ошибок: LM088 → LM089 → LM090 → LM169 (#218):
-  // полевые коды отдаёт физический валидатор; бюджетного LM091 здесь нет —
-  // медленная пружина валидна, шкала нормирована горизонтом. Незатухающая
-  // (damping=0) не имеет горизонта — контракт easing, LM169 явной проверкой.
   validateSpringPhysics(params);
-  if (params.damping === 0) throw new MotionParamError('LM169');
+  const omega0 = Math.sqrt(params.stiffness / params.mass);
+  const zeta = params.damping / params.mass / (2 * omega0);
+  if (!(zeta > 0 && zeta < Infinity)) throw new MotionParamError('LM169');
 
   const horizon = easingHorizon(zeta);
   const settle = horizon / omega0;
-  // Сэмплер хойстит инварианты один раз: на вызов не остаётся ни валидации,
-  // ни расчёта горизонта, ни аллокации объекта.
   const sample = makeSpringValueSampler(params, 0);
   const gap = 1 - sample(settle);
   const slopeAtEnd = horizon * shape(zeta, horizon).vel;

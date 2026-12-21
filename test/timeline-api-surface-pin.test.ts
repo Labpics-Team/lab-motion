@@ -1,6 +1,5 @@
 /**
  * test/timeline-api-surface-pin.test.ts
- * Класс: А (Unit) — pin контракта публичного API.
  *
  * Фиксирует форму экспортируемого API subpath ./timeline:
  *   createTimeline — функция, возвращает TimelineControls.
@@ -10,12 +9,6 @@
  * ── ЗАЧЕМ ────────────────────────────────────────────────────────────────────
  * API-surface-pin тест предотвращает случайное переименование/удаление
  * публичного API при рефакторинге. Это не тест поведения — это гвоздь контракта.
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Удалить `totalDuration` из возвращаемого объекта createTimeline:
- *   → `typeof controls.totalDuration === 'number'` → undefined → RED.
- * Переименовать createTimeline → makeTimeline:
- *   → `typeof createTimeline === 'function'` → undefined → RED.
  */
 
 import { describe, expect, it } from 'vitest';

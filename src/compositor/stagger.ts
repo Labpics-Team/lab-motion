@@ -220,7 +220,7 @@ export class CompositorStaggerGroup {
     // Компиляция общего плана + задержек (валидация spring/свойств/границ внутри).
     this._plan = compileStaggerPlanForCount(opts, count);
     // compileSpringPlan уже посеял единый artifact; N детей получают hit без
-    // отдельного WebKit-pool и без повторной сетки/RDP.
+    // отдельного WebKit-pool и без повторной выборки узлов.
 
     const delays = this._plan.delays;
     const apply = opts.apply;

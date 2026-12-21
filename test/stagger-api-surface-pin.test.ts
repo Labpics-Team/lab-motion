@@ -4,15 +4,6 @@
  * Инвариант North #6 (subpath tree-shaking) — ровно те runtime-имена, что в контракте.
  *
  * Назначение: любое добавление/удаление/переименование runtime-экспорта → CI красный.
- *
- * RED-доказательство:
- *   Переименовать `export function stagger` → `export function staggerDelays` в
- *   src/stagger/index.ts → `expect(missing).toHaveLength(0)` падает
- *   (stagger отсутствует) И `expect(extra).toHaveLength(0)` падает
- *   (staggerDelays — неконтрактный экспорт).
- *
- * Типы (StaggerFrom, StaggerGridOptions, StaggerOptions) стираются при
- * рантайме → в Object.keys не видны, не перечисляются здесь.
  */
 
 import { describe, expect, it } from 'vitest';

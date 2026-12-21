@@ -131,11 +131,18 @@ describe('бюджет оседания и валидатор согласова
  * именно fail-closed поведение, чтобы граница не съехала молча в «тихо неверно».
  */
 describe('за границей домена валидация закрывается, а не врёт', () => {
+  it('сокращает массу до умножения, даже если 2m переполняется', () => {
+    const huge = { mass: 1e308, stiffness: 1e308, damping: 1e308 };
+    const unit = { mass: 1, stiffness: 1, damping: 1 };
+    expect(() => validateSpringParams(huge)).not.toThrow();
+    expect(settleTimeAtRestUpperBound(huge)).toBe(settleTimeAtRestUpperBound(unit));
+    expect(spring(huge, 1)).toEqual(spring(unit, 1));
+  });
+
   it('отвергает параметры, где ζ² или α² выходят за double', () => {
     for (const outOfDomain of [
       { mass: 1, stiffness: 1e-100, damping: 2e106 }, // ζ² > MAX_VALUE
       { mass: 1, stiffness: 1, damping: 4e154 }, // α² > MAX_VALUE
-      { mass: 1e308, stiffness: 1e308, damping: 1e308 }, // 2·m > MAX_VALUE
     ]) {
       expect(settleTimeAtRestUpperBound(outOfDomain)).toBe(Infinity);
       expect(() => validateSpringParams(outOfDomain)).toThrow();

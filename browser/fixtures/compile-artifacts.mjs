@@ -1,6 +1,6 @@
 /**
- * compile-artifacts.mjs — playwright globalSetup для 17-compiler-native.spec и
- * 19-surface-compiler.spec.
+ * compile-artifacts.mjs — playwright globalSetup для compiler-native-equivalence.spec и
+ * surface-compiler-equivalence.spec.
  *
  * Собирает ДВА fixture реальным Vite, каждый дважды — с плагином
  * motionCompiler() (compiled) и без (uncompiled) — в самодостаточные

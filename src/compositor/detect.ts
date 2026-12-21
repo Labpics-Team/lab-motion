@@ -11,8 +11,7 @@
  * шов использует пару navigator.vendor + AppleWebKit и выбирает явные ключевые
  * кадры с обычным linear.
  *
- * Матрица тиров (полная таблица «тир → поведение → что теряем» —
- * docs/compositor.md «Fallback-матрица»):
+ * См. «Как браузер выполняет движение» в docs/compositor.md.
  *
  *   'compositor'      WAAPI + (WebKit или CSS linear()) → план в Element.animate().
  *   'waapi-no-linear' WAAPI, но нет linear() → живой rAF (linear() не донесёт кривую).

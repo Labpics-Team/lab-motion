@@ -19,7 +19,7 @@ env:
 jobs:
   core:
     name: critical numerical core
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     # Exact-main 34825551291 дошёл до прежнего 60m потолка и был cancelled,
     # поэтому тот ceiling не являлся доказательством test failure. Threshold и
     # mutate-scope не ослабляем; даём широкой кампании физически завершиться.
@@ -34,12 +34,14 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
 
       - name: Activate pinned pnpm
-        run: node scripts/setup-pnpm.mjs
+        run: |
+          corepack enable
+          corepack install --global pnpm@11.11.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -52,7 +54,7 @@ jobs:
 
   driver:
     name: critical driver semantics
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
@@ -64,12 +66,14 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
 
       - name: Activate pinned pnpm
-        run: node scripts/setup-pnpm.mjs
+        run: |
+          corepack enable
+          corepack install --global pnpm@11.11.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

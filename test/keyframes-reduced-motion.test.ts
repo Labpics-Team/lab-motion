@@ -1,26 +1,8 @@
 /**
  * test/keyframes-reduced-motion.test.ts
- * Классы: А (unit CHARACTER-switch) + Д (mutation RED-proof).
  *
  * Invariant 4 — reduced-motion: CHARACTER-switch, снап к values[last],
  * НЕ hard-off (onStep никогда не вызывается) и НЕ full multi-frame playback.
- *
- * ── RED PROOF (mutation 1) ───────────────────────────────────────────────────
- * Убрать `if (reduce) { settle(lastValue); }` из keyframes/index.ts →
- * reduced-motion путь становится обычным multi-frame (async scheduleFrame) →
- * `steps.length === 0` синхронно ДО await → тест `===1` немедленно = RED.
- *
- * ── RED PROOF (mutation 2) ───────────────────────────────────────────────────
- * Заменить `settle(lastValue)` → `settle(values[0])` (снап к FIRST, не LAST):
- *   → emitted значение !== values[last] → RED.
- *
- * ── RED PROOF (mutation 3) ───────────────────────────────────────────────────
- * Заменить `settle(lastValue)` → ничего не эмитить (hard-off):
- *   → steps.length===0 → RED.
- *
- * Query proof: shared seam returns true only for the canonical
- * `(prefers-reduced-motion: reduce)` query, so querying another media feature
- * takes the normal path and makes the reduced tests RED.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -30,6 +30,25 @@ it('группа native-целей разбирает общую CSS-криву�
   } finally { run.stop(); }
 });
 
+it('Distinct springs share the browser capability probe and keep their own curves', async () => {
+  const supports = vi.fn(() => true);
+  vi.stubGlobal('CSS', { supports });
+  const a = harness(true), b = harness(true);
+  b.values.set('transform', 'translateX(130px)');
+  const run = animate([a.element, b.element], { x: 300, opacity: .25 });
+  try {
+    expect(supports).toHaveBeenCalledTimes(1);
+    const easings = [...a.effects, ...b.effects].map(effect => effect.timing.easing);
+    expect(new Set(easings).size).toBe(3);
+    run.finish();
+    expect((await run.finished).status).toBe('finished');
+    for (const item of [a, b]) {
+      expect(item.x()).toBe(300);
+      expect(item.values.get('opacity')).toBe('0.25');
+    }
+  } finally { run.stop(); }
+});
+
 it('результат принадлежит точным CSS receiver, функции и easing', () => {
   const check = vi.fn(function(this: { supported: boolean }) { return this.supported; });
   const css = { supported: true, supports: check };

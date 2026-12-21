@@ -1,10 +1,5 @@
 /**
  * test/gestures-api-surface-pin.test.ts
- * Класс: А — гвоздь контракта публичной поверхности ./gestures (в обе стороны).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * Удалить любой экспорт → «missing»-половина RED.
- * Добавить новый экспорт/метод без пина → «exhaustive»-половина RED.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -42,13 +37,13 @@ describe('gestures-api-surface-pin: формы возвращаемых конт
 
   it('PanRecognizer', () => {
     expect(Object.keys(createPan()).sort()).toEqual(
-      ['panning', 'pointerCancel', 'pointerDown', 'pointerMove', 'pointerUp'],
+      ['axis', 'panning', 'pointerCancel', 'pointerDown', 'pointerMove', 'pointerUp'],
     );
   });
 
   it('DragControls', () => {
     expect(Object.keys(createDrag()).sort()).toEqual(
-      ['dragging', 'gliding', 'pointerCancel', 'pointerDown', 'pointerMove', 'pointerUp', 'stop', 'x', 'y'],
+      ['axis', 'dragging', 'gliding', 'pointerCancel', 'pointerDown', 'pointerMove', 'pointerUp', 'stop', 'x', 'y'],
     );
   });
 });

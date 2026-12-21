@@ -9,12 +9,6 @@
  *   2. Запустить: pnpm test test/decay-reduced-motion.test.ts
  *   3. Каждый тест в 'decay — reduced-motion: CHARACTER-switch' обязан упасть.
  *   4. Восстановить → GREEN.
- *
- * Mutation proof:
- *   - Возврат `valueAt: () => 0` вместо `() => rest` → 'valueAt(t) === rest для любого t' падает.
- *   - `isSettledAt: () => false` → 'isSettledAt всегда true' падает.
- *   - Отсутствие reduced-веток (полный hard-off: throw/undefined) → 'модель существует' падает.
- *   - Неверный media query → shared query-sensitive seam вернёт false → reduced-тесты падают.
  */
 
 import { describe, expect, it } from 'vitest';

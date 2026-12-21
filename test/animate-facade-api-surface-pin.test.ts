@@ -1,16 +1,5 @@
 /**
  * test/animate-facade-api-surface-pin.test.ts — пин публичной поверхности ./animate.
- *
- * Класс: contract (инвариант 6 пакета — точный набор экспортов, В ОБЕ СТОРОНЫ:
- * пропавший И лишний экспорт — красный тест).
- *
- * ── RED PROOF ────────────────────────────────────────────────────────────────
- * На заглушке (export {}) «toContain('animate')» падал бы своим ассертом.
- *
- * Mutation proof (после реализации):
- *  - удалить `export function animate` → missing-ассерт красный;
- *  - добавить недокументированный экспорт `internalRegistry` → exact-set красный;
- *  - переименовать animate → toContain красный.
  */
 
 import { describe, expect, it } from 'vitest';

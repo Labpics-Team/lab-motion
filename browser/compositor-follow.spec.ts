@@ -211,3 +211,27 @@ test('рецепт панели: принятый pointer сохраняет mou
   await expect(page.locator('[data-close]')).toBeFocused();
   await page.evaluate(() => (window as unknown as ProbeWindow).followProbe.cleanup());
 });
+
+test('при уменьшении движения панель и карусель сразу занимают выбранное положение', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setContent(`<section id="sheet"><button data-open>Открыть</button>
+    <div data-panel><div data-handle></div><button data-close>Закрыть</button></div></section>
+    <section id="pager"><div data-viewport style="width:240px">
+      <div data-track><article>Один</article><article>Два</article></div></div>
+      <button data-previous>Назад</button><button data-next>Вперёд</button>
+      <p data-page-status role="status"></p></section>`);
+  const result = await page.evaluate(async () => {
+    // @ts-expect-error Модуль собирается из кода docs/recipes.md.
+    const { mountSnapPanel, mountPagedCarousel } = await import('/browser/.artifacts/compositor-follow-recipes.js');
+    const sheet = mountSnapPanel(document.getElementById('sheet'));
+    const pager = mountPagedCarousel(document.getElementById('pager'));
+    document.querySelector<HTMLElement>('[data-open]')!.click();
+    document.querySelector<HTMLElement>('[data-next]')!.click();
+    const matrix = (part: string) => new DOMMatrix(getComputedStyle(document.querySelector(part)!).transform);
+    const y = matrix('[data-panel]').m42, x = matrix('[data-track]').m41;
+    const count = document.getAnimations().length;
+    sheet(); pager();
+    return { x, y, count };
+  });
+  expect(result).toEqual({ x: -240, y: 0, count: 0 });
+});

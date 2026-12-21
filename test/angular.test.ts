@@ -1,16 +1,5 @@
 /**
  * test/angular.test.ts — Angular-биндинг (subpath ./angular, S19).
- * Классы: А (жизненный цикл/анимация) + В (reduced-характер, NaN-гард,
- * NG0203-контракт) + Д.
- *
- * ── RED-PROOF ЧЕРЕЗ MUTATION ─────────────────────────────────────────────────
- * Реализация писалась параллельно тестам — зубастость каждого блока
- * доказывается mutation-прогоном координатора (reduced-ветка, onChange,
- * DestroyRef-уборка, NaN-гард, assertInInjectionContext).
- *
- * @angular/core мокается минимально-честно (по образцу preact-мока): signal —
- * вызываемый геттер с set/asReadonly; inject(DestroyRef) — реестр колбэков;
- * assertInInjectionContext бросает вне контекста (семантика NG0203).
  */
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';

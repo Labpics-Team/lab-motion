@@ -6,8 +6,8 @@ describe('единый runtime: временной контракт', () => {
     const h = harness(native);
     const a = h.runtime.animate(h.element, { x: 100, opacity: 1 }, { duration: 1000, ease: 'linear' });
     a.seek(250);
-    expect(h.x()).toBe(25);
-    a.pause(); a.seek(500); expect(a.state).toBe('paused'); expect(h.x()).toBe(50);
+    expect(h.pose('x')).toBe(25);
+    a.pause(); expect(h.x()).toBe(25); a.seek(500); expect(a.state).toBe('paused'); expect(h.x()).toBe(50);
     a.play(); expect(a.state).toBe('running');
     a.stop(); expect(await a.finished).toEqual({ status: 'stopped' });
     const writes = h.writes.length;
@@ -61,6 +61,27 @@ describe('единый runtime: временной контракт', () => {
     expect(await x.finished).toEqual({ status: 'finished' });
   });
 
+  it('seeking a wholly owned JS trajectory does not evaluate the discarded phase', async () => {
+    const h = harness();
+    let minimum = 0;
+    const run = h.runtime.animate(h.element, { x: [0, 100], opacity: [0, 1] }, {
+      duration: 1000, ease(progress) {
+        if (progress < minimum) throw Error('discarded phase');
+        return progress;
+      },
+    });
+    h.step(100);
+    minimum = .5;
+    run.seek(750);
+    expect(h.x()).toBe(75);
+    expect(h.pose('opacity')).toBe(.75);
+    h.step(200);
+    expect(h.x()).toBe(85);
+    expect(h.pose('opacity')).toBe(.85);
+    run.finish();
+    expect(await run.finished).toEqual({ status: 'finished' });
+  });
+
   it('массивы проигрываются каждый раз и не теряют промежуточные точки', async () => {
     const h = harness();
     const a = h.runtime.animate(h.element, { x: [0, 100, -50, 0] }, { duration: 300, ease: 'linear' });
@@ -94,6 +115,29 @@ describe('единый runtime: временной контракт', () => {
     expect(() => h.runtime.animate(h.element, { x: 200, opacity: NaN })).toThrow();
     expect(h.writes.length).toBe(writes);
     h.step(500); expect(h.x()).toBe(50); a.stop();
+  });
+
+  it('a rejected CSS frame does not become the next transform origin', async () => {
+    const h = harness();
+    const options = { duration: 1000, ease: 'linear' } as const;
+    const first = h.runtime.animate(h.element, { x: [0, 100], rotate: [0, 900] }, options);
+    h.step(400);
+    const painted = h.values.get('transform');
+    expect(painted).toContain('rotate(360deg)');
+    const failure = new Error('CSS write failed');
+    const write = h.element.style.setProperty;
+    h.element.style.setProperty = () => { throw failure; };
+    h.step(500);
+    await expect(first.finished).rejects.toBe(failure);
+    expect(h.values.get('transform')).toBe(painted);
+    h.element.style.setProperty = write;
+    const next = h.runtime.animate(h.element, { x: 0, rotate: 720 }, options);
+    expect(h.values.get('transform')).toBe(painted);
+    next.seek(500);
+    expect(h.x()).toBe(20);
+    expect(h.values.get('transform')).toContain('rotate(540deg)');
+    next.finish();
+    expect(await next.finished).toEqual({ status: 'finished' });
   });
 
   it('исключение easing завершает все каналы прогона и передаётся finished', async () => {

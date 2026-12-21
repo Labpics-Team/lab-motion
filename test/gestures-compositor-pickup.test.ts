@@ -1,8 +1,5 @@
 /**
  * test/gestures-compositor-pickup.test.ts
- * Классы: Б (characterization) + А (contract/bite, вертикаль) + В (fuzz, seeded LCG).
- * Issue: #93 «единый C¹-контракт value+velocity», срез 5, строка матрицы
- * «compositor → gesture: захват пальцем в полёте».
  *
  * Зачем: элемент летит compositor-анимацией (WAAPI + linear(), ./compositor),
  * пользователь ловит его пальцем (drag pickup). Контракт: жест обязан подхватить
@@ -20,30 +17,6 @@
  *     const read = readCompositorSpring(spring, { from, to, t: elapsedSec });
  *     controller.stop();                       // владение переходит жесту
  *     drag.pointerDown(point, { vx: read.velocity });
- *
- * ── RED PROOF (вневременно — факты падений на базе среза 4, 4 RED / 4 green) ─
- * pointerDown имел арность 1 и игнорировал второй аргумент: внешний прайор не
- * существовал, немедленный release после захвата давал скорость трекера {0,0}
- * и нулевой глайд. Фактические падения:
- *   - «вертикаль: …наследует живую скорость» — expected NaN to be greater
- *     than 0 (нулевой глайд осел первым кадром, glide[1] не существовал);
- *   - «C⁰+C¹: позиция продолжает ехать…» — expected 112.538577… to be
- *     greater than 132.538577… (d.x осел в точке захвата read.value);
- *   - «pickup по обеим осям» — expected 0 to be greater than 10;
- *   - «явный pickup {0,0} побеждает внутренний glide-прайор» — expected
- *     389.760113… to be less than 171.515688… (второй аргумент игнорировался,
- *     внутренний прайор глайда продолжал движение).
- * RED по правильной причине: отсутствие шва впрыска, не поломка трекера/декея.
- *
- * ── MUTATION PROOF (мутанты руками, каждый кусался, откачены) ────────────────
- *   [seed-loss]  pickup игнорируется (только внутренний глайд) → вертикаль RED
- *                (v_after = 0, глайд не стартует).
- *   [sign]       синтетический сэмпл вдоль +v (x + vx·Δt вместо x − vx·Δt) →
- *                «знак тот же» RED (унаследованная скорость зеркалится).
- *   [precedence] внутренний глайд-прайор побеждает явный pickup → тест
- *                «явный pickup {0,0} побеждает…» RED (объект продолжает ехать).
- *   [degenerate] снять Number.isFinite-гард у pickupV (NaN/∞ проходят в сид) →
- *                «вырожденный pickup → ровно 0» и fuzz-финитность RED.
  */
 
 import { describe, expect, it } from 'vitest';

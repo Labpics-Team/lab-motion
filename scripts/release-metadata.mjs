@@ -8,7 +8,6 @@ export const RELEASE_REPOSITORY = Object.freeze({
 
 const EXACT_FIELDS = Object.freeze({
   private: false,
-  description: 'Zero-dependency headless motion engine for interruptible UI animation, browser-native playback, and 9 framework bindings.',
   author: 'Labpics',
   keywords: [
     'animation',
@@ -43,7 +42,6 @@ const EXACT_FIELDS = Object.freeze({
     'docs/adr/0003-color-interpolation-contract.md',
     'docs/architecture.md',
     'docs/behaviors.md',
-    'docs/benchmark.md',
     'docs/bindings.md',
     'docs/compiler.md',
     'docs/compositor.md',
@@ -91,6 +89,7 @@ const EXACT_FIELDS = Object.freeze({
 
 const CONTRACT_FIELDS = Object.freeze([
   'name',
+  'description',
   'version',
   ...Object.keys(EXACT_FIELDS),
   'typesVersions',
@@ -98,11 +97,7 @@ const CONTRACT_FIELDS = Object.freeze([
 ]);
 
 const ALLOWED_TOP_LEVEL_FIELDS = new Set([
-  'name',
-  'version',
-  ...Object.keys(EXACT_FIELDS),
-  'typesVersions',
-  'exports',
+  ...CONTRACT_FIELDS,
   'scripts',
   'devDependencies',
 ]);
@@ -250,6 +245,7 @@ export function validateReleaseMetadata(pkg, label = 'package.json') {
   for (const field of Object.keys(pkg)) {
     if (!ALLOWED_TOP_LEVEL_FIELDS.has(field)) fail(label, `неожиданное top-level поле ${field}`);
   }
+  if (typeof pkg.description !== 'string' || !pkg.description.trim()) fail(label, 'нет описания пакета');
   if (pkg.name !== RELEASE_PACKAGE_NAME) fail(label, `неожиданное имя ${String(pkg.name)}`);
   if (typeof pkg.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(pkg.version)) {
     fail(label, `версия обязана иметь формат x.y.z, получено ${String(pkg.version)}`);

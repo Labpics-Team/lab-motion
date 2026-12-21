@@ -14,13 +14,6 @@
  * Test classes:
  *   C (Differential): independent numerical oracle vs implementation.
  *   A (Unit): known closed-form rest point for hand-computed cases.
- *
- * Mutation proof:
- *   - Flip sign in `amplitude = power * velocity * timeConstant` (e.g. drop `power`
- *     or `timeConstant` factor) → rest point diverges from the Euler oracle
- *     beyond tolerance → 'rest matches independent numerical oracle' fails.
- *   - Break velocity(t) = d/dt value(t) consistency (e.g. hardcode velocityAt
- *     to a constant) → 'velocityAt matches numerical derivative of valueAt' fails.
  */
 
 import { describe, expect, it } from 'vitest';

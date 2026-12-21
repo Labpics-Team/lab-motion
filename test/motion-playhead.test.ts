@@ -304,3 +304,60 @@ it('закрытый для расширения контроллер сохра
   run.seek(250); expect(h.x()).toBe(25);
   run.stop(); expect(h.updates.size + h.renders.size).toBe(0);
 });
+
+it('команда держит одну фазу всех элементов и свойств, даже если на запись стилей уходит время', () => {
+  const h = harness(), other = harness();
+  let clock = 0;
+  h.host.now = () => clock;
+  const run = playhead(h.runtime.animate([h.element, other.element],
+    { x: [0, 1000], opacity: [0, 1] }, { duration: 1000, ease: 'linear' }));
+  const write = h.element.style.setProperty;
+  h.element.style.setProperty = (key, value) => { clock++; write(key, value); };
+
+  const pose = (time: number) => {
+    expect([h.x(), other.x()]).toEqual([time, time]);
+    expect([h, other].map(el => Number(el.values.get('opacity')))).toEqual([time / 1000, time / 1000]);
+  };
+  clock = 100; run.seek(500); pose(500);
+  clock = 125; expect(run.time).toBe(525); h.step(clock); pose(525);
+  clock = 150; run.pause(); pose(550); expect(run.time).toBe(550);
+  clock = 200; run.play();
+  clock = 250; run.reverse(); pose(600);
+  clock = 300; run.stop(); pose(550); expect(run.time).toBe(550);
+});
+
+it('единые часы сохраняют авторские задержки при перемотке и смене направления', () => {
+  const h = harness(), other = harness();
+  let clock = 0;
+  h.host.now = () => clock++;
+  const run = playhead(h.runtime.sequence([
+    [h.element, { x: [0, 1000] }, { at: 0, duration: 1000, ease: 'linear' }],
+    [other.element, { x: [0, 1000] }, { at: 250, duration: 1000, ease: 'linear' }],
+  ]));
+  clock = 100; run.seek(500);
+  h.host.now = () => clock;
+  clock = 150; run.pause(); expect([h.x(), other.x()]).toEqual([550, 300]);
+  run.reverse(); run.seek(300);
+  clock = 400; run.play();
+  clock = 500; run.pause(); expect([h.x(), other.x()]).toEqual([200, 0]);
+  expect(run.time).toBe(200);
+  run.stop();
+});
+
+it('общая команда не стирает разницу скорости и направления у принятых каналов', () => {
+  const h = harness();
+  h.values.set('opacity', '0');
+  let clock = 0;
+  h.host.now = () => clock;
+  const options = { duration: 1000, ease: 'linear' } as const;
+  const x = playhead(h.runtime.animate(h.element, { x: 1000 }, options));
+  const alpha = playhead(h.runtime.animate(h.element, { opacity: 1 }, options));
+  x.seek(500); alpha.seek(500); alpha.reverse();
+  const both = playhead(h.runtime.animate(h.element, { x: 1000, opacity: 1 }, options));
+  clock = 100; both.seek(500);
+  h.host.now = () => clock++;
+  clock = 150; both.pause();
+  expect(both.time).toBeUndefined(); expect(both.timeScale).toBeUndefined();
+  expect(h.x()).toBe(550); expect(Number(h.values.get('opacity'))).toBe(.45);
+  both.stop();
+});

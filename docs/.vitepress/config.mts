@@ -10,7 +10,7 @@ const publishedPages = new Set<string>(pkg.files
 export default defineConfig({
   lang: 'ru-RU',
   title: 'Lab Motion',
-  description: 'Анимация веб-интерфейсов: установка, API и примеры интеграции.',
+  description: 'Пружинные анимации для JavaScript и TypeScript без зависимостей.',
   base: process.env.DOCS_BASE ?? '/',
   lastUpdated: false,
   srcExclude: readdirSync(new URL('../', import.meta.url), { recursive: true })
@@ -40,7 +40,6 @@ export default defineConfig({
         { text: 'Compositor', link: '/compositor' },
         { text: 'Компилятор Vite', link: '/compiler' },
         { text: 'Архитектура', link: '/architecture' },
-        { text: 'Размер и измерения', link: '/benchmark' },
         { text: 'Коды ошибок', link: '/errors' },
       ] },
     ],
