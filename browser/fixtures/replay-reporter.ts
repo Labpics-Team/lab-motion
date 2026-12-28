@@ -18,7 +18,9 @@ function replay(root: string, test: TestCase): string | undefined {
   const tags = test.tags.length ? '(?: (?:' + test.tags.map(literal).join('|') + '))*' : '';
   const title = '^ ?' + titles.map(literal).join(tags + ' ') + tags + '$';
   const selector = literal(source.split(path.sep).join('/')) + '$:' + line + ':' + column;
-  return 'pnpm exec playwright test --project=' + shellWord(project) + ' ' + shellWord(selector)
+  // CI prints this for local Bash, including Git Bash without a pnpm shell shim.
+  // MSYS would otherwise translate the /.../ grep pattern into a Windows path.
+  return "MSYS2_ARG_CONV_EXCL='*' ./node_modules/.bin/playwright test --project=" + shellWord(project) + ' ' + shellWord(selector)
     + ' --grep=' + shellWord('/' + title + '/') + ' --fail-on-flaky-tests';
 }
 

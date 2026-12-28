@@ -1,17 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
+import { installMotion } from '../browser/fixtures/package-consumer.mjs';
+import { typescriptRecipe } from '../browser/fixtures/recipe.js';
 
 it('настоящий tarball: ESM/CJS/types/SSR и буквальный DOM-рецепт доступны потребителю', () => {
   expect(existsSync('dist/presence/index.js')).toBe(true);
   const work = mkdtempSync(join(tmpdir(), 'presence-consumer-'));
   try {
-    const pack = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', work], { encoding: 'utf8', timeout: 30_000 })) as Array<{ filename: string }>;
-    const modulePath = join(work, 'node_modules/@labpics/motion'); mkdirSync(modulePath, { recursive: true });
-    execFileSync('tar', ['-xzf', join(work, pack[0]!.filename), '-C', modulePath, '--strip-components=1']);
-    writeFileSync(join(work, 'package.json'), '{"type":"module"}');
+    const installed = installMotion(work);
     writeFileSync(join(work, 'consumer.mjs'), `
 import assert from 'node:assert/strict';
 import { createPresenceTransition } from '@labpics/motion/presence';
@@ -26,10 +25,10 @@ for (const create of [createPresenceTransition, cjs.createPresenceTransition]) {
 console.log('presence-consumer: PASS');
 `);
     expect(execFileSync(process.execPath, [join(work, 'consumer.mjs')], { encoding: 'utf8', timeout: 30_000 })).toContain('presence-consumer: PASS');
-    const docs = readFileSync(resolve('docs/recipes.md'), 'utf8');
-    const recipe = docs.match(/```typescript\n([^`]*?export function bindAnimatedDialog[^]*?)\n```/)?.[1];
+    const docs = readFileSync(join(installed, 'docs/recipes.md'), 'utf8');
+    const recipe = typescriptRecipe(docs, 'bindAnimatedDialog');
     expect(recipe).toBeTruthy();
-    writeFileSync(join(work, 'recipe.ts'), recipe!);
+    writeFileSync(join(work, 'recipe.ts'), recipe);
     writeFileSync(join(work, 'consumer.ts'), `
 import { createPresenceTransition } from '@labpics/motion/presence';
 import type { PresenceAnimation, PresenceTransitionResult } from '@labpics/motion/presence';

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
+import { bashExecutable } from './helpers/bash.js';
 
 const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
 const api = createRequire(import.meta.url).resolve('@playwright/test');
@@ -37,7 +38,7 @@ it('replays one failed browser declaration from a real Playwright report', () =>
     expect(first.status, first.stdout + first.stderr).toBe(1);
     const commands = first.stdout.split('\n').filter(line => line.startsWith('Run locally: '));
     expect(commands).toHaveLength(1);
-    const replay = spawnSync(process.env.GIT_BASH_PATH || 'bash', [
+    const replay = spawnSync(bashExecutable(), [
       '--noprofile', '--norc', '-c', commands[0]!.slice('Run locally: '.length),
     ], { cwd, encoding: 'utf8' });
     expect(replay.error).toBeUndefined();

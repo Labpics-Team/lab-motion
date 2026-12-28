@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { installMotion } from '../browser/fixtures/package-consumer.mjs';
 import * as behaviors from '../src/behaviors/index.js';
 
 const factories = ['createBottomSheet', 'createCarousel', 'createDragDismiss', 'createPullToRefresh'];
@@ -29,14 +30,7 @@ describe('граница motion-пакета и UI-компонентов', () =
   it('установленный tarball сохраняет общие ESM/CJS/types и исключает компонентные API', () => {
     const work = mkdtempSync(join(tmpdir(), 'motion boundary-'));
     try {
-      const windows = process.platform === 'win32';
-      const [archive] = JSON.parse(execFileSync(windows ? 'npm.cmd' : 'npm', [
-        'pack', '--ignore-scripts', '--json', '--pack-destination', windows ? `"${work}"` : work,
-      ], { cwd: root, encoding: 'utf8', shell: windows, timeout: 30_000 }));
-      const installed = join(work, 'node_modules', '@labpics', 'motion');
-      mkdirSync(installed, { recursive: true });
-      execFileSync('tar', ['-xzf', join(work, archive.filename), '-C', installed, '--strip-components=1']);
-      writeFileSync(join(work, 'package.json'), '{"type":"module"}');
+      const installed = installMotion(work);
       expect(readFileSync(join(installed, 'package.json'))).toEqual(readFileSync(join(root, 'package.json')));
 
       // Проверяется содержимое поставки, включая декларации внутренних файлов:

@@ -1,21 +1,16 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import ts from 'typescript';
-import ts5 from 'typescript5';
+import { installMotion, pnpmPack } from '../browser/fixtures/package-consumer.mjs';
 import { rootRecipe } from '../browser/fixtures/scope-recipes.mjs';
 
 let work = '', installed: string;
 beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), 'lab-motion-api-'));
   try {
-    execFileSync('pnpm', ['pack', '--pack-destination', work], { cwd: resolve('.'), stdio: 'pipe' });
-    const archive = readdirSync(work).find(name => name.endsWith('.tgz'))!;
-    installed = join(work, 'node_modules/@labpics/motion'); mkdirSync(installed, { recursive: true });
-    execFileSync('tar', ['-xzf', join(work, archive), '--strip-components=1', '-C', installed]);
-    writeFileSync(join(work, 'package.json'), JSON.stringify({ type: 'module' }));
+    installed = installMotion(work, pnpmPack(resolve('.'), work));
     for (const fixture of ['motion-production-retention.mjs', 'motion-layout-pending.mjs', 'motion-target-caps.mjs', 'motion-root-caps.mjs']) {
       copyFileSync(resolve('test/fixtures', fixture), join(work, fixture));
     }
@@ -96,14 +91,22 @@ b.cancel();
 animate(element,{x:1},{ease:'infinite'});
 area.dispose();`;
     const file = join(work, 'consumer.ts'); writeFileSync(file, source);
-    const guide = readFileSync(join(installed, 'docs/getting-started.md'), 'utf8');
+    const guide = readFileSync(join(installed, 'docs/getting-started.md'), 'utf8').replaceAll('\r\n', '\n');
     const example = rootRecipe(guide);
     expect(rootRecipe(guide.replaceAll('\n', '\r\n'))).toBe(example);
-    const exampleFile = join(work, 'example.ts'); writeFileSync(exampleFile, example!);
-    for (const compiler of [ts, ts5]) {
-      const program = compiler.createProgram([file, exampleFile], { noEmit: true, strict: true, skipLibCheck: false, target: compiler.ScriptTarget.ES2022,
-        module: compiler.ModuleKind.NodeNext, moduleResolution: compiler.ModuleResolutionKind.NodeNext, types: [], lib: ['lib.es2022.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'] });
-      expect(compiler.getPreEmitDiagnostics(program).map(d => compiler.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([]);
+    const exampleFile = join(work, 'example.ts'); writeFileSync(exampleFile, example);
+    writeFileSync(join(work, 'tsconfig.json'), JSON.stringify({
+      compilerOptions: {
+        noEmit: true, strict: true, skipLibCheck: false, target: 'ES2022', module: 'NodeNext',
+        moduleResolution: 'NodeNext', types: [], lib: ['es2022', 'dom', 'dom.iterable'],
+      },
+      files: [file, exampleFile],
+    }));
+    for (const compiler of ['typescript', 'typescript5']) {
+      const result = spawnSync(process.execPath, [resolve(`node_modules/${compiler}/bin/tsc`), '--project', '.'],
+        { cwd: work, encoding: 'utf8', timeout: 30_000 });
+      expect(result.error).toBeUndefined();
+      expect(result.status, compiler + ': ' + result.stdout + result.stderr).toBe(0);
     }
 }, 60_000);
 

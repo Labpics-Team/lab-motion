@@ -4,6 +4,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { expect, it } from 'vitest';
+import { typescriptRecipe } from '../browser/fixtures/recipe.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -16,9 +17,9 @@ it('Компонент из пакета рендерится без DOM и не
     const { packageRoot, receipt } = packScopeRecipePackage(root, dir);
     writeScopeRecipeSources(packageRoot, dir);
     const cookbook = readFileSync(join(packageRoot, 'docs/recipes.md'), 'utf8');
-    const groupRecipe = cookbook.match(/```typescript\n([^`]*?export function mountGroupMotion[^]*?)\n```/)?.[1];
+    const groupRecipe = typescriptRecipe(cookbook, 'mountGroupMotion');
     expect(groupRecipe).toBeTruthy();
-    writeFileSync(join(dir, 'group-motion.ts'), groupRecipe!);
+    writeFileSync(join(dir, 'group-motion.ts'), groupRecipe);
     expect(receipt.tarball.sha256).toMatch(/^[a-f0-9]{64}$/);
     const config = join(dir, 'tsconfig.json');
     writeFileSync(config, JSON.stringify({ compilerOptions: {

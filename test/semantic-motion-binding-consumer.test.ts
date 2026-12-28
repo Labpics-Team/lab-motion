@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { beforeAll, expect, it } from 'vitest';
+import { installMotion } from '../browser/fixtures/package-consumer.mjs';
+import { typescriptRecipe } from '../browser/fixtures/recipe.js';
 
 // Пакетные проверки принимают уже собранный артефакт, не пересобирают общий
 // dist параллельно с другими тестами. Канонический порядок: pnpm build → pnpm test.
@@ -15,10 +17,7 @@ beforeAll(() => {
 it('упакованный потребитель: ESM/CJS/SSR, literal recipe и TS5/6 типы', () => {
   const work = mkdtempSync(join(tmpdir(), 'semantic-binding-consumer-'));
   try {
-    const [pack] = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', work], { encoding: 'utf8', timeout: 30_000 }));
-    const installed = join(work, 'node_modules/@labpics/motion'); mkdirSync(installed, { recursive: true });
-    execFileSync('tar', ['-xzf', join(work, pack.filename), '-C', installed, '--strip-components=1']);
-    writeFileSync(join(work, 'package.json'), '{"type":"module"}');
+    const installed = installMotion(work);
     writeFileSync(join(work, 'consumer.mjs'), `
 import assert from 'node:assert/strict';
 import * as esm from '@labpics/motion/bindings';
@@ -55,14 +54,14 @@ for (const module of [esm, cjs]) {
 console.log('semantic-binding-consumer: PASS');
 `);
     expect(execFileSync(process.execPath, [join(work, 'consumer.mjs')], { encoding: 'utf8', timeout: 30_000 })).toContain('semantic-binding-consumer: PASS');
-    const docs = readFileSync('docs/recipes.md', 'utf8');
-    const recipe = docs.match(/```typescript\n([^`]*?export function bindUploadMotion[^]*?)\n```/)?.[1];
-    expect(recipe).toBeTruthy(); writeFileSync(join(work, 'recipe.ts'), recipe!);
-    const navigation = docs.match(/```typescript\n([^`]*?export function bindNavigationMotion[^]*?)\n```/)?.[1];
-    expect(navigation).toBeTruthy(); writeFileSync(join(work, 'navigation.ts'), navigation!);
+    const docs = readFileSync(join(installed, 'docs/recipes.md'), 'utf8');
+    const recipe = typescriptRecipe(docs, 'bindUploadMotion');
+    expect(recipe).toBeTruthy(); writeFileSync(join(work, 'recipe.ts'), recipe);
+    const navigation = typescriptRecipe(docs, 'bindNavigationMotion');
+    expect(navigation).toBeTruthy(); writeFileSync(join(work, 'navigation.ts'), navigation);
     const bindingDocs = readFileSync(join(installed, 'docs/bindings.md'), 'utf8');
-    const start = bindingDocs.match(/```typescript\n([^`]*?export function bindProgressMotion[^]*?)\n```/)?.[1];
-    expect(start).toBeTruthy(); writeFileSync(join(work, 'start.ts'), start!);
+    const start = typescriptRecipe(bindingDocs, 'bindProgressMotion');
+    expect(start).toBeTruthy(); writeFileSync(join(work, 'start.ts'), start);
     expect(readFileSync(join(installed, 'dist/bindings/index.d.ts'), 'utf8')).not.toContain('NoInfer');
     writeFileSync(join(work, 'consumer.ts'), `
 import {createMotionBinding, type MotionBindingControls} from '@labpics/motion/bindings';

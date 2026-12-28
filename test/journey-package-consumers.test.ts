@@ -1,24 +1,19 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { installMotion, npmPack } from '../browser/fixtures/package-consumer.mjs';
 
 type Packed = { readonly root: string; readonly tarball: string; readonly sha256: string };
 
-function packOnce(
-  runPack: (root: string) => string = (root) => execFileSync('npm', [
-    'pack', '--ignore-scripts', '--json', '--pack-destination', process.platform === 'win32' ? `"${root}"` : root,
-  ], { cwd: resolve('.'), encoding: 'utf8', timeout: 30_000, shell: process.platform === 'win32' }),
-): Packed {
+function packOnce(runPack: (root: string) => { tarball: string } = npmPack): Packed {
   // Пробел выявляет потерю границы аргумента в Windows shell.
   const root = mkdtempSync(join(tmpdir(), 'journey direct package-'));
   try {
-    const packed = JSON.parse(runPack(root)) as Array<{ filename: string }>;
-    expect(packed).toHaveLength(1);
-    const tarball = join(root, packed[0]!.filename);
+    const { tarball } = runPack(root);
+    expect(readdirSync(root).filter(name => name.endsWith('.tgz'))).toEqual([basename(tarball)]);
     return {
       root,
       tarball,
@@ -30,12 +25,9 @@ function packOnce(
   }
 }
 
-function installConsumer(root: string, name: string, tarball: string, source: string): string {
-  const work = join(root, name);
-  const moduleRoot = join(work, 'node_modules', '@labpics', 'motion');
-  mkdirSync(moduleRoot, { recursive: true });
-  execFileSync('tar', ['-xzf', tarball, '-C', moduleRoot, '--strip-components=1']);
-  writeFileSync(join(work, 'package.json'), '{"type":"module"}');
+function installConsumer(packed: Packed, name: string, source: string): string {
+  const work = join(packed.root, name);
+  installMotion(work, packed.tarball);
   const entry = join(work, 'consumer.mjs');
   writeFileSync(entry, source);
   return execFileSync(process.execPath, [entry], {
@@ -459,37 +451,37 @@ describe('JOURNEY-01: независимые потребители реальн
   });
 
   it('sheet: перехват, живые ограничения, управление намерением и сокращённое движение', () => {
-    const output = installConsumer(packed.root, 'sheet-app', packed.tarball, sheetConsumer);
+    const output = installConsumer(packed, 'sheet-app', sheetConsumer);
     expect(output).toContain('journey-sheet-package: PASS');
     expect(packed.sha256).toMatch(/^[0-9a-f]{64}$/);
   }, 30_000);
 
   it('pager: изменение размера, RTL, управление намерением и сокращённое движение', () => {
-    const output = installConsumer(packed.root, 'pager-app', packed.tarball, pagerConsumer);
+    const output = installConsumer(packed, 'pager-app', pagerConsumer);
     expect(output).toContain('journey-pager-package: PASS');
     expect(packed.sha256).toMatch(/^[0-9a-f]{64}$/);
   }, 30_000);
 
   it('list: RTL указатель/клавиатура, подтверждение приложения, вставка/удаление и отзыв устаревшего', () => {
-    const output = installConsumer(packed.root, 'list-app', packed.tarball, listConsumer);
+    const output = installConsumer(packed, 'list-app', listConsumer);
     expect(output).toContain('journey-list-package: PASS');
     expect(packed.sha256).toMatch(/^[0-9a-f]{64}$/);
   }, 30_000);
 
   it('grid: новая геометрия, подтверждение приложения, фильтр/вставка и отзыв устаревшего', () => {
-    const output = installConsumer(packed.root, 'grid-app', packed.tarball, gridConsumer);
+    const output = installConsumer(packed, 'grid-app', gridConsumer);
     expect(output).toContain('journey-grid-package: PASS');
     expect(packed.sha256).toMatch(/^[0-9a-f]{64}$/);
   }, 30_000);
 
   it('card↔details: вложенная геометрия, перехват, изменение размера, сокращённое и отсутствующее движение', () => {
-    const output = installConsumer(packed.root, 'card-details-app', packed.tarball, cardDetailsConsumer);
+    const output = installConsumer(packed, 'card-details-app', cardDetailsConsumer);
     expect(output).toContain('journey-card-details-package: PASS');
     expect(packed.sha256).toMatch(/^[0-9a-f]{64}$/);
   }, 30_000);
 
   it('panel↔source: пересоздание, обратный ход и повторное открытие', () => {
-    const output = installConsumer(packed.root, 'panel-source-app', packed.tarball, panelSourceConsumer);
+    const output = installConsumer(packed, 'panel-source-app', panelSourceConsumer);
     expect(output).toContain('journey-panel-source-package: PASS');
     expect(packed.sha256).toMatch(/^[0-9a-f]{64}$/);
   }, 30_000);

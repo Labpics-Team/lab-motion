@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
 import { test, expect } from './fixtures/harness';
+import { typescriptRecipe } from './fixtures/recipe';
 
 const cookbook = readFileSync(new URL('../docs/recipes.md', import.meta.url), 'utf8');
-const recipe = cookbook.match(/```typescript\n([^`]*?export function mountGroupMotion[^]*?)\n```/)?.[1];
-if (!recipe) throw new Error('Отсутствует пример mountGroupMotion');
+const recipe = typescriptRecipe(cookbook, 'mountGroupMotion');
 const source = transformSync(recipe, { loader: 'ts', format: 'esm', target: 'es2022' }).code;
 
 for (const reduced of [false, true]) test(`массовая смена целей: один кадр и целая группа (reduce=${reduced})`, async ({ page }) => {

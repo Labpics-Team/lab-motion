@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { build } from 'esbuild';
 import { measureScenarioOutputGraph } from '../../scripts/size-gate.mjs';
+import { pnpmPack, runPnpm } from './package-consumer.mjs';
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -53,17 +53,6 @@ export async function buildCompositorFollowRecipes(root, out, consumerRoot = roo
 
 /** Тот же tgz обслуживает package checks и реальные browser journeys. */
 export async function buildPackagedCompositorFollowRecipes(root, out, suppliedTarball) {
-  const windows = process.platform === 'win32';
-  const run = (args, cwd) => {
-    // cmd запускает .cmd-shim; кавычки сохраняют пробелы, expansion запрещён.
-    const commandArgs = windows ? args.map((arg) => {
-      if (/[\"%!\r\n]/.test(arg)) throw new Error('unsupported cmd argument in recipe package path');
-      return '\"' + arg + '\"';
-    }) : args;
-    return execFileSync(windows ? 'pnpm.cmd' : 'pnpm', commandArgs, {
-      cwd, shell: windows, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  };
   const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
   const work = mkdtempSync(join(tmpdir(), 'motion-follow-package-'));
   try {
@@ -72,18 +61,15 @@ export async function buildPackagedCompositorFollowRecipes(root, out, suppliedTa
       if (!suppliedTarball.endsWith('.tgz')) throw new Error('supplied recipe package must be a tgz');
       copyFileSync(resolve(suppliedTarball), tarball);
     } else {
-      run(['pack', '--pack-destination', work], root);
-      const archives = readdirSync(work).filter((name) => name.endsWith('.tgz'));
-      if (archives.length !== 1) throw new Error('expected one packed recipe candidate');
-      copyFileSync(join(work, archives[0]), tarball);
+      copyFileSync(pnpmPack(root, work), tarball);
     }
     const consumer = join(work, 'consumer');
     mkdirSync(consumer);
     writeFileSync(join(consumer, 'package.json'), JSON.stringify({
       name: 'motion-follow-consumer', private: true, type: 'module', packageManager: pkg.packageManager,
     }));
-    run(['add', '--ignore-scripts', '--offline', '--config.auto-install-peers=false',
-      '--store-dir', join(work, 'store'), tarball], consumer);
+    runPnpm(consumer, ['add', '--ignore-scripts', '--offline', '--config.auto-install-peers=false',
+      '--store-dir', join(work, 'store'), tarball]);
     const installed = resolve(consumer, 'node_modules', ...pkg.name.split('/'));
     const shipped = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
     if (shipped.name !== pkg.name || shipped.version !== pkg.version) {

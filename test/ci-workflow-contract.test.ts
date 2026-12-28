@@ -106,11 +106,12 @@ describe('Compose release boundaries', () => {
       const checkout = join(temporary, 'source');
       const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
       mkdirSync(checkout);
-      const git = (...args: string[]) => {
-        const result = spawnSync('git', ['-C', checkout, ...args], { env: cleanEnv, encoding: 'utf8' });
+      const gitInput = (input: string, ...args: string[]) => {
+        const result = spawnSync('git', ['-C', checkout, ...args], { env: cleanEnv, encoding: 'utf8', input });
         expect(result.status, result.stderr).toBe(0);
         return result.stdout.trim();
       };
+      const git = (...args: string[]) => gitInput('', ...args);
       const write = (path: string, content: string | Buffer) => {
         mkdirSync(resolve(checkout, path, '..'), { recursive: true });
         writeFileSync(join(checkout, path), content);
@@ -141,7 +142,14 @@ describe('Compose release boundaries', () => {
           write('README.md', 'author');
         } else {
           write('native/compose/new.kt', 'author');
-          if (scenario === 'large') for (let index = 0; index < 2000; index++) write('docs/file-' + index + '.md', 'docs');
+          if (scenario === 'large') {
+            // Проверяем diff деревьев. В индексе остаются все 2000 путей, но checkout и
+            // merge не создают заново тысячи одинаковых файлов на диске (#304).
+            git('sparse-checkout', 'set', '--no-cone', '/*', '!/docs/');
+            const blob = gitInput('docs', 'hash-object', '-w', '--stdin');
+            const entries = Array.from({ length: 2000 }, (_, i) => `100644 ${blob}\tdocs/file-${i}.md\n`);
+            gitInput(entries.join(''), 'update-index', '--index-info');
+          }
         }
         const author = commit();
         git('checkout', '-q', 'main');
@@ -151,12 +159,14 @@ describe('Compose release boundaries', () => {
         git('merge', '--no-ff', '--no-commit', author);
         if (scenario === 'merge-resolution') write('native/compose/base.kt', 'original');
         let head = commit();
+        if (scenario === 'large') {
+          const paths = git('diff', '--name-only', target, head).split(/\r?\n/);
+          expect(paths).toHaveLength(2001);
+          expect(paths.at(-1)).toBe('native/compose/new.kt');
+        }
         if (scenario === 'failed') {
-          const tree = spawnSync('git', ['-C', checkout, 'mktree', '--missing'], {
-            env: cleanEnv, input: '040000 tree ' + 'f'.repeat(40) + '\tmissing\n', encoding: 'utf8',
-          });
-          expect(tree.status, tree.stderr).toBe(0);
-          head = git('commit-tree', tree.stdout.trim(), '-p', target, '-p', author, '-m', 'unavailable tree');
+          const tree = gitInput('040000 tree ' + 'f'.repeat(40) + '\tmissing\n', 'mktree', '--missing');
+          head = git('commit-tree', tree, '-p', target, '-p', author, '-m', 'unavailable tree');
           git('update-ref', 'HEAD', head);
         }
         if (scenario === 'replacement') git('replace', head, target);
@@ -346,16 +356,19 @@ tar() {
   install_test_tool
 }
 `;
-function initializeArchiveTrace(temp: string) {
+function archiveStep(temp: string, script: string) {
   for (const name of ['download.args', 'extract.args', 'checksum.args', 'checksum.input']) writeFileSync(join(temp, name), '');
+  // Как у Actions, передаём Bash файл: длинная команда в argv тормозит каждый fork Git Bash.
+  const file = join(temp, 'step.sh');
+  writeFileSync(file, archiveTrace + script);
+  return ['--noprofile', '--norc', '-e', '-o', 'pipefail', file];
 }
 
 function assertActionlintStep(item: Step, checksumStatus = 0, toolStatus = 0) {
   const temp = mkdtempSync(join(tmpdir(), 'motion-ci-actionlint-'));
-  initializeArchiveTrace(temp);
   try {
-    const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c',
-      `${archiveTrace}\ninstall_test_tool() { printf '#!/bin/sh\\nexit ${toolStatus}\\n' > "$TEST_TOOL_DIRECTORY/actionlint"; chmod +x "$TEST_TOOL_DIRECTORY/actionlint"; }\n${item.run}`], {
+    const actual = spawnSync(bash, archiveStep(temp,
+      `install_test_tool() { printf '#!/bin/sh\\nexit ${toolStatus}\\n' > "$TEST_TOOL_DIRECTORY/actionlint"; chmod +x "$TEST_TOOL_DIRECTORY/actionlint"; }\n${item.run}`), {
       encoding: 'utf8', timeout: 5000,
       env: { ...process.env, ...item.env, RUNNER_TEMP: temp.replaceAll('\\', '/'), CHECKSUM_STATUS: String(checksumStatus), MSYS2_ARG_CONV_EXCL: '*' },
     });
@@ -369,13 +382,12 @@ function assertSecurityStep(item: Step, code = 0, checksumStatus = 0) {
   const temp = mkdtempSync(join(tmpdir(), 'motion-ci-security-'));
   const trace = join(temp, 'calls.jsonl');
   const scanner = join(temp, 'trivy.sh');
-  initializeArchiveTrace(temp);
   writeFileSync(trace, '');
   // Настоящий Python seed/verify остаётся в shell-пути. Seams заменяют только внешние tools.
   writeFileSync(scanner, `#!/usr/bin/env bash\npython3 - "$@" <<'PY'\nimport json, os, sys\nfrom pathlib import Path\nargs = sys.argv[1:]\nwith open(os.environ['SCANNER_TRACE'], 'a') as out:\n    out.write(json.dumps({'args': args, 'env': [key for key in os.environ if key.startswith('TRIVY_')]}) + '\\n')\nif any(arg == '--format' or arg.startswith('--format=') for arg in args):\n    print(json.dumps({'Results': [{'Target': probe.as_posix(), 'Secrets': [{'RuleID': 'aws-access-key-id'}]} for probe in Path('examples').glob('ci-trivy-canary.*/credentials.txt')]}))\n    sys.exit(1)\nsys.exit(${code})\nPY\n`, { mode: 0o755 });
   try {
-    const actual = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c',
-      `${pythonSetup}${archiveTrace}\ninstall_test_tool() { cp "$SCANNER_STUB" "$TEST_TOOL_DIRECTORY/trivy"; chmod +x "$TEST_TOOL_DIRECTORY/trivy"; }\n${item.run}`], {
+    const actual = spawnSync(bash, archiveStep(temp,
+      `${pythonSetup}install_test_tool() { cp "$SCANNER_STUB" "$TEST_TOOL_DIRECTORY/trivy"; chmod +x "$TEST_TOOL_DIRECTORY/trivy"; }\n${item.run}`), {
       cwd: fileURLToPath(new URL('../', import.meta.url)), encoding: 'utf8', timeout: 5000,
       env: { ...process.env, RUNNER_TEMP: temp.replaceAll('\\', '/'), SCANNER_TRACE: trace.replaceAll('\\', '/'),
         SCANNER_STUB: scanner.replaceAll('\\', '/'), CHECKSUM_STATUS: String(checksumStatus), TRIVY_SKIP_DIRS: 'examples', MSYS2_ARG_CONV_EXCL: '*' },
@@ -1056,7 +1068,7 @@ async function assertFullDiscovery(overrides: CliOptions = {}) {
   const vitest = await createVitest({ watch: false, ...overrides });
   try {
     const root = fileURLToPath(new URL('../test/', import.meta.url));
-    const expected = readdirSync(root, { recursive: true }).filter(name => name.endsWith('.test.ts'))
+    const expected = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.test.ts'))
       .map(name => resolve(root, name).replaceAll('\\', '/')).sort();
     const actual = (await vitest.globTestSpecifications()).map(spec => spec.moduleId.replaceAll('\\', '/')).sort();
     expect(actual).toEqual(expected);
