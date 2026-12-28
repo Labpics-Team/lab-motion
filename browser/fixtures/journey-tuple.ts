@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import type { Page, TestInfo } from '@playwright/test';
+import type { Page, Response, TestInfo } from '@playwright/test';
 import { expect } from '@playwright/test';
 
 /** Каждый outcome привязан к полученным bytes; чужой receipt с тем же именем не проходит. */
-export async function verifyJourneyTuple(page: Page, info: TestInfo): Promise<void> {
+export async function verifyJourneyTuple(page: Page, info: TestInfo, rootBundle?: Response): Promise<void> {
   const digest = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
   const scopeResponse = await page.request.get('/browser/.artifacts/scope-recipes.package.json');
   const followResponse = await page.request.get('/browser/.artifacts/compositor-follow-package.json');
@@ -45,8 +45,18 @@ export async function verifyJourneyTuple(page: Page, info: TestInfo): Promise<vo
   if (process.env.LAB_MOTION_TARBALL) {
     expect(sha256).toBe(digest(readFileSync(process.env.LAB_MOTION_TARBALL)));
   }
+  // Сверяем именно ответ import(), а не повторный запрос к тому же URL.
+  const root = rootBundle && JSON.parse(readFileSync(
+    new URL('../.artifacts/motion-root.package.json', import.meta.url), 'utf8'));
+  if (rootBundle) {
+    expect(rootBundle.ok()).toBe(true);
+    expect(root.tarball.sha256).toBe(sha256);
+    expect(digest(await rootBundle.body())).toBe(root.bundleSha256);
+    expect(root.modules.length).toBeGreaterThan(0);
+    expect(root.modules.every((path: string) => path.replaceAll('\\', '/').startsWith('dist/'))).toBe(true);
+  }
   info.annotations.push({ type: 'package-sha256', description: sha256 });
   await info.attach('journey-package-tuple', { contentType: 'application/json', body: JSON.stringify({
-    scope, follow, expectedArchiveSha256, browser: page.context().browser()?.version(), project: info.project.name,
+    scope, follow, root, expectedArchiveSha256, browser: page.context().browser()?.version(), project: info.project.name,
   }) });
 }
