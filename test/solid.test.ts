@@ -2,7 +2,7 @@
  * test/solid.test.ts — Solid-биндинг (subpath ./solid, S19).
  */
 
-import { describe, expect, it, afterEach } from 'vitest';
+import { describe, expect, it, afterEach, vi } from 'vitest';
 import { createRoot } from 'solid-js';
 import * as solid from '../src/solid/index.js';
 import { createMotionValue, createSpring } from '../src/solid/index.js';
@@ -137,6 +137,52 @@ describe('solid: createSpring — анимация на реальных сиг�
       setX(100);
       expect(x()).toBe(100); // синхронно, без кадров
       dispose();
+    });
+  });
+
+  it.each(['owner', 'explicit'] as const)('смена reduced-motion завершает текущий переход; очистка: %s', (cleanup) => {
+    const media = new EventTarget();
+    let reduced = false;
+    Object.defineProperty(media, 'matches', { get: () => reduced });
+    const remove = vi.spyOn(media, 'removeEventListener');
+    (globalThis as { window?: unknown }).window = { matchMedia: () => media };
+    const vc = makeVirtualClock();
+    createRoot((dispose) => {
+      const [value, setTarget, destroy] = createSpring(0, SPRING, 'instant', vc.requestFrame);
+
+      try {
+        setTarget(100);
+        vc.drainAll(3);
+        expect(value()).toBeGreaterThan(0);
+        expect(value()).toBeLessThan(100);
+        setTarget(40);
+        expect(() => setTarget(NaN)).toThrow();
+
+        reduced = true;
+        media.dispatchEvent(new Event('change'));
+        expect(value()).toBe(40);
+        vc.drainAll();
+        expect(value()).toBe(40);
+
+        reduced = false;
+        media.dispatchEvent(new Event('change'));
+        expect(value()).toBe(40);
+        setTarget(200);
+        vc.drainAll(3);
+        const last = value();
+        expect(last).toBeGreaterThan(40);
+        expect(last).toBeLessThan(200);
+
+        if (cleanup === 'owner') dispose(); else destroy();
+        expect(remove).toHaveBeenCalledTimes(1);
+        reduced = true;
+        media.dispatchEvent(new Event('change'));
+        vc.drainAll();
+        expect(value()).toBe(last);
+      } finally {
+        destroy();
+        dispose();
+      }
     });
   });
 
