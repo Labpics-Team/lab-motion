@@ -1,6 +1,9 @@
 name: Release
 
 on:
+  push:
+    branches: [main]
+    paths: [package.json]
   workflow_dispatch:
     inputs:
       version:
@@ -10,11 +13,6 @@ on:
 
 # Каждый job объявляет только собственные полномочия.
 permissions: {}
-
-concurrency:
-  # Весь пакет имеет одну очередь: разные версии не должны гоняться за npm latest.
-  group: release-labpics-motion
-  cancel-in-progress: false
 
 env:
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
@@ -30,7 +28,6 @@ jobs:
       contents: read
     outputs:
       release_tag: ${{ steps.resolve.outputs.release_tag }}
-      release_date: ${{ steps.resolve.outputs.release_date }}
       version: ${{ steps.resolve.outputs.version }}
       source_sha: ${{ steps.resolve.outputs.source_sha }}
     steps:
@@ -39,27 +36,48 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          BEFORE_SHA: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="$INPUT_VERSION"
           [[ "$GITHUB_REF" == "refs/heads/main" ]] \
-            || { echo "::error::релиз разрешён только ручным запуском с main, получено: $GITHUB_REF"; exit 1; }
-          if [[ -z "$VERSION" ]]; then
-            if ! VERSION=$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$GITHUB_SHA" \
+            || { echo "::error::выпуск разрешён только из main, получено: $GITHUB_REF"; exit 1; }
+
+          stable='^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$'
+          version_at() {
+            local version
+            [[ "$1" =~ ^[0-9a-f]{40}$ && ! "$1" =~ ^0+$ ]] \
+              || { echo "::error::нет коммита для сравнения версий: $1" >&2; return 1; }
+            if ! version=$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$1" \
               --jq '.content | gsub("[[:space:]]"; "") | @base64d | fromjson | .version | strings'); then
-              echo "::error::не удалось прочитать версию package.json из $GITHUB_SHA"
-              exit 1
+              echo "::error::не удалось прочитать package.json из $1" >&2
+              return 1
             fi
+            [[ "$version" =~ $stable ]] \
+              || { echo "::error::в package.json из $1 нужна версия x.y.z" >&2; return 1; }
+            printf '%s\n' "$version"
+          }
+
+          VERSION="$INPUT_VERSION"
+          if [[ -z "$VERSION" ]]; then
+            VERSION=$(version_at "$GITHUB_SHA")
+          elif [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || ! "$VERSION" =~ $stable ]]; then
+            echo "::error::для повтора укажите версию x.y.z"
+            exit 1
           fi
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-            || { echo "::error::version обязана быть x.y.z, получено: $VERSION"; exit 1; }
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            PREVIOUS=$(version_at "$BEFORE_SHA")
+            if [[ "$VERSION" == "$PREVIOUS" ]]; then
+              echo "Версия $VERSION не изменилась, выпуск не нужен."
+              exit 0
+            fi
+            printf '%s\n' "$PREVIOUS" "$VERSION" | LC_ALL=C sort -V -C \
+              || { echo "::error::версия снизилась с $PREVIOUS до $VERSION"; exit 1; }
+          fi
+
           RELEASE_TAG="v$VERSION"
           SOURCE_SHA="$GITHUB_SHA"
-          # Повторный диспатч после сбоя downstream-job: существующий тег —
-          # источник истины релиза (теги v*.*.* неизменяемы ruleset).
-          # HEAD main мог уйти вперёд: расхождение с тегом — не ошибка, а rerun.
-          # matching-refs возвращает [] при отсутствии exact ref; любая ошибка API
-          # остаётся ошибкой и не превращается в новый release intent.
+          # Только явный повтор может взять коммит тега вместо выбранного main.
+          # matching-refs возвращает [] при отсутствии тега, а не ошибку API.
           if ! TAG_REF=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$RELEASE_TAG\") | [.object.type, .object.sha] | @tsv"); then
             echo "::error::не удалось проверить существование $RELEASE_TAG"
@@ -74,10 +92,9 @@ jobs:
               fi
               [[ "$OBJECT_TYPE" == "tag" ]] \
                 || { echo "::error::$RELEASE_TAG указывает на недопустимый объект $OBJECT_TYPE"; exit 1; }
-              read -r OBJECT_TYPE OBJECT_SHA < <(
-                gh api "repos/$GITHUB_REPOSITORY/git/tags/$OBJECT_SHA" \
-                  --jq '[.object.type, .object.sha] | @tsv'
-              )
+              TAG_REF=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$OBJECT_SHA" \
+                --jq '[.object.type, .object.sha] | @tsv')
+              read -r OBJECT_TYPE OBJECT_SHA <<< "$TAG_REF"
             done
             [[ -n "${TAG_SOURCE_SHA:-}" ]] \
               || { echo "::error::$RELEASE_TAG не раскрывается в commit"; exit 1; }
@@ -89,13 +106,9 @@ jobs:
               echo "::warning::$RELEASE_TAG уже существует на $TAG_SOURCE_SHA; релиз сверяется с тегом вместо HEAD main $GITHUB_SHA"
             fi
             SOURCE_SHA="$TAG_SOURCE_SHA"
-            RELEASE_DATE=--validate-stored-date
-          else
-            RELEASE_DATE=$(date -u +%F)
           fi
           {
             echo "release_tag=$RELEASE_TAG"
-            echo "release_date=$RELEASE_DATE"
             echo "version=$VERSION"
             echo "source_sha=$SOURCE_SHA"
           } >> "$GITHUB_OUTPUT"
@@ -105,14 +118,13 @@ jobs:
     needs: [resolve]
     if: >-
       github.repository == 'Labpics-Team/lab-motion' && !cancelled() &&
-      needs.resolve.result == 'success'
+      needs.resolve.result == 'success' && needs.resolve.outputs.source_sha != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
-      RELEASE_DATE: ${{ needs.resolve.outputs.release_date }}
       EXPECTED_SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
       # v0.3.0 первым содержит полный protocol нынешнего verify-job.
       RELEASE_REPLAY_PROTOCOL_BASE: 851a37c9ff53beb3f46f466c0d1f1e92130fb46d
@@ -167,7 +179,7 @@ jobs:
         run: pnpm check:static
 
       - name: Verify release identity
-        run: node scripts/check-release.mjs "$RELEASE_TAG" "$RELEASE_DATE"
+        run: node scripts/check-release.mjs "$RELEASE_TAG" --validate-stored-date
 
       - name: Build
         run: pnpm build
@@ -250,7 +262,8 @@ jobs:
   publish:
     name: Publish sealed npm package
     concurrency:
-      group: npm-publish-${{ needs.resolve.outputs.release_tag }}
+      # Только публикации делят npm latest. Push без смены версии не вытеснит ожидающий выпуск.
+      group: release-labpics-motion
       cancel-in-progress: false
     needs: [resolve, verify, tag]
     if: >-
@@ -476,8 +489,9 @@ jobs:
             }
           }
 
-          async function reconcile(attempts, mode) {
-            if (mode !== 'idempotent' && mode !== 'published') fail(`неизвестный режим reconcile: ${mode}`);
+          async function reconcile(mode) {
+            // npm может отдавать саму версию за пару минут до появления provenance.
+            const attempts = 37; // первая проверка сразу, затем три минуты по 5 секунд.
             for (let attempt = 1; attempt <= attempts; attempt++) {
               const [metadata, latest] = await Promise.all([lookupVersion(), lookupLatest()]);
               if (metadata !== null) {
@@ -516,7 +530,7 @@ jobs:
 
           const existing = await lookupVersion();
           if (existing !== null) {
-            if (await reconcile(12, 'idempotent')) {
+            if (await reconcile('idempotent')) {
               console.log(`${identity} уже опубликован с проверенными байтами, provenance и latest не ниже кандидата`);
               process.exit(0);
             }
@@ -536,7 +550,7 @@ jobs:
             publishError = error;
           }
 
-          if (await reconcile(12, 'published')) {
+          if (await reconcile('published')) {
             console.log(`${identity}: registry integrity, provenance и монотонный latest подтверждены`);
             process.exit(0);
           }
