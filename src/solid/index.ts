@@ -11,7 +11,8 @@
  * ownerless-использования.
  *
  * Reduced-motion — смена ХАРАКТЕРА (инвариант пакета): при
- * prefers-reduced-motion setTarget снапает значение синхронно, без пружины;
+ * prefers-reduced-motion текущее движение завершается на последней цели,
+ * а setTarget снапает значение синхронно, без пружины;
  * 'fade' с точки зрения сигнала идентичен — мягкость добавляет потребитель
  * CSS-переходом на своём элементе.
  */
@@ -22,11 +23,6 @@ import { createBoundValue } from '../internal/binding-value.js';
 import { type SpringParams } from '../spring.js';
 
 const DEFAULT_SPRING: SpringParams = { mass: 1, stiffness: 200, damping: 20 };
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
 
 /**
  * Живой MotionValue + dispose. Для продвинутого управления (velocity,
@@ -71,28 +67,37 @@ export function createSpring(
   });
 
   let destroyed = false;
+  let target = initial;
+  const media = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : undefined;
+  const settleReduced = (): void => {
+    if (!destroyed && media?.matches) mv.snapTo(target);
+  };
+  media?.addEventListener?.('change', settleReduced);
   // Слушателей чистит mv.destroy() (listeners.clear в ядре) — отдельная
   // отписка была бы эквивалентным мутантом. Флаг не даёт адаптеру
   // опрашивать среду и диспетчить в уже разрушенное ядро. Двойной destroy безопасен.
   const destroy = (): void => {
+    if (destroyed) return;
     destroyed = true;
+    media?.removeEventListener?.('change', settleReduced);
     disposeMv();
   };
-  if (getOwner() !== null) {
-    onCleanup(() => {
-      destroyed = true;
-    });
-  }
+  if (getOwner() !== null) onCleanup(destroy);
 
-  const setTarget = (target: number): void => {
+  const setTarget = (next: number): void => {
     if (destroyed) return;
-    if (prefersReducedMotion()) {
+    // Некорректная попытка не должна перезаписывать последнюю принятую цель.
+    // Ядро сообщит об ошибке в обеих ветках.
+    if (Number.isFinite(next)) target = next;
+    if (media?.matches) {
       // Сигнал уже подписан на MotionValue: доменный снап закрывает
       // валидацию, сброс скорости и инвалидацию stale-кадра.
-      mv.snapTo(target);
+      mv.snapTo(next);
       void reducedMotionMode;
     } else {
-      mv.setTarget(target);
+      mv.setTarget(next);
     }
   };
 
