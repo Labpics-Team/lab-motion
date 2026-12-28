@@ -122,7 +122,7 @@ export const zeroVelocity: readonly number[] = [];
 
 const basis: MutableSpringBasis = { _value: 0, _valueV0: 0, _velocity: 0, _velocityV0: 0 };
 const springSample = { value: 0, velocity: 0 };
-export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1): string {
+export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1, direct = false): string {
   const _segments = program._segments;
   // Terminal time selects the final segment through the same endpoint path.
   let end = _segments.length, at = time >= program._duration ? end - 1 : 0;
@@ -138,7 +138,7 @@ export function sample(program: Program, time: number, value: number[], velocity
     return segment._unit;
   }
   let p = _elapsed ? Math.min(1, _elapsed / duration) : 0, dp = 0;
-  const artifact = _elapsed && materialize(segment);
+  const artifact = _elapsed && !direct && materialize(segment);
   if (artifact) {
     sampleSerializedSpringIntoUnchecked(artifact[1], duration, _elapsed, 0, springSample);
     p = springSample.value; dp = springSample.velocity;

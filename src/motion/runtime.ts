@@ -108,6 +108,7 @@ interface Track extends Draft {
   _stamp: number;
   _rate: number;
   _paused: boolean;
+  _retargets: number;
 }
 
 function coordinates(track: Track, at: 0 | 1 | 2): readonly number[] {
@@ -286,7 +287,7 @@ class Surface {
   }
   _sample(track: Track): void {
     track._unit = sample(track._program, track._elapsed, track._value, track._velocity,
-      track._paused ? 0 : this._native?.playbackRate ?? track._rate);
+      track._paused ? 0 : this._native?.playbackRate ?? track._rate, track._retargets > 1);
   }
   _ended(track: Track): boolean {
     return track._rate < 0 ? track._elapsed <= 0 : track._elapsed >= track._program._duration;
@@ -389,10 +390,10 @@ class Surface {
       // После явной фазы сосед может ещё не нарисовать свой кадр. До этого его время не сравниваем.
       this._promoteAfterPaint = paintedSince !== undefined && active.some(track => track._stamp < paintedSince);
       const first = active[0]!, seg = first._program._segments[0]!;
-      const _nativeEase = !this._promoteAfterPaint && !this._interruptedAtStart && (this._key === 'transform' || this._key === 'opacity')
+      const _nativeEase = !this._promoteAfterPaint && !this._interruptedAtStart && first._retargets <= 1 && (this._key === 'transform' || this._key === 'opacity')
         ? nativeEase(first._program) : undefined;
       const canNative = first._rate > 0 && _nativeEase !== undefined && typeof this._element.animate === 'function' &&
-        active.every(track => !track._paused && (track === first || track._rate === first._rate && nativeEase(track._program) === _nativeEase &&
+        active.every(track => !track._paused && track._retargets <= 1 && (track === first || track._rate === first._rate && nativeEase(track._program) === _nativeEase &&
           track._program._duration === first._program._duration && track._program._segments[0]!._at === seg._at && track._elapsed === first._elapsed && track._stamp === first._stamp));
       if (!canNative) { this._engine._wake(this); return; }
       this._lock(true);
@@ -644,7 +645,7 @@ export class Runtime {
     }
     return result;
   }
-  _execute(drafts: readonly Draft[], total?: number): Playback {
+  _execute(drafts: readonly Draft[], total?: number, liveInput = false): Playback {
     const run = new Run(total ?? 0);
     const touched = new Set<Surface>();
     let now: number | undefined;
@@ -656,7 +657,12 @@ export class Runtime {
         const existing = group._track(draft._program._key);
         if (!draft._reduced && existing && !existing._reduced && draft._program._identity && existing._program._identity &&
             same(draft._program._identity, existing._program._identity)) { run._own(existing); continue; }
-        if (!draft._reduced) for (const segment of draft._program._segments) materialize(segment);
+        // A single reversal can run to completion in CSS. Repeated input usually replaces
+        // the curve after one frame. Keep the validated duration, sample only the pose
+        // that will be painted. Never change a shared Program or a prepared sequence.
+        const retargets = liveInput && existing && existing._program._identity && draft._program._identity &&
+          draft._program._segments[0]!._timing._spring ? existing._retargets + 1 : 0;
+        if (!draft._reduced && retargets <= 1) for (const segment of draft._program._segments) materialize(segment);
         if (!touched.has(group)) {
           if (group._busy) failMotion('Повторный вход');
           if (group._native) { group._sync(now); group._detach(true); }
@@ -664,6 +670,7 @@ export class Runtime {
         }
         const first = draft._program._segments[0]!._from;
         const track = draft as Track;
+        track._retargets = retargets;
         track._group = group; track._value = first.slice(); track._velocity = first.slice();
         track._owner = undefined; track._elapsed = draft._reduced ? draft._program._duration : 0;
         track._rate = 1; track._paused = false; track._stamp = now;
@@ -683,7 +690,7 @@ export class Runtime {
   animate(target: MotionTarget, props: MotionProperties, options?: MotionOptions): Playback {
     const input = properties(props);
     const clock = timing(options);
-    return this._execute(this._draft(target, input, clock));
+    return this._execute(this._draft(target, input, clock), 0, true);
   }
 }
 

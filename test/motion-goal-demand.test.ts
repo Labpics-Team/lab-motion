@@ -83,6 +83,38 @@ it('moving same-goal adoption never constructs discarded cold spring curves', as
   } finally { prior.stop(); next.stop(); }
 });
 
+for (const native of [false, true]) it(`a stream keeps the visible pose and momentum without compiling future frames, native=${native}`, async () => {
+  const h = harness(native);
+  // Critical damping with ω = 12 makes the exact pose independent of the segment compiler.
+  const options = { spring: { mass: 1, stiffness: 144, damping: 24 } };
+  const start = (x: number) => h.runtime.animate(h.element, { x }, options) as Run;
+  let run = start(50);
+  try {
+    h.step(16);
+    run = start(90);
+    h.step(32);
+    const builds = work.builds, effects = h.effects.length;
+    for (let i = 0; i < 48; i++) {
+      const old = run;
+      const target = i % 3 === 1 ? -i : 100 + i;
+      run = start(target);
+      const track = [...run._tracks()][0]!;
+      const a = track._value[0]! - target, b = track._velocity[0]! + 12 * a;
+      expect(h.x()).toBe(track._value[0]);
+      expect(await old.finished).toEqual({ status: 'stopped' });
+      h.step(48 + 16 * i);
+      expect(h.x()).toBeCloseTo(target + (a + b * .016) * Math.exp(-12 * .016), 9);
+      expect(track._velocity[0]).toBeCloseTo((b - 12 * (a + b * .016)) * Math.exp(-12 * .016), 9);
+    }
+    expect(work.builds).toBe(builds);
+    expect(h.effects).toHaveLength(effects);
+    h.step(10000);
+    expect(await run.finished).toEqual({ status: 'finished' });
+    expect(h.x()).toBe(147);
+    expect(h.renders.size).toBe(0);
+  } finally { run.stop(); }
+});
+
 it('accepted sequence prepares all needed stop buffers before any playback frame', async () => {
   const h = harness();
   const first = { spring: { mass: 1, stiffness: 181.317, damping: 26 } };
