@@ -52,15 +52,15 @@ it('publishing a prepared binding selects the currently registered surface after
   } finally { run.stop(); intervening.stop(); }
 });
 
-it('batch startup captures one preparation and one publication time for every CSS surface', () => {
+it('batch startup uses one accepted time without sampling unpainted CSS', () => {
   const hosts = Array.from({ length: 25 }, () => harness());
   const h = hosts[0]!;
   let reads = 0;
   h.host.now = () => ++reads;
   const run = h.runtime.animate(hosts.map(x => x.element), { width: 100, height: 200, x: 100 }, options) as Run;
   try {
-    expect(reads).toBe(2);
-    expect(new Set([...run._tracks()].map(track => track._group._stamp))).toEqual(new Set([2]));
+    expect(reads).toBe(1);
+    expect(new Set([...run._tracks()].map(track => track._stamp))).toEqual(new Set([1]));
     run.seek(500);
     for (const target of hosts) {
       expect(target.values.get('width')).toBe('50px');
@@ -70,7 +70,7 @@ it('batch startup captures one preparation and one publication time for every CS
   } finally { run.stop(); }
 });
 
-it('one successful clock snapshot advances all JS surfaces in an update frame', () => {
+it('one successful clock snapshot advances all JS surfaces in a frame', () => {
   const hosts = Array.from({ length: 24 }, () => harness());
   const h = hosts[0]!;
   const original = h.host.now;

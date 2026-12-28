@@ -27,7 +27,7 @@ export function playhead(playback: Playback): MotionPlayback {
         const group = track._group;
         now ??= number(group._engine._host.now(), 'clock');
         const current = group._busy ? track._elapsed
-          : group._position(track, Math.max(0, now - group._stamp), group._native?.currentTime);
+          : group._position(track, now, group._native?.currentTime);
         if (position !== undefined && position !== current) return undefined;
         position = current;
       }

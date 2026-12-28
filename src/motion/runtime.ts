@@ -105,6 +105,7 @@ interface Track extends Draft {
   _velocity: number[];
   _owner: Run | undefined;
   _elapsed: number;
+  _stamp: number;
   _rate: number;
   _paused: boolean;
 }
@@ -233,15 +234,14 @@ class Surface {
     for (const track of this._tracks) if (track._program._key === key) return track;
   }
   private _transforms: Record<string, number> | undefined;
-  _stamp: number;
+  private _nextTransforms: Record<string, number> | undefined;
   _busy = false;
   _native: Animation | undefined;
   private _interruptedAtStart = false;
+  private _promoteAfterPaint = false;
   private _written: string | undefined;
   private _token: Promise<Animation> | undefined;
-  constructor(readonly _engine: Runtime, readonly _element: Element, readonly _key: string, stamp: number) {
-    this._stamp = stamp;
-  }
+  constructor(readonly _engine: Runtime, readonly _element: Element, readonly _key: string) {}
   _lock(busy: boolean): void {
     if (this._busy === busy) return;
     this._busy = busy;
@@ -249,8 +249,10 @@ class Surface {
   }
   private _inline(): string { return (this._element as HTMLElement).style.getPropertyValue(this._key); }
   _refresh(): void {
-    if (this._key === 'transform' && !this._tracks.length && (!this._transforms || this._written !== this._inline()))
+    if (this._key === 'transform' && !this._tracks.length && (!this._transforms || this._written !== this._inline())) {
       this._transforms = initialTransforms(this._engine._host.styles(this._element));
+      this._nextTransforms = { ...this._transforms };
+    }
   }
   _read(key: string): Origin {
     const track = this._track(key);
@@ -260,23 +262,24 @@ class Surface {
     return { ...point(key, key === 'opacity' ? text === '' ? 1 : Number(text) : text || 0), _velocity: zeroVelocity };
   }
   // Native currentTime уже находится на исходной шкале Program.
-  _position(track: Track, delta: number, local: CSSNumberish | null | undefined): number {
+  _position(track: Track, now: number, local: CSSNumberish | null | undefined): number {
     if (track._paused || !this._native && track._rate === 0) return track._elapsed;
     const time = this._native
       ? Number.isFinite(local) ? local as number : track._elapsed
-      : track._elapsed + delta * track._rate;
+      : track._elapsed + Math.max(0, now - track._stamp) * track._rate;
     return Math.min(track._program._duration, Math.max(0, time));
   }
-  _sync(now?: number, skipSample?: boolean): number {
+  _sync(now?: number, overwrite?: (track: Track) => boolean): number {
     if (this._busy) failMotion('Повторный вход');
     this._lock(true);
     try {
       now ??= number(this._engine._host.now(), 'clock');
-      const delta = Math.max(0, now - this._stamp), local = this._native?.currentTime;
-      this._stamp = Math.max(this._stamp, now);
-      if (!skipSample) for (const track of this._tracks) {
-        track._elapsed = this._position(track, delta, local);
-        this._sample(track);
+      const local = this._native?.currentTime;
+      for (const track of this._tracks) {
+        if (overwrite && !overwrite(track)) continue;
+        if (!overwrite) track._elapsed = this._position(track, now, local);
+        track._stamp = Math.max(track._stamp, now);
+        if (!overwrite) this._sample(track);
       }
       return now;
     } finally { this._lock(false); }
@@ -289,7 +292,7 @@ class Surface {
     return track._rate < 0 ? track._elapsed <= 0 : track._elapsed >= track._program._duration;
   }
   private _text(at: 0 | 1 | 2 = 0): string {
-    const state = this._transforms;
+    const state = this._nextTransforms;
     if (state) {
       // У пары нативных кадров должен совпадать состав transform даже на нулевом угле.
       let translation = at !== 0;
@@ -313,8 +316,24 @@ class Surface {
       const text = this._text();
       (this._element as HTMLElement).style.setProperty(this._key, text);
       this._written = text;
-    }
-    finally { this._lock(false); }
+      if (this._nextTransforms) {
+        // Смена буферов утверждает только реально записанную позу.
+        const previous = this._transforms;
+        this._transforms = this._nextTransforms;
+        this._nextTransforms = previous;
+      }
+    } catch (error) {
+      // Браузер мог сократить синтаксис предыдущей записи, не меняя её оборотов.
+      if (this._transforms && this._written) try {
+        const style = this._element.ownerDocument?.createElement('div').style;
+        if (style) {
+          style.transform = this._written;
+          const inline = style.transform;
+          if (inline && inline === this._inline()) this._written = inline;
+        }
+      } catch { /* Исходная ошибка записи важнее сверки. */ }
+      throw error;
+    } finally { this._lock(false); }
   }
   _detach(retarget?: boolean): void {
     const previous = this._native;
@@ -340,7 +359,11 @@ class Surface {
     if (!owner) return;
     track._owner = undefined;
     if (this._tracks.includes(track)) this._tracks = this._tracks.filter(current => current !== track);
-    if (this._transforms) this._transforms[track._program._key] = track._value[0]!;
+    if (this._nextTransforms) {
+      // У неактивного канала обе формы хранят последнее принятое значение.
+      const key = track._program._key;
+      this._nextTransforms[key] = this._transforms![key]!;
+    }
     if (this._tracks.length === 0) {
       this._interruptedAtStart = false;
       try { this._engine._idle(this); } catch (error) { failure ??= { _error: error }; }
@@ -358,18 +381,25 @@ class Surface {
       if (owner && track._owner === owner) this._end(track, false, { _error: error });
     }
   }
-  _reconcile(batch?: NativeBatch): void {
-    const active = this._tracks;
-    if (this._native || !active.some(moving)) { this._engine._idle(this); return; }
-    const first = active[0]!, seg = first._program._segments[0]!;
-    const _nativeEase = !this._interruptedAtStart && (this._key === 'transform' || this._key === 'opacity')
-      ? nativeEase(first._program) : undefined;
-    const canNative = first._rate > 0 && _nativeEase !== undefined && typeof this._element.animate === 'function' && this._engine._host.supports(_nativeEase) &&
-      active.every(track => !track._paused && (track === first || track._rate === first._rate && nativeEase(track._program) === _nativeEase &&
-        track._program._duration === first._program._duration && track._program._segments[0]!._at === seg._at && track._elapsed === first._elapsed));
-    if (!canNative) { this._engine._wake(this); return; }
+  _reconcile(batch?: NativeBatch, paintedSince?: number): void {
+    this._promoteAfterPaint = false;
     try {
+      const active = this._tracks;
+      if (this._native || !active.some(moving)) { this._engine._idle(this); return; }
+      // После явной фазы сосед может ещё не нарисовать свой кадр. До этого его время не сравниваем.
+      this._promoteAfterPaint = paintedSince !== undefined && active.some(track => track._stamp < paintedSince);
+      const first = active[0]!, seg = first._program._segments[0]!;
+      const _nativeEase = !this._promoteAfterPaint && !this._interruptedAtStart && (this._key === 'transform' || this._key === 'opacity')
+        ? nativeEase(first._program) : undefined;
+      const canNative = first._rate > 0 && _nativeEase !== undefined && typeof this._element.animate === 'function' &&
+        active.every(track => !track._paused && (track === first || track._rate === first._rate && nativeEase(track._program) === _nativeEase &&
+          track._program._duration === first._program._duration && track._program._segments[0]!._at === seg._at && track._elapsed === first._elapsed && track._stamp === first._stamp));
+      if (!canNative) { this._engine._wake(this); return; }
       this._lock(true);
+      if (!this._engine._host.supports(_nativeEase)) {
+        this._lock(false);
+        this._engine._wake(this); return;
+      }
       const element = this._element, key = this._key;
       const view = element.ownerDocument?.defaultView;
       const reusable = batch && view?.KeyframeEffect && view.Animation && element.animate === view.Element.prototype.animate;
@@ -425,11 +455,11 @@ class Surface {
     void token.then(() => settle(true), error => settle(false, error));
   }
   _control(action: ControlAction, time: number, owner?: Run, selected: readonly Track[] = this._tracks, now?: number, shareStart?: boolean): number | undefined {
+    let paintedSince: number | undefined;
     try {
       const effect = this._native;
       const owns = (track: Track): boolean => owner ? track._owner === owner : !!track._owner;
-      const wholeSeek = action === 'seek' && !this._busy && selected === this._tracks && selected.every(owns);
-      if (wholeSeek && effect) {
+      if (effect && action === 'seek' && !this._busy && selected === this._tracks && selected.every(owns)) {
         this._lock(true);
         try {
           const first = selected[0]!;
@@ -448,8 +478,10 @@ class Surface {
         this._engine._after(() => this._control(action, time, owner, selected));
         return now;
       }
-      // A wholly owned JS seek overwrites the phase; only advance the clock.
-      now = this._sync(now, wholeSeek && !effect);
+      // Явная фаза JS заменяет только выбранные часы, не материализуя соседей.
+      const overwrite = !effect && (action === 'seek' || action === 'finish');
+      now = this._sync(now, overwrite ? owns : undefined);
+      if (overwrite) paintedSince = now;
       if (!selected.some(owns)) return now;
       if (typeof action === 'function') {
         action(this, selected.filter(owns));
@@ -472,28 +504,31 @@ class Surface {
           else if (action === 'finish' || action === 'seek' && this._ended(track)) this._end(track, true);
         }
       }
-      this._reconcile();
-      this._engine._flush();
-      return now;
     } catch (error) { this._fail(error); throw error; }
+    this._reconcile(undefined, paintedSince);
+    this._engine._flush();
+    return now;
   }
-  _paint(): void {
-    if (this._native || this._tracks.length === 0) return;
+  _paint(now?: number): number | undefined {
+    if (this._native || this._tracks.length === 0) return now;
     try {
+      // The JS pose used for a takeover is the pose actually written below.
+      now = this._sync(now);
       this._render();
       for (const track of this._tracks) if (moving(track) && this._ended(track)) this._end(track, true);
-      if (!this._tracks.some(moving)) this._engine._idle(this);
-    } catch (error) { this._fail(error); }
+      if (!this._promoteAfterPaint && !this._tracks.some(moving)) this._engine._idle(this);
+    } catch (error) { this._fail(error); return now; }
+    if (this._promoteAfterPaint) try { this._reconcile(); }
+    catch { /* Reconcile уже отклонил своих владельцев; остальные поверхности продолжают кадр. */ }
+    return now;
   }
 }
 
 export class Runtime {
   private readonly _surfaces = new WeakMap<Element, Record<string, Surface>>();
   private readonly _active = new Set<Surface>();
-  private _offUpdate: (() => void) | undefined;
   private _offRender: (() => void) | undefined;
   private _pending: Array<() => void> = [];
-  private _prepared: Surface[] = [];
   private _draining = false;
   _operations = 0;
   private _subscribing = false;
@@ -521,30 +556,23 @@ export class Runtime {
   }
   _wake(surface: Surface): void {
     this._active.add(surface);
-    if (this._offUpdate || this._subscribing) return;
+    if (this._offRender || this._subscribing) return;
     this._subscribing = true;
     const teardown = (): void => {
-      this._offUpdate = this._offRender = undefined;
+      this._offRender = undefined;
       for (const current of [...this._active]) current._control('stop', 0);
     };
     try {
-      this._offUpdate = this._host.frame.update(() => {
-        this._prepared = [...this._active];
-        let now: number | undefined;
-        for (const current of this._prepared) if (!current._native && current._tracks.length) {
-          try { now = current._sync(now); } catch (error) { current._fail(error); }
-        }
-        this._flush();
-      }, { onTeardown: teardown });
       this._offRender = this._host.frame.render(() => {
-        const current = this._prepared; this._prepared = [];
-        for (const surface of current) surface._paint();
+        let now: number | undefined;
+        for (const surface of [...this._active]) now = surface._paint(now);
         this._flush();
       }, { onTeardown: teardown });
-      if (this._active.size === 0) { this._offUpdate(); this._offRender(); this._offUpdate = this._offRender = undefined; }
+      if (this._active.size === 0) this._idle(surface);
     } catch (error) {
-      this._offUpdate?.(); this._offRender?.(); this._offUpdate = this._offRender = undefined;
-      for (const current of [...this._active]) current._fail(error);
+      this._offRender = undefined;
+      // Инициатора очищает _reconcile; общий отказ касается и других подписчиков.
+      for (const current of [...this._active]) if (current !== surface) current._fail(error);
       throw error;
     } finally { this._subscribing = false; }
   }
@@ -553,17 +581,16 @@ export class Runtime {
     const groups = this._surfaces.get(surface._element);
     if (surface._tracks.length === 0 && surface._key !== 'transform' && groups?.[surface._key] === surface)
       delete groups[surface._key];
-    const update = this._offUpdate, render = this._offRender;
-    if (this._active.size !== 0 || !update && !render) return;
-    this._offUpdate = this._offRender = undefined; this._prepared = [];
-    rethrow(attemptAll([update, render], release => release?.()), 'Frame cleanup failed');
+    if (this._active.size !== 0) return;
+    const render = this._offRender;
+    this._offRender = undefined;
+    render?.();
   }
-  private _surface(element: Element, key: string, now: number, prepared?: Surface): Surface {
+  private _surface(element: Element, key: string, prepared?: Surface): Surface {
     let groups = this._surfaces.get(element);
     if (!groups) { groups = Object.create(null) as Record<string, Surface>; this._surfaces.set(element, groups); }
     const name = isTransform(key) ? 'transform' : key;
-    // Allocation is now pure: clock is captured before registry lookup.
-    return groups[name] ??= prepared ?? new Surface(this, element, name, now);
+    return groups[name] ??= prepared ?? new Surface(this, element, name);
   }
   private _resolveValue(element: Element, key: string, value: MotionScalar): MotionScalar {
     if (!isVariable(value)) return value;
@@ -591,10 +618,11 @@ export class Runtime {
         const element = elements[i]!;
         for (let j = 0; j < props.length; j++) {
           const property = props[j]!;
-          const group = this._surface(element, property._key, now ??= number(this._host.now(), 'clock'));
+          const group = this._surface(element, property._key);
           if (!synced.has(group)) {
             group._refresh(); synced.add(group);
-            if (group._tracks.length) group._sync(now);
+            if (group._busy) failMotion('Повторный вход');
+            if (group._native) now = group._sync(now);
           }
           // Первая цель даёт образец на свойство. У неявного старта сверяем и позу, и скорость.
           let spec = i && property._literal && !clock._stagger ? result[j]!._program : undefined;
@@ -622,18 +650,23 @@ export class Runtime {
     let now: number | undefined;
     try {
       for (const draft of drafts) {
-        const group = this._surface(draft._group._element, draft._program._key, now ??= number(this._host.now(), 'clock'), draft._group);
+        now ??= number(this._host.now(), 'clock');
+        const group = this._surface(draft._group._element, draft._program._key, draft._group);
         group._refresh();
         const existing = group._track(draft._program._key);
         if (!draft._reduced && existing && !existing._reduced && draft._program._identity && existing._program._identity &&
             same(draft._program._identity, existing._program._identity)) { run._own(existing); continue; }
         if (!draft._reduced) for (const segment of draft._program._segments) materialize(segment);
-        if (!touched.has(group)) { group._sync(now); group._detach(true); touched.add(group); }
+        if (!touched.has(group)) {
+          if (group._busy) failMotion('Повторный вход');
+          if (group._native) { group._sync(now); group._detach(true); }
+          touched.add(group);
+        }
         const first = draft._program._segments[0]!._from;
         const track = draft as Track;
         track._group = group; track._value = first.slice(); track._velocity = first.slice();
         track._owner = undefined; track._elapsed = draft._reduced ? draft._program._duration : 0;
-        track._rate = 1; track._paused = false;
+        track._rate = 1; track._paused = false; track._stamp = now;
         group._sample(track);
         run._own(track, draft._reduced); group._attach(track);
       }
