@@ -20,7 +20,7 @@ import {
 } from './cache.js';
 import { roundShortest } from './format.js';
 import {
-  assertSpringCurveBudget,
+  failSpringCurveBudget,
   buildRestingSpringNodesWithHorizon,
   tryBuildSpringNodes,
 } from './segmenter.js';
@@ -68,10 +68,11 @@ type RestingEntry = [
 // не аллоцирует.
 const restingCache: RestingEntry[] = [];
 
-export function validateTolerance(tolerance: number): void {
+export function validateTolerance(tolerance: number): number {
   if (!Number.isFinite(tolerance) || tolerance <= 0 || tolerance >= 1) {
     throw new MotionParamError('LM014');
   }
+  return tolerance;
 }
 
 function emitArtifact(
@@ -127,7 +128,7 @@ export function compileSpringExecutionArtifactTupleUnchecked(
   spring: SpringParams,
   v0: number,
   tolerance: number,
-  cache: SpringLinearCache<SpringExecutionArtifactTuple> = sharedCache,
+  cache?: SpringLinearCache<SpringExecutionArtifactTuple>,
 ): SpringExecutionArtifactTuple {
   const artifact = tryCompileSpringExecutionArtifactTupleUnchecked(
     spring,
@@ -135,12 +136,7 @@ export function compileSpringExecutionArtifactTupleUnchecked(
     tolerance,
     cache,
   );
-  if (!artifact) {
-    // Ошибочный public compile остаётся fail-fast; production preflight читает
-    // undefined и выбирает live до смены владельца.
-    assertSpringCurveBudget(spring, v0, tolerance);
-  }
-  return artifact!;
+  return artifact ?? failSpringCurveBudget();
 }
 
 /**
@@ -177,8 +173,8 @@ export function tryCompileSpringExecutionArtifactTupleUnchecked(
   if (hit) return hit;
   const build = tryBuildSpringNodes(spring, v0, tolerance, defer);
   if (!build) return;
-  if (!build[0]) return [undefined, v0, build[1] * 1000, tolerance];
-  const artifact = emitArtifact(build[0], tolerance, build[1] * 1000);
+  if (defer) return [undefined, v0, build[1] * 1000, tolerance];
+  const artifact = emitArtifact(build[0]!, tolerance, build[1] * 1000);
   /* @__INLINE__ */ storeSpringLinearCache(
     cache,
     mass,
@@ -199,7 +195,7 @@ export function compileSpringExecutionArtifactUnchecked(
   spring: SpringParams,
   v0: number,
   tolerance: number,
-  cache: SpringLinearCache<SpringExecutionArtifactTuple> = sharedCache,
+  cache?: SpringLinearCache<SpringExecutionArtifactTuple>,
 ): SpringExecutionArtifact {
   const artifact = compileSpringExecutionArtifactTupleUnchecked(
     spring,
@@ -208,21 +204,6 @@ export function compileSpringExecutionArtifactUnchecked(
     cache,
   );
   return artifact[3] ??= { easing: artifact[0], samples: artifact[1] };
-}
-
-/** Совместимый строковый seam публичного compileSpringLinear. */
-export function compileSpringEasingUnchecked(
-  spring: SpringParams,
-  v0: number,
-  tolerance: number,
-  cache: SpringLinearCache<SpringExecutionArtifactTuple> = sharedCache,
-): string {
-  return compileSpringExecutionArtifactTupleUnchecked(
-    spring,
-    v0,
-    tolerance,
-    cache,
-  )[0];
 }
 
 /** v0=0 artifact без generic velocity-envelope в native-графе. */

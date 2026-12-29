@@ -34,6 +34,7 @@ vi.mock('../src/compositor/segmenter.js', async (importOriginal) => {
 
 import {
   compileSpringPlan,
+  CompositorSpring,
   CompositorStaggerGroup,
 } from '../src/compositor/stagger/index.js';
 import { roundShortest } from '../src/compositor/format.js';
@@ -101,6 +102,17 @@ describe('compositor: бюджет компиляции curve', () => {
 
     expect(work.builds - before).toBe(1);
     expect(emit(plan.nodes, 0.008828559996560216)).toBe(plan.easing);
+  });
+
+  it('отказ по бюджету без живого пути не запускает компиляцию повторно', () => {
+    const motion = new CompositorSpring({
+      spring: { mass: 1, stiffness: 170, damping: 26 },
+      property: 'opacity', from: 0, to: 1, tolerance: 1e-12, target: target(),
+    });
+    const before = work.builds;
+    expect(() => motion.start()).toThrowError(expect.objectContaining({ code: 'LM016' }));
+    expect(work.builds - before).toBe(1);
+    motion.destroy();
   });
 
   it('группа строит общие nodes один раз, start N детей не строит diagnostics', () => {

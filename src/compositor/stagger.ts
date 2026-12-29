@@ -38,14 +38,14 @@
  */
 
 import { MotionParamError } from '../errors.js';
-import { type SpringParams } from '../spring.js';
+import type { MotionSpring } from '../motion/types.js';
 import { type WaapiAnimatable } from '../waapi/index.js';
 import { MotionValue, type RequestFrameFn } from '../motion-value.js';
 import { type StaggerFrom, type StaggerGridOptions } from '../stagger/index.js';
 import { MAX_STAGGER_COUNT, scheduleStagger } from '../stagger/scheduler.js';
 import { type SpringNode } from './segmenter.js';
 import {
-  compileSpringPlan,
+  compilePlan,
   CompositorSpring,
   type SetTimerFn,
 } from './core.js';
@@ -54,7 +54,7 @@ import {
 
 /** Общая база: пружина + свойство + границы + распределение stagger. */
 interface StaggerPlanBase {
-  readonly spring: SpringParams;
+  readonly spring: MotionSpring;
   /** CSS-свойство (camelCase WAAPI, например 'opacity' или 'transform'). Непустое. */
   readonly property: string;
   /** Начальное значение (единицы свойства). Общее для всех элементов. */
@@ -140,17 +140,7 @@ function compileStaggerPlanForCount(
   // Общий план пружины — ОДНА компиляция на всю группу. Общий cache ./compositor
   // отдаёт идентичным пружинам одну linear()-строку, поэтому N элементов делят
   // одну кривую (валидация spring/property/from/to/v0/tolerance — внутри).
-  const plan = compileSpringPlan({
-    spring: options.spring,
-    property: options.property,
-    from: options.from,
-    to: options.to,
-    v0: options.v0,
-    tolerance: options.tolerance,
-    fill: options.fill,
-    composite: options.composite,
-    format: options.format,
-  });
+  const plan = compilePlan(options);
 
   // Оба публичных stagger-входа делят одно ядро, но compositor передаёт уже
   // строго проверенный count и не создаёт промежуточный options-carrier.
@@ -164,7 +154,6 @@ function compileStaggerPlanForCount(
     options.reducedMotion,
   );
 
-  // Публичный value-object не делит мутабельную идентичность с базовым планом.
   return { ...plan, delays, count };
 }
 
@@ -213,40 +202,24 @@ export class CompositorStaggerGroup {
   declare private readonly _springs: CompositorSpring[];
 
   constructor(opts: CompositorStaggerGroupOptions) {
-    if (!Array.isArray(opts.targets)) {
-      throw new MotionParamError('LM018');
-    }
-    const count = opts.targets.length;
-    // Компиляция общего плана + задержек (валидация spring/свойств/границ внутри).
+    const targets = opts.targets;
+    if (!Array.isArray(targets)) throw new MotionParamError('LM018');
+    const count = targets.length;
     this._plan = compileStaggerPlanForCount(opts, count);
-    // compileSpringPlan уже посеял единый artifact; N детей получают hit без
-    // отдельного WebKit-pool и без повторной выборки узлов.
-
-    const delays = this._plan.delays;
-    const apply = opts.apply;
     const springs = this._springs = new Array<CompositorSpring>(count);
-    // CompositorSpring синхронно захватывает значения опций и не удерживает
-    // объект. Один переиспользуемый carrier убирает N краткоживущих option-
-    // объектов перед первым кадром большого каскада.
+    const {
+      apply, spring, property, from, to, tolerance, fill, composite, format, now, requestFrame, setTimer,
+    } = opts;
+    // Контроллер захватывает значения синхронно; один объект на весь каскад.
     const child = {
-      spring: opts.spring,
-      property: opts.property,
-      from: opts.from,
-      to: opts.to,
+      spring, property, from, to, tolerance, fill, composite, format, now, requestFrame, setTimer,
       delay: 0,
       target: undefined as WaapiAnimatable | undefined,
       apply: undefined as ((value: string | number) => void) | undefined,
-      tolerance: opts.tolerance,
-      fill: opts.fill,
-      composite: opts.composite,
-      format: opts.format,
-      now: opts.now,
-      requestFrame: opts.requestFrame,
-      setTimer: opts.setTimer,
     };
     for (let i = 0; i < count; i++) {
-      child.delay = delays[i]!;
-      child.target = opts.targets[i];
+      child.delay = this._plan.delays[i]!;
+      child.target = targets[i];
       child.apply = apply && ((value: string | number): void => apply(i, value));
       springs[i] = new CompositorSpring(child);
     }

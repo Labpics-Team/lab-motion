@@ -46,6 +46,7 @@ function requiredGridSize(
   const v = v0 * settle;
   const curvature = Math.hypot(w * v, w * w - params.damping / params.mass * settle * v);
   const raw = Math.sqrt(curvature / (2 * tolerance));
+  // Целое ≥ BASE_GRID_MIN, NaN или Infinity: сравнение с пределом отсекает оба сбоя.
   return Math.max(BASE_GRID_MIN, Math.ceil(raw) + BASE_GRID_FLOOR);
 }
 
@@ -57,8 +58,8 @@ export function baseGridSize(
   v0 = 0,
 ): number {
   const required = requiredGridSize(params, settle, tolerance, v0);
-  if (!Number.isSafeInteger(required) || required > BASE_GRID_MAX) {
-    throw new MotionParamError('LM016');
+  if (!(required <= BASE_GRID_MAX)) {
+    failSpringCurveBudget();
   }
   return required;
 }
@@ -71,15 +72,12 @@ export function fitsSpringCurveBudget(
 ): boolean {
   const settle = springCompileHorizon(params, v0, tolerance);
   const required = requiredGridSize(params, settle, tolerance, v0);
-  return Number.isSafeInteger(required) && required <= BASE_GRID_MAX;
+  return required <= BASE_GRID_MAX;
 }
 
-export function assertSpringCurveBudget(
-  params: SpringParams,
-  v0: number,
-  tolerance: number,
-): void {
-  baseGridSize(params, springCompileHorizon(params, v0, tolerance), tolerance, v0);
+/** Компилятор отказал до выборки узлов; пересчитывать бюджет для ошибки не нужно. */
+export function failSpringCurveBudget(): never {
+  throw new MotionParamError('LM016');
 }
 
 export function buildSpringNodes(
@@ -106,6 +104,12 @@ export function buildSpringNodesWithHorizon(
 
 /** При расчёте только длительности узлы не нужны. */
 export function tryBuildSpringNodes(
+  params: SpringParams, v0: number, tolerance: number,
+): [nodes: Float64Array, horizon: number] | undefined;
+export function tryBuildSpringNodes(
+  params: SpringParams, v0: number, tolerance: number, terminal?: boolean,
+): [nodes: Float64Array | undefined, horizon: number] | undefined;
+export function tryBuildSpringNodes(
   params: SpringParams,
   v0: number,
   tolerance: number,
@@ -113,7 +117,7 @@ export function tryBuildSpringNodes(
 ): [nodes: Float64Array | undefined, horizon: number] | undefined {
   const settle = springCompileHorizon(params, v0, tolerance);
   const intervals = requiredGridSize(params, settle, tolerance, v0);
-  if (!Number.isSafeInteger(intervals) || intervals > BASE_GRID_MAX) return undefined;
+  if (!(intervals <= BASE_GRID_MAX)) return undefined;
   return [
     terminal ? undefined : buildSpringNodesAtHorizon(params, v0, tolerance, settle, intervals),
     settle,

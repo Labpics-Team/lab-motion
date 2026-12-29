@@ -1,17 +1,22 @@
 import { MotionParamError } from '../errors.js';
 import type { MotionValue } from '../motion-value.js';
+import type { MotionResult } from '../motion/types.js';
 import { createInputVelocityTracker, DEFAULT_VELOCITY_WINDOW_S, type InputVelocityTracker } from '../internal/velocity-tracker.js';
 import { CompositorSpring, type CompositorSpringOptions } from './core.js';
 
-/** Один spring-owner для прямого ввода и автономного продолжения. */
+/** Число — секунды, у PointerEvent и других событий timeStamp в миллисекундах. */
+type InputTime = number | { readonly timeStamp: number };
+
+/** Прямой ввод и автономное продолжение одной пружины. */
 export interface CompositorFollow extends Pick<CompositorSpring,
-  'tier' | 'mode' | 'value' | 'start' | 'retarget' | 'handoffToLive' | 'stop' | 'destroy'> {
-  /** Захватить текущее значение и скорость; timestamp входного потока в секундах. */
-  beginFollow(tSeconds: number): number;
-  /** Передать абсолютное значение и неубывающий timestamp того же потока. */
-  follow(value: number, tSeconds: number): void;
-  /** Отпустить ввод в target; timestamp учитывает неподвижное удержание. */
-  settle(target: number, tSeconds: number): void;
+  'tier' | 'mode' | 'value' | 'start' | 'retarget' | 'handoffToLive' | 'handoffToCompositor' |
+  'finished' | 'cancel' | 'stop' | 'destroy'> {
+  /** Захватить положение и скорость. Передайте событие или время в секундах. */
+  beginFollow(time: InputTime): number;
+  /** Передать абсолютное положение и событие или время в секундах. */
+  follow(value: number, time: InputTime): void;
+  /** Отпустить ввод в target. Время отпускания учитывает неподвижное удержание. */
+  settle(target: number, time: InputTime): void;
 }
 
 /** Универсальный input-протокол; UI определяет координаты, ограничения и конечную цель. */
@@ -26,11 +31,20 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     at: number;
     origin: number;
     velocity: number;
+    finished?: Promise<MotionResult>;
+    release?: (result: MotionResult | PromiseLike<MotionResult>) => void;
   } | undefined;
 
-  beginFollow(tSeconds: number): number {
+  override get finished(): Promise<MotionResult> {
+    const input = this._following;
+    if (!input) return super.finished;
+    // Подписка во время жеста продолжается через его отпускание до покоя.
+    return input.finished ??= new Promise(resolve => { input.release = resolve; });
+  }
+
+  beginFollow(time: InputTime): number {
     if (!this._now || this._cleaning) return this._from;
-    this._validateInputTime(tSeconds);
+    const t = this._seconds(time);
     if (!this._apply) throw new MotionParamError('LM182');
     const generation = ++this._epoch;
     const previous = this._from;
@@ -53,7 +67,7 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     // Live callback теряет право записи до вызова пользовательского writer.
     // При ошибке writer сохранённый MotionValue остаётся остановленным и повторяемым.
     mv?.stop();
-    this._following = { tracker, t: tSeconds, at: tSeconds, origin: value, velocity };
+    this._following = { tracker, t, at: t, origin: value, velocity };
     this._mv = undefined;
     try {
       // Reentry видит новый ввод; native donor снимается после underlying-записи.
@@ -61,27 +75,29 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     } catch (error) {
       if (this._epoch === generation) {
         this._from = previous;
+        this._following.release?.({ status: 'stopped' });
         this._following = following;
         this._mv = mv;
       } else mv?.destroy();
       throw error;
     }
+    following?.release?.({ status: 'stopped' });
     mv?.destroy();
     return this._from;
   }
 
-  follow(value: number, tSeconds: number): void {
+  follow(value: number, time: InputTime): void {
     if (!this._now || this._cleaning) return;
     this._validateValue(value);
-    this._trackInput(value, tSeconds);
+    this._trackInput(value, time);
     this._epoch++;
     this._writeInput(value);
   }
 
-  settle(target: number, tSeconds: number): void {
+  settle(target: number, time: InputTime): void {
     if (!this._now || this._cleaning) return;
     this._validateValue(target);
-    this._trackInput(this._from, tSeconds);
+    this._trackInput(this._from, time);
     this.retarget(target);
   }
 
@@ -91,7 +107,8 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
   }
 
   override retarget(target: number): void {
-    if (!this._following) return super.retarget(target);
+    const input = this._following;
+    if (!input) return super.retarget(target);
     if (!this._now || this._cleaning) return;
     this._validateValue(target);
     if (this._tier === 3) {
@@ -100,30 +117,43 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     } else {
       this._retargetFrom(this._from, this._inputVelocity(), target, ++this._epoch);
     }
+    if (this._following !== input) input.release?.(super.finished);
+  }
+
+  override handoffToCompositor(target = this._to): void {
+    if (this._following) this.retarget(target);
+    else super.handoffToCompositor(target);
   }
 
   override handoffToLive(target?: number): MotionValue {
-    if (!this._following || !this._now || this._cleaning) return super.handoffToLive(target);
+    const input = this._following;
+    if (!input || !this._now || this._cleaning) return super.handoffToLive(target);
     if (target !== undefined) this._validateValue(target);
     const generation = ++this._epoch;
     const to = target ?? this._to;
-    const mv = this._liveCandidate(
+    const mv = this._startLive(
       this._tier === 3 ? to : this._from,
       this._tier === 3 ? 0 : this._inputVelocity(),
+      to,
       generation,
     );
-    this._adoptLive(mv, to, generation);
+    if (this._following !== input) input.release?.(mv.finished);
     return mv;
   }
 
   override stop(): void {
-    if (!this._cleaning) this._following = undefined;
+    if (!this._cleaning) this._endInput(true);
     super.stop();
   }
 
   protected override _commitOwner(): void {
-    this._following = undefined;
+    this._endInput(!this._now);
     super._commitOwner();
+  }
+
+  private _endInput(stopped: boolean): void {
+    if (stopped) this._following?.release?.({ status: 'stopped' });
+    this._following = undefined;
   }
 
   private _writeInput(value: number): void {
@@ -138,14 +168,16 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     if (!Number.isFinite(value)) throw new MotionParamError('LM009');
   }
 
-  private _validateInputTime(t: number): void {
+  private _seconds(time: InputTime): number {
+    const t = typeof time === 'number' ? time : time?.timeStamp / 1000;
     if (!Number.isFinite(t) || (this._following && t < this._following.t)) {
       throw new MotionParamError('LM183');
     }
+    return t;
   }
 
-  private _trackInput(value: number, t: number): void {
-    this._validateInputTime(t);
+  private _trackInput(value: number, time: InputTime): void {
+    const t = this._seconds(time);
     if (!this._following) throw new MotionParamError('LM184');
     const input = this._following;
     input.t = t;

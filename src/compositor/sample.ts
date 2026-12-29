@@ -35,13 +35,10 @@ export function animationLocalTimeOrFallback(
   fallbackMs: number,
 ): number | null {
   try {
-    if (animation !== undefined && 'currentTime' in animation) {
-      const current = animation.currentTime;
-      // Number.isFinite не приводит strings/objects и уже проверяет type.
-      if (current === null || Number.isFinite(current)) return current as number | null;
-    }
+    const current = animation?.currentTime;
+    if (current === null || Number.isFinite(current)) return current as number | null;
   } catch {
-    // Отказ host-getter/in-trap не блокирует monotonic fallback clock.
+    // Отказ host-getter не блокирует monotonic fallback clock.
   }
   return fallbackMs;
 }
@@ -76,13 +73,8 @@ export function sampleSerializedSpringIntoUnchecked(
   result: SerializedSpringSample,
 ): SerializedSpringSample {
   const activeMs = currentTimeMs - delayMs;
-  if (activeMs < 0) {
-    result.value = 0;
-    result.velocity = 0;
-    return result;
-  }
-  if (activeMs >= durationMs) {
-    result.value = 1;
+  if (activeMs < 0 || activeMs >= durationMs) {
+    result.value = activeMs < 0 ? 0 : 1;
     result.velocity = 0;
     return result;
   }
@@ -98,14 +90,14 @@ export function sampleSerializedSpringIntoUnchecked(
     if (samples[mid * 2]! <= percent) lo = mid + 1;
     else hi = mid;
   }
-  const left = lo - 1;
-  const x0 = samples[left * 2]!;
-  const p0 = samples[left * 2 + 1]!;
-  const x1 = samples[lo * 2]!;
-  const p1 = samples[lo * 2 + 1]!;
-  const q = (percent - x0) / (x1 - x0);
+  const right = lo * 2;
+  const x0 = samples[right - 2]!;
+  const p0 = samples[right - 1]!;
+  const gap = samples[right]! - x0;
+  const p1 = samples[right + 1]!;
+  const q = (percent - x0) / gap;
   const value = (1 - q) * p0 + q * p1;
-  const velocity = (p1 - p0) / ((x1 - x0) * durationMs / 100_000);
+  const velocity = (p1 - p0) / (gap * durationMs / 100_000);
   result.value = finiteOr(value, p1);
   result.velocity = finiteOrZero(velocity);
   return result;

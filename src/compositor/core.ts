@@ -8,46 +8,46 @@
 import { MotionParamError } from '../errors.js';
 import { DEFAULT_SPRING } from '../internal/motion-defaults.js';
 import { readSpringUnchecked } from '../internal/read-spring.js';
-import { finiteOr } from '../internal/finite.js';
+import { resolveSpring } from '../internal/resolve-spring.js';
+import type { MotionResult, MotionSpring } from '../motion/types.js';
 import {
   type SpringParams,
   validateSpringForFrameLoop,
 } from '../spring.js';
 import { supportsWaapi, type WaapiAnimatable } from '../waapi/index.js';
 import { MotionValue, type RequestFrameFn } from '../motion-value.js';
-import { type SpringNode } from './segmenter.js';
+import { failSpringCurveBudget, type SpringNode } from './segmenter.js';
 import {
   DEFAULT_CACHE_CAPACITY,
   clearSpringLinearCache,
   createSpringLinearCacheState,
+  type SpringLinearCache,
   springLinearCacheCapacity,
   springLinearCacheSize,
 } from './cache.js';
 import {
   compileSpringExecutionArtifactTupleUnchecked,
-  compileSpringEasingUnchecked,
   type SpringExecutionArtifactTuple,
   DEFAULT_TOLERANCE,
   tryCompileSpringExecutionArtifactTupleUnchecked,
   validateTolerance,
 } from './curve.js';
 import {
-  compileSpringRuntimeExecutionTupleUnchecked,
+  springKeyframes,
+  springValue,
 } from './execution.js';
 import {
   animationLocalTimeOrFallback,
   sampleSerializedSpringIntoUnchecked,
   scaleSerializedVelocity,
 } from './sample.js';
-import { handoffToLive } from './handoff.js';
 import {
   type CompositorTier,
   type CompositorTierCode,
   type MatchMediaLike,
   COMPOSITOR_TIERS,
   requiresExplicitSpringKeyframes,
-  resolveCompositorTier,
-  resolveCompositorTierCodeFromInputs,
+  resolveCompositorTierCode,
   supportsLinearEasing,
 } from './detect.js';
 
@@ -71,6 +71,8 @@ export { DEFAULT_TOLERANCE } from './curve.js';
 
 /** Порог вырожденного диапазона (деление на ~0 дало бы ±∞/NaN). */
 const RANGE_EPSILON = 1e-10;
+// После чтения часов и до копирования обоих полей нет вызовов пользовательского кода.
+const snapshot = { value: 0, velocity: 0 };
 
 // ─── compileSpringLinear (общий кэш) ─────────────────────────────────────────
 
@@ -86,18 +88,23 @@ export interface SpringLinearOptions {
  * Пружина → CSS linear()-строка с АДАПТИВНЫМ числом узлов (минимум под бюджет
  * ошибки), через общий bounded cache. Чистая, SSR-safe, детерминированная.
  *
- * @param spring    — физические параметры (валидируются рано).
+ * @param spring    — response в мс и bounce либо масса, жёсткость и демпфирование.
  * @param options   — v0 (нормализ.), tolerance (ед. прогресса).
  */
-export function compileSpringLinear(spring: SpringParams, options?: SpringLinearOptions): string {
-  validateSpringForFrameLoop(spring);
+export function compileSpringLinear(spring: MotionSpring, options?: SpringLinearOptions): string {
+  return compileLinear(spring, options);
+}
+
+function compileLinear(
+  input: MotionSpring, options?: SpringLinearOptions, cache?: SpringLinearCache<SpringExecutionArtifactTuple>,
+): string {
+  const spring = resolveSpring(input);
   const v0 = options?.v0 ?? 0;
-  const tolerance = options?.tolerance ?? DEFAULT_TOLERANCE;
   if (!Number.isFinite(v0)) {
     throw new MotionParamError('LM008');
   }
-  validateTolerance(tolerance);
-  return compileSpringEasingUnchecked(spring, v0, tolerance);
+  const tolerance = validateTolerance(options?.tolerance ?? DEFAULT_TOLERANCE);
+  return compileSpringExecutionArtifactTupleUnchecked(spring, v0, tolerance, cache)[0];
 }
 
 // ─── createSpringLinearCache (изолированный слот-кэш) ────────────────────────
@@ -105,7 +112,7 @@ export function compileSpringLinear(spring: SpringParams, options?: SpringLinear
 /** Изолированный компилятор пружин со своим bounded cache (для тестов/независимых зон). */
 export interface SpringLinearCompiler {
   /** Компилирует (или достаёт из своего кэша) linear()-строку пружины. */
-  compile(spring: SpringParams, options?: SpringLinearOptions): string;
+  compile(spring: MotionSpring, options?: SpringLinearOptions): string;
   /** Очищает кэш. */
   clear(): void;
   /** Число занятых слотов. */
@@ -118,15 +125,8 @@ export interface SpringLinearCompiler {
 export function createSpringLinearCache(capacity: number = DEFAULT_CACHE_CAPACITY): SpringLinearCompiler {
   const cache = createSpringLinearCacheState<SpringExecutionArtifactTuple>(capacity);
   return {
-    compile(spring: SpringParams, options?: SpringLinearOptions): string {
-      validateSpringForFrameLoop(spring);
-      const v0 = options?.v0 ?? 0;
-      const tolerance = options?.tolerance ?? DEFAULT_TOLERANCE;
-      if (!Number.isFinite(v0)) {
-        throw new MotionParamError('LM008');
-      }
-      validateTolerance(tolerance);
-      return compileSpringEasingUnchecked(spring, v0, tolerance, cache);
+    compile(spring, options) {
+      return compileLinear(spring, options, cache);
     },
     clear(): void {
       clearSpringLinearCache(cache);
@@ -162,7 +162,7 @@ export interface CompositorPlan {
 
 /** Опции compileSpringPlan. */
 export interface CompositorPlanOptions {
-  readonly spring: SpringParams;
+  readonly spring: MotionSpring;
   /** CSS-свойство (camelCase WAAPI, например 'opacity' или 'transform'). Непустое. */
   readonly property: string;
   /** Начальное значение (в единицах свойства). */
@@ -183,10 +183,14 @@ export interface CompositorPlanOptions {
   readonly format?: (v: number) => string | number;
 }
 
-function validateFinite(v: number): void {
-  if (!Number.isFinite(v)) {
-    throw new MotionParamError('LM009');
-  }
+function validateFinite(value: number): number {
+  if (!Number.isFinite(value)) throw new MotionParamError('LM009');
+  return value;
+}
+
+function validateProperty(property: string): string {
+  if (typeof property !== 'string' || !property) throw new MotionParamError('LM010');
+  return property;
 }
 
 /**
@@ -195,39 +199,30 @@ function validateFinite(v: number): void {
  * capability-проба не обращается к DOM и fail-closed вне браузера.
  */
 export function compileSpringPlan(options: CompositorPlanOptions): CompositorPlan {
-  validateSpringForFrameLoop(options.spring);
-  if (typeof options.property !== 'string' || options.property.length === 0) {
-    throw new MotionParamError('LM010');
-  }
-  // Имена метаданных кейфрейма WAAPI: значение свойства перезаписало бы их.
-  if (options.property === 'offset' || options.property === 'easing' || options.property === 'composite') {
+  return compilePlan(options, options.maxValueError);
+}
+
+/** @internal Дотягиваем точность в единицах свойства только для одиночного плана. */
+export function compilePlan(options: CompositorPlanOptions, maxValueError?: number): CompositorPlan {
+  const spring = resolveSpring(options.spring);
+  const property = validateProperty(options.property);
+  if (property === 'offset' || property === 'easing' || property === 'composite') {
     throw new MotionParamError('LM011');
   }
-  validateFinite(options.from);
-  validateFinite(options.to);
-  const v0 = options.v0 ?? 0;
-  validateFinite(v0);
-  let tolerance = options.tolerance ?? DEFAULT_TOLERANCE;
-  validateTolerance(tolerance);
-  const maxValueError = options.maxValueError;
-  if (maxValueError !== undefined && !(maxValueError > 0 && maxValueError < 1 / 0)) throw new MotionParamError('LM172');
-  const span = Math.abs(options.to - options.from);
-  if (maxValueError && span) tolerance = Math.min(tolerance, maxValueError / span);
+  const from = validateFinite(options.from);
+  const to = validateFinite(options.to);
+  const v0 = validateFinite(options.v0 ?? 0);
+  let tolerance = validateTolerance(options.tolerance ?? DEFAULT_TOLERANCE);
+  if (maxValueError !== undefined) {
+    if (!Number.isFinite(maxValueError) || maxValueError <= 0) throw new MotionParamError('LM172');
+    const span = Math.abs(to - from);
+    if (span) tolerance = Math.min(tolerance, maxValueError / span);
+  }
 
-  // Публичная диагностика — свежий снимок защищённых сериализованных остановок:
-  // это реально исполняемая браузером кривая, без второго источника истины.
-  const execution = compileSpringRuntimeExecutionTupleUnchecked(
-    options.spring,
-    options.property,
-    options.from,
-    options.to,
-    v0,
-    tolerance,
-    options.fill,
-    options.composite,
-    options.format,
-  );
-  const samples = execution[5];
+  const { fill, composite, format } = options;
+  const [easing, samples, duration] = compileSpringExecutionArtifactTupleUnchecked(spring, v0, tolerance);
+  const explicit = requiresExplicitSpringKeyframes();
+  const keyframes = springKeyframes(property, from, to, format, samples, explicit);
   const nodes = new Array<SpringNode>(samples.length / 2);
   for (let i = 0; i < nodes.length; i++) {
     nodes[i] = {
@@ -236,12 +231,12 @@ export function compileSpringPlan(options: CompositorPlanOptions): CompositorPla
     };
   }
   return {
-    keyframes: execution[0],
-    easing: execution[1],
-    duration: execution[2],
+    keyframes,
+    easing: explicit ? 'linear' : easing,
+    duration,
     iterations: 1,
-    fill: execution[3],
-    composite: execution[4],
+    fill: fill ?? 'both',
+    composite: composite ?? 'replace',
     nodes,
   };
 }
@@ -267,23 +262,16 @@ export interface ReadSpringOptions {
  * Value в абсолютных единицах [from..to], velocity — units/s. Финитность гарантирована.
  */
 export function readCompositorSpring(
-  spring: SpringParams,
+  input: MotionSpring,
   options: ReadSpringOptions,
   out?: { value: number; velocity: number },
 ): { value: number; velocity: number } {
-  validateSpringForFrameLoop(spring);
-  const from = options.from ?? 0;
-  const to = options.to ?? 1;
-  const v0 = options.v0 ?? 0;
+  const spring = resolveSpring(input);
+  const from = validateFinite(options.from ?? 0);
+  const to = validateFinite(options.to ?? 1);
+  const v0 = validateFinite(options.v0 ?? 0);
   const t = options.t;
-  validateFinite(from);
-  validateFinite(to);
-  validateFinite(v0);
-  if (!Number.isFinite(t)) {
-    throw new MotionParamError('LM012');
-  }
-  // Граница API проверила входы; hot-path движков зовёт тот же
-  // финитный сэмплер без повторного validator/settle-расчёта.
+  if (!Number.isFinite(t)) throw new MotionParamError('LM012');
   return readSpringUnchecked(spring, from, to, v0, t, out);
 }
 
@@ -312,7 +300,7 @@ export type SetTimerFn = (cb: () => void, ms: number) => () => void;
 
 /** Опции контроллера CompositorSpring. */
 export interface CompositorSpringOptions {
-  readonly spring: SpringParams;
+  readonly spring: MotionSpring;
   /** CSS-свойство. Непустое. */
   readonly property: string;
   /** Начальное значение. */
@@ -348,9 +336,8 @@ export interface CompositorSpringOptions {
    */
   readonly delay?: number | undefined;
   /**
-   * Инжектируемый таймер для FALLBACK-задержки старта (см. SetTimerFn). По
-   * умолчанию setTimeout/clearTimeout (SSR-safe). На compositor-пути НЕ нужен
-   * (delay нативный); инъекция — для детерминизма тестов.
+   * Таймер задержки старта в fallback и ожидания у целей без Animation.finished.
+   * По умолчанию setTimeout/clearTimeout. Браузер использует нативные delay и finished.
    */
   readonly setTimer?: SetTimerFn | undefined;
   /**
@@ -367,6 +354,10 @@ export interface CompositorSpringOptions {
 type CompositorAnimation = {
   cancel?: () => void;
   currentTime?: number | null;
+  timeline?: { readonly currentTime: number | null } | null;
+  startTime?: number | null;
+  readonly playState?: AnimationPlayState;
+  readonly finished?: PromiseLike<unknown>;
 };
 
 /** WAAPI effect и fallback timer взаимоисключающи и делят один owner-слот. */
@@ -432,9 +423,10 @@ export class CompositorSpring {
   declare private _startDelay: number;
   /** @internal Единственный host-owner; null резервирует незавершённый setTimer. */
   declare protected _host: HostOwner;
+  declare private _completion?: Promise<MotionResult> | null;
+  declare private _resolve?: (result: MotionResult | PromiseLike<MotionResult>) => void;
   /** Один artifact — SSOT samples и duration текущего compositor-owner. */
   declare private _artifact: SpringExecutionArtifactTuple | undefined;
-  private readonly _sample = { value: 0, velocity: 0 };
   /** @internal */
   declare protected _mv: MotionValue | undefined;
   /** @internal Монотонный identity-token текущего owner/continuation. */
@@ -442,39 +434,27 @@ export class CompositorSpring {
   /** @internal Host cleanup блокирует мутации, пока current-owner continuation не выдаст capability. */
   declare protected _cleaning?: true;
 
-  /** @internal
-   * Единый мост «кадр живой пружины → внутреннее значение + apply». Один экземпляр
-   * на контроллер, переиспользуется всеми живыми путями (_ensureFallback,
-   * compositor→live хендофф, reduced-хендофф) — DRY: правило распространения
-   * значения живёт в ОДНОМ месте (иначе тройной дубль тихо расходится). Читает
-   * _apply/_format в момент ВЫЗОВА (после конструктора), поэтому bound-поле безопасно.
-   */
-  protected readonly _onLiveFrame = (v: number): boolean => {
+  /** @internal Запись кадра нужна только при ручном вводе и на живом пути. */
+  protected _onLiveFrame(v: number): boolean {
     const epoch = this._epoch;
     this._from = v;
     const value = this._apply && this._format!(v);
     if (this._epoch !== epoch || !this._apply) return false;
     this._apply(value!);
     return true;
-  };
+  }
 
   constructor(opts: CompositorSpringOptions) {
-    validateSpringForFrameLoop(opts.spring);
-    if (typeof opts.property !== 'string' || opts.property.length === 0) {
-      throw new MotionParamError('LM010');
-    }
-    validateFinite(this._from = opts.from);
-    validateFinite(this._to = opts.to);
-    const tolerance = opts.tolerance ?? DEFAULT_TOLERANCE;
-    validateTolerance(tolerance);
+    this._spring = resolveSpring(opts.spring);
+    this._property = validateProperty(opts.property);
+    this._from = validateFinite(opts.from);
+    this._to = validateFinite(opts.to);
+    this._tolerance = validateTolerance(opts.tolerance ?? DEFAULT_TOLERANCE);
     const delay = opts.delay ?? 0;
     if (!Number.isFinite(delay) || delay < 0) {
       throw new MotionParamError('LM013');
     }
 
-    this._spring = opts.spring;
-    this._property = opts.property;
-    this._tolerance = tolerance;
     this._fill = opts.fill ?? 'both';
     this._composite = opts.composite ?? 'replace';
     this._format = opts.format ?? Number;
@@ -486,11 +466,7 @@ export class CompositorSpring {
     this._now = opts.now ?? defaultNow;
     // Детекция тира — единственное обращение к среде в конструкторе (SSR-safe),
     // один раз. matchMedia (reduce) имеет высший precedence над WAAPI/linear().
-    this._tier = resolveCompositorTierCodeFromInputs(
-      opts.target,
-      opts.matchMedia,
-      opts.requestFrame,
-    );
+    this._tier = resolveCompositorTierCode(opts);
   }
 
   /**
@@ -515,6 +491,48 @@ export class CompositorSpring {
     return this._from;
   }
 
+  /** Завершение текущей цели. При отмене или замене результат — stopped. */
+  get finished(): Promise<MotionResult> {
+    if (this._completion) return this._completion;
+    const host = this._host;
+    if (host === undefined) {
+      if (this._completion === undefined && this._mv) return this._mv.finished;
+      return this._completion = Promise.resolve({ status: this._completion === null ? 'stopped' : 'finished' });
+    }
+    // Публикуем ожидание до чтения host.finished: getter может сменить цель.
+    const pending = this._completion = new Promise<MotionResult>(resolve => { this._resolve = resolve; });
+    if (host && typeof host !== 'function') {
+      const resolve = this._resolve!;
+      const finish = () => {
+        if (this._resolve !== resolve) return;
+        this._from = this._to;
+        this._v0Norm = 0;
+        resolve({ status: 'finished' });
+      };
+      const stopped = () => resolve({ status: 'stopped' });
+      const completion = host.finished;
+      if (completion) completion.then(finish, stopped);
+      else if (this._resolve === resolve) {
+        // У упрощённой цели таймер лишь будит: остановленные часы не означают конец.
+        const end = this._startDelay + this._artifact![2];
+        let clear: (() => void) | undefined;
+        const check = () => {
+          if (this._resolve !== resolve) return;
+          const elapsed = animationLocalTimeOrFallback(host, this._now!() - this._startTime) ?? 0;
+          if (this._resolve !== resolve) return;
+          if (elapsed >= end) return finish();
+          clear = undefined;
+          clear = this._setTimer!(() => clear ? check() : stopped(), Math.min(2147483647, Math.ceil(end - elapsed)));
+        };
+        check();
+        pending.then(() => this._cancelHost(clear));
+      }
+    }
+    return pending;
+  }
+
+  cancel(): void { this.stop(); }
+
   /**
    * Запускает анимацию from → to (с учётом стартовой задержки delay, если
    * задана). В тире 'reduced' — мгновенный снап к to; delay ИГНОРИРУЕТСЯ:
@@ -524,68 +542,36 @@ export class CompositorSpring {
   start(): void {
     if (!this._now || this._cleaning) return;
     const generation = ++this._epoch;
-    let artifact: SpringExecutionArtifactTuple | undefined;
-    if (this._usesCompositor()) {
-      validateSpringForFrameLoop(this._spring);
-      artifact = tryCompileSpringExecutionArtifactTupleUnchecked(
-        this._spring,
-        this._v0Norm,
-        this._tolerance,
-      );
-      if (this._epoch !== generation) return;
-      if (!artifact) {
-        // Writer делает живую деградацию наблюдаемой; без него сохраняем честный
-        // fail-fast контракт чистого compositor-контроллера.
-        if (!this._apply) {
-          compileSpringExecutionArtifactTupleUnchecked(
-            this._spring,
-            this._v0Norm,
-            this._tolerance,
-          );
-        }
-      }
-    }
-    if (artifact) {
-      // Первичный старт несёт задержку (нативный WAAPI-delay, off-main-thread);
-      // retarget/handoff вызывают _emitCompositor с delay=0 (события «сейчас»).
-      this._emitCompositor(this._from, this._to, this._v0Norm, artifact, generation, this._delay);
-      return;
-    }
+    if (this._usesCompositor() && this._tryNative(this._from, this._to, this._v0Norm, generation, this._delay)) return;
 
-    this._releaseHost();
-    if (this._epoch !== generation) return;
-    if (this._tier === 3) {
-      this._onLiveFrame(this._to);
-      return;
-    }
-    // Живой rAF-путь (waapi-no-linear / raf / ssr).
-    if (!this._ensureFallback(generation)) return;
-    if (this._delay === 0) {
-      this._mv!.setTarget(this._to);
-      return;
-    }
+    const mv = this._fallback(generation, this._to, this._delay);
+    if (!mv || !this._delay) return;
     // Резервируем слот до внешнего вызова; устаревший результат освобождаем отдельно.
     this._host = null;
-    let host: () => void;
     try {
-      host = this._setTimer!(() => {
+      const host = this._setTimer!(() => {
         if (this._epoch === generation) {
           this._host = undefined;
           this._epoch++;
-          this._mv!.setTarget(this._to);
+          const resolve = this._resolve;
+          try { mv.setTarget(this._to); }
+          finally {
+            // Смена цели внутри requestFrame уже остановила прежнее ожидание.
+            if (resolve && this._resolve === resolve) {
+              this._completion = this._resolve = undefined;
+              resolve(mv.finished);
+            }
+          }
         }
       }, this._delay);
-    } catch (error) {
+      if (this._epoch === generation) this._host = host;
+      else if (this._host !== host) this._cancelHost(host);
+    } finally {
+      // При отказе таймера освобождаем только резерв этого запуска.
       if (this._host === null) {
-        this._host = undefined;
+        this._releaseHost(true);
         this._epoch++;
       }
-      throw error;
-    }
-    if (this._epoch === generation) {
-      this._host = host;
-    } else {
-      if (this._host !== host) this._cancelHost(host);
     }
   }
 
@@ -607,6 +593,7 @@ export class CompositorSpring {
 
     if (this._tier === 3) {
       // reduce активен: снап к новой цели, без анимации.
+      this._resetCompletion();
       this._to = newTarget;
       // Тот же live-owner теряет старую траекторию до публикации reduced-снапа.
       const live = this._mv;
@@ -618,11 +605,7 @@ export class CompositorSpring {
     }
 
     if (!this._usesCompositor(mv)) {
-      // Живой rAF-путь: smooth-pickup MotionValue переносит скорость.
-      this._releaseHost(); // retarget = «сейчас»: снимаем delay-owner
-      if (this._epoch !== generation || !this._ensureFallback(generation)) return;
-      this._to = newTarget;
-      this._mv!.setTarget(newTarget);
+      this._fallback(generation, newTarget);
       return;
     }
 
@@ -644,42 +627,15 @@ export class CompositorSpring {
   protected _retargetFrom(
     from: number, velocity: number, newTarget: number, generation: number, mv?: MotionValue,
   ): void {
-    const revision = mv?._epoch;
     const range = newTarget - from;
     const v0Norm = Math.abs(range) > RANGE_EPSILON
       ? velocity / range
       : velocity === 0
         ? 0
         : Infinity; // normalized curve cannot represent absolute impulse at zero range
-    validateSpringForFrameLoop(this._spring);
-    const artifact = this._tier === 0 && tryCompileSpringExecutionArtifactTupleUnchecked(
-      this._spring,
-      v0Norm,
-      this._tolerance,
-    );
-    if (this._epoch !== generation || mv?._epoch !== revision) return;
-    if (!artifact) {
-      if (mv) {
-        this.retarget(newTarget);
-        return;
-      }
-      // Без writer live-путь не может сохранить видимый контракт. Ошибка должна
-      // случиться ДО cancel: прежний compositor-прогон остаётся владельцем.
-      if (!this._apply) {
-        compileSpringExecutionArtifactTupleUnchecked(
-          this._spring,
-          v0Norm,
-          this._tolerance,
-        );
-      }
-      const candidate = this._liveCandidate(from, velocity, generation);
-      // Новый owner уже активен: отказ hostile host-cancel не должен откатить
-      // хендофф или оставить ссылку на прежний Animation.
-      this._adoptLive(candidate, newTarget, generation);
-      return;
-    }
-    // Donor остаётся owner до успешного возврата successor из animate().
-    this._emitCompositor(from, newTarget, v0Norm, artifact, generation);
+    if (this._tryNative(from, newTarget, v0Norm, generation)) return;
+    if (mv) this.retarget(newTarget);
+    else this._startLive(from, velocity, newTarget, generation);
   }
 
   /**
@@ -708,47 +664,16 @@ export class CompositorSpring {
     }
     const generation = ++this._epoch;
 
-    if (this._tier === 3) {
-      // reduce активен: живой путь НЕ должен анимировать. Отдаём MotionValue,
-      // рождённый уже на цели (в покое) — согласовано со снап-политикой. Значение
-      // эмитится один раз; дальнейшее движение — на усмотрение владельца.
-      const target = newTarget ?? this._to;
-      const mv = this._liveCandidate(target, 0, generation);
-      // onChange эмитит текущее значение сразу при подписке (motion-value: «Emit
-      // current value immediately») → apply(target) вызывается один раз, снап-семантика.
-      this._adoptLive(mv, target, generation);
-      return mv;
-    }
-
+    const target = newTarget ?? this._to;
+    if (this._tier === 3) return this._startLive(target, 0, target, generation);
     if (!this._usesCompositor()) {
-      // Живой rAF-путь (waapi-no-linear / raf / ssr): тот же MotionValue,
-      // при новой цели — retarget через smooth-pickup.
-      const pending = this._host !== undefined;
-      // Handoff происходит «сейчас»: pending delay уступает live-owner, а его
-      // поздний callback уже отрезан generation и не может повторить запуск.
-      if (pending) this._releaseHost();
-      if (!this._ensureFallback(generation)) return this._inertValue();
-      const mv = this._mv!;
-      if (newTarget !== undefined) {
-        this._to = newTarget;
-      }
-      if (pending || newTarget !== undefined) mv.setTarget(this._to);
-      return mv;
+      return this._fallback(generation, newTarget) ?? this._inertValue();
     }
 
     // Compositor-путь: снимок фактически исполняемой effect-кривой.
-    let value = this._from;
-    let velocity = 0;
-    if (this._host) {
-      const read = this._snapshot(generation);
-      if (!read) return this._inertValue();
-      value = read.value;
-      velocity = read.velocity;
-    }
-    const target = newTarget ?? this._to;
-    const mv = this._liveCandidate(value, velocity, generation);
-    this._adoptLive(mv, target, generation);
-    return mv;
+    if (!this._host) return this._startLive(this._from, 0, target, generation);
+    const read = this._snapshot(generation);
+    return read ? this._startLive(read.value, read.velocity, target, generation) : this._inertValue();
   }
 
   /**
@@ -774,7 +699,7 @@ export class CompositorSpring {
     this._epoch++;
     // Сначала инвалидируем уже выданные кадры, затем зовём недоверенный host cleanup.
     this._mv?.stop();
-    this._releaseHost();
+    this._releaseHost(true);
   }
 
   /** Полностью останавливает и освобождает ресурсы. */
@@ -787,7 +712,7 @@ export class CompositorSpring {
     this._artifact = this._format = this._setTimer = this._now =
       this._target = this._requestFrame = this._apply = undefined;
     this._commitOwner();
-    this._releaseHost();
+    this._releaseHost(true);
   }
 
   // ─── Приватное ──────────────────────────────────────────────────────────────
@@ -813,8 +738,15 @@ export class CompositorSpring {
     }
   }
 
+  private _resetCompletion(stopped = false): void {
+    this._resolve?.({ status: 'stopped' });
+    this._resolve = undefined;
+    this._completion = stopped ? null : undefined;
+  }
+
   /** @internal Слот снимается до первого недоверенного host-вызова. */
-  protected _releaseHost(): void {
+  protected _releaseHost(stopped = false): void {
+    this._resetCompletion(stopped);
     const host = this._host;
     this._host = undefined;
     this._cancelHost(host);
@@ -847,64 +779,63 @@ export class CompositorSpring {
       this._artifact![2],
       currentTime ?? -1,
       this._startDelay,
-      this._sample,
+      snapshot,
     );
-    const progress = sample.value;
-    const rawValue = progress === 0
-      ? this._from
-      : progress === 1
-        ? this._to
-        : (1 - progress) * this._from + progress * this._to;
-    // Scratch не пересекает публичную границу: оба вызывающих синхронно
-    // копируют поля до следующего snapshot. Это убирает allocation на прерывание.
-    sample.value = finiteOr(rawValue, this._to);
+    sample.value = springValue(sample.value, this._from, this._to);
     // Pending local-time ещё не исполняет serialized slope: сохраняем prior
     // handoff вместо потери скорости при немедленном новом вводе.
     sample.velocity = scaleSerializedVelocity(currentTime === null ? this._v0Norm : sample.velocity, this._from, this._to);
     return sample;
   }
 
-  private _emitCompositor(
+  private _current(generation: number, revision?: number): boolean {
+    return this._epoch === generation && this._mv?._epoch === revision;
+  }
+
+  /** Только отказ компиляции разрешает живой путь. При новом вводе уже работает другая цель. */
+  private _tryNative(
     from: number,
     to: number,
     v0Norm: number,
-    artifact: SpringExecutionArtifactTuple,
     generation: number,
     delayMs = 0,
-  ): void {
+  ): boolean {
     const revision = this._mv?._epoch;
-    const plan = compileSpringRuntimeExecutionTupleUnchecked(
-      this._spring,
-      this._property,
-      from,
-      to,
-      v0Norm,
-      this._tolerance,
-      this._fill,
-      this._composite,
-      this._format,
-      artifact,
-    );
-    if (this._epoch !== generation || this._mv?._epoch !== revision) return;
-    const now = this._now!();
-    if (this._epoch !== generation || this._mv?._epoch !== revision) return;
-    const donor = this._host;
-    const host = this._target!.animate(plan[0], {
-      duration: plan[2],
-      easing: plan[1],
-      iterations: 1,
-      fill: plan[3],
-      composite: plan[4],
-      // Нативный WAAPI-delay только на первичном старте (delayMs>0); браузер
-      // планирует старт off-main-thread — каскад stagger без работы main-потока.
-      ...(delayMs > 0 ? { delay: delayMs } : {}),
-    }) as CompositorAnimation;
-    if (this._epoch !== generation || this._mv?._epoch !== revision) {
-      if (this._host !== host) this._cancelHost(host);
-      return;
+    validateSpringForFrameLoop(this._spring);
+    const artifact = this._tier === 0 &&
+      tryCompileSpringExecutionArtifactTupleUnchecked(this._spring, v0Norm, this._tolerance);
+    if (!this._current(generation, revision)) return true;
+    if (!artifact) {
+      if (!this._apply && !this._mv) failSpringCurveBudget();
+      return false;
     }
-    // Owner и metadata публикуются одним commit до отмены donor.
-    this._host = host;
+    const explicit = requiresExplicitSpringKeyframes();
+    const frames = springKeyframes(this._property, from, to, this._format, artifact[1], explicit);
+    if (!this._current(generation, revision)) return true;
+    const now = this._now!();
+    if (!this._current(generation, revision)) return true;
+    const donor = this._host;
+    const timing: KeyframeAnimationOptions = {
+      duration: artifact[2],
+      easing: explicit ? 'linear' : artifact[0],
+      iterations: 1,
+      fill: this._fill,
+      composite: this._composite,
+    };
+    // Только первичный старт несёт задержку. Перехват начинает движение сразу.
+    if (delayMs > 0) timing.delay = delayMs;
+    const host = this._target!.animate(frames, timing) as CompositorAnimation ?? {};
+    // У документа в iframe собственная шкала. Не ждём следующего кадра play().
+    try {
+      const time = host.timeline?.currentTime;
+      if (Number.isFinite(time) && host.playState !== 'paused' && this._current(generation, revision)) host.startTime = time;
+      if (!this._current(generation, revision)) return true;
+      this._host = host;
+    } finally {
+      // Тот же host может уже исполнять новую цель.
+      if (this._host !== host) this._cancelHost(host);
+    }
+    this._resetCompletion();
     this._from = from;
     this._to = to;
     this._v0Norm = v0Norm;
@@ -915,14 +846,11 @@ export class CompositorSpring {
     // включая уже выданный кадр, доставленный из cleanup timer-owner.
     this._commitOwner();
     if (donor !== host) this._cancelHost(donor);
+    return true;
   }
 
-  /** @internal Строит live-кандидата; ошибка не меняет metadata действующего donor. */
-  protected _liveCandidate(
-    value: number,
-    velocity: number,
-    generation: number,
-  ): MotionValue {
+  /** @internal Без цели создаёт пассивный fallback: delay не запускает движение заранее. */
+  protected _startLive(value: number, velocity: number, target: number | undefined, generation: number): MotionValue {
     const previous = this._from;
     const requestFrame = this._requestFrame;
     const mv = new MotionValue({
@@ -937,50 +865,35 @@ export class CompositorSpring {
       )),
     });
     try {
-      mv.onChange(this._onLiveFrame);
-      return mv;
+      mv.onChange(v => this._onLiveFrame(v));
     } catch (error) {
       if (this._epoch === generation) this._from = previous;
       mv.destroy();
       throw error;
     }
-  }
-
-  /** @internal CAS-публикация live-owner; stale-кандидат оплачивается здесь же. */
-  protected _adoptLive(
-    mv: MotionValue,
-    target: number,
-    generation: number,
-  ): void {
-    if (this._epoch === generation) {
-      this._releaseHost();
-      if (this._epoch === generation) {
-        // Новый loan не оставляет прежний live-owner за пределами lifetime.
-        this._commitOwner();
-        this._to = target;
-        this._mv = mv;
-        // Commit заканчивается до scheduler-IO: после cancel donor откат уже
-        // воскрешал бы чужой owner, поэтому ошибка запуска оставляет mv повторяемым.
-        mv.setTarget(target);
-        return;
-      }
-    }
-    mv.destroy();
-  }
-
-  private _ensureFallback(generation: number): boolean {
-    if (this._mv) return this._epoch === generation;
-    // clamp:false — честная пружина (overshoot эмитится), паритет с compositor-кривой
-    // (linear() несёт overshoot). Тот же solveSpring → байт-паритет в узлах.
-    const mv = this._liveCandidate(this._from, 0, generation);
-    // Fallback рождается пассивным: start() сам выбирает немедленный setTarget
-    // либо timer. Общий handoff-commit здесь преждевременно съедал бы delay.
-    if (this._epoch === generation) {
+    if (this._epoch === generation && target !== undefined) this._releaseHost();
+    if (this._epoch !== generation) mv.destroy();
+    else {
+      this._commitOwner();
       this._mv = mv;
-      return true;
+      if (target !== undefined) mv.setTarget(this._to = target);
     }
-    mv.destroy();
-    return false;
+    return mv;
+  }
+
+  /** Перехват и смена цели снимают отложенный запуск, start сохраняет его. */
+  private _fallback(generation: number, target?: number, delay = 0): MotionValue | undefined {
+    if (this._host !== undefined) target ??= this._to;
+    this._releaseHost();
+    if (this._epoch !== generation) return;
+    if (this._tier === 3) {
+      this._onLiveFrame(this._to);
+      return;
+    }
+    const mv = this._mv ?? this._startLive(this._from, 0, undefined, generation);
+    if (this._epoch !== generation) return;
+    if (!delay && target !== undefined) mv.setTarget(this._to = target);
+    return mv;
   }
 
   /** @internal Отзывает прежнее исполнение до публикации нового live-owner или host cleanup. */
