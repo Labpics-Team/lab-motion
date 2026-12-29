@@ -409,28 +409,29 @@ class Surface {
       const delay = seg._at, duration = seg._end - delay;
       // A shared X trajectory can still have different Y coordinates. Compare complete poses.
       const from = this._text(1), to = this._text(2);
-      const frames = (): Keyframe[] => [{ [key]: from }, { [key]: to }];
-      const options = { easing: _nativeEase, fill: 'both' } as const;
-      if (batch && view?.KeyframeEffect && view.Animation && element.animate === view.Element.prototype.animate) {
-        let last = batch[key];
-        if (last?._view !== view || last._from !== from || last._to !== to || last._ease !== _nativeEase) {
-          last = batch[key] = { _view: view, _from: from, _to: to, _ease: _nativeEase,
-            _template: new view.KeyframeEffect(null, frames(), options) };
-        }
+      const reuse = batch && view?.KeyframeEffect && view.Animation && element.animate === view.Element.prototype.animate;
+      const last = reuse && batch[key];
+      if (last && last._view === view && last._from === from && last._to === to && last._ease === _nativeEase) {
         const copy = new view.KeyframeEffect(last._template);
         copy.updateTiming({ delay, duration });
         copy.target = element;
         this._native = new view.Animation(copy);
         this._native.play();
-      } else this._native = element.animate(frames(), { ...options, delay, duration });
+      } else {
+        this._native = element.animate([{ [key]: from }, { [key]: to }], { delay, duration, easing: _nativeEase, fill: 'both' });
+        if (reuse) batch[key] = { _view: view, _from: from, _to: to, _ease: _nativeEase,
+          _template: this._native.effect as KeyframeEffect };
+      }
       const effect = this._native;
       if (!this._transforms) this._written = this._inline();
       this._watch();
       // Новый effect ещё не передан потребителю; сначала скорость, затем точная поза.
       if (first._rate !== 1) effect.playbackRate = first._rate;
       const start = effect.timeline?.currentTime;
-      if (typeof start === 'number') effect.startTime = start - first._elapsed / first._rate;
-      else if (first._elapsed !== 0) effect.currentTime = first._elapsed;
+      // Не возобновляем чужую паузу. У Firefox время документа округлено,
+      // поэтому точную локальную позу устанавливаем после привязки к шкале.
+      if (typeof start === 'number' && effect.playState !== 'paused') effect.startTime = start - first._elapsed / first._rate;
+      if (first._elapsed || typeof start === 'number') effect.currentTime = first._elapsed;
       this._lock(false);
       this._engine._idle(this);
     } catch (error) { this._lock(false); this._fail(error); throw error; }
