@@ -13,9 +13,12 @@ export function responseSpring(response: number, bounce: number): SpringParams {
 
 /** Физические параметры остаются живыми. Короткая запись пересчитывается один раз. */
 export function resolveSpring(input: MotionSpring): SpringParams {
+  // Старый физический объект может нести метаданные приложения. Не перечисляем
+  // и не читаем их. Запрещаем только смешивать разные описания движения.
   const physical = input?.mass !== undefined;
-  const fields = physical ? ['mass', 'stiffness', 'damping', 'clamp'] : ['response', 'bounce', 'clamp'];
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !fields.includes(key))) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || (physical
+    ? 'response' in input || 'bounce' in input || 'duration' in input
+    : Object.keys(input).some(key => !['response', 'bounce', 'clamp'].includes(key)))) {
     throw new MotionParamError('LM088: use mass/stiffness/damping or response/bounce');
   }
   let spring: SpringParams;
