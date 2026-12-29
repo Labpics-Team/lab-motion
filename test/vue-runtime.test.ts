@@ -40,6 +40,49 @@ afterEach(() => {
 });
 
 describe('Vue-биндинг в реальном Vue 3-рантайме', () => {
+  it('useSpring и v-motion отслеживают новые параметры и не теряют отскок при рендере', async () => {
+    const clock = makeClock();
+    const styles = makeClock();
+    const target = ref(0);
+    const settings = ref({ response: 360, bounce: 0, clamp: false });
+    const Comp = defineComponent({
+      setup() {
+        const x = useSpring(target, settings.value, 'instant', clock.requestFrame);
+        return () => withDirectives(h('div', {}, x.value), [[vMotion, {
+          target: target.value, property: 'left', template: '{v}px',
+          spring: { ...settings.value }, requestFrame: styles.requestFrame,
+        }]]);
+      },
+    });
+    const el = mount(Comp).querySelector('div')!;
+    settings.value.bounce = 0.5;
+    target.value = 100;
+    await nextTick();
+    clock.drain(4);
+    styles.drain(4);
+    await nextTick();
+    expect([clock.pending(), styles.pending()]).toEqual([1, 1]);
+    const expected = document.createElement('div').style;
+    expected.left = el.textContent + 'px';
+    expect(el.style.left).toBe(expected.left);
+    clock.drain(8);
+    styles.drain(8);
+    await nextTick();
+    expect(Number(el.textContent)).toBeGreaterThan(116);
+    expect(parseFloat(el.style.left)).toBeGreaterThan(116);
+    clock.drain();
+    styles.drain();
+    await nextTick();
+    settings.value.clamp = true;
+    target.value = 0;
+    await nextTick();
+    clock.drain(12);
+    styles.drain(12);
+    await nextTick();
+    expect(Number(el.textContent)).toBe(0);
+    expect(el.style.left).toBe('0px');
+  });
+
   it('useSpring: живой ре-рендер по изменению target-ref через клок', async () => {
     const clock = makeClock();
     const target = ref(0);

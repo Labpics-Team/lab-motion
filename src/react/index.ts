@@ -21,6 +21,7 @@ import {
   useEffect,
   useInsertionEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useCallback,
   useSyncExternalStore,
@@ -28,8 +29,10 @@ import {
 import type { MotionValue, MotionValueOptions, RequestFrameFn } from '../motion-value.js';
 import { createBoundValue } from '../internal/binding-value.js';
 import { renderTemplateValue } from '../internal/template.js';
-import { type SpringParams } from '../spring.js';
 import { createMotionConfig } from '../a11y/index.js';
+
+type SpringOptions = MotionValueOptions['spring'] & Pick<MotionValueOptions, 'clamp'>;
+const DEFAULT_SPRING: SpringOptions = { mass: 1, stiffness: 200, damping: 20 };
 
 /**
  * useLayoutEffect on the client, useEffect on the server. Effect-binding must
@@ -53,45 +56,43 @@ function prefersReducedMotion(): boolean {
 // ─── useMotionValue ───────────────────────────────────────────────────────
 
 /**
- * Creates a stable MotionValue instance that animates toward its current target.
- *
- * The MotionValue is created once and destroyed on unmount. To animate, call
+ * Returns the same MotionValue while spring settings and the clock stay the same.
+ * A replacement inherits the displayed value and velocity. Set its target with
  * `mv.setTarget(newValue)`.
  *
  * @param initial - Initial numeric value. Must be finite.
- * @param spring  - Spring physics parameters.
- * @param requestFrame - Injectable rAF seam (default: global requestAnimationFrame).
+ * @param spring - Response in ms and bounce, or physical parameters. Use clamp: true for opacity.
+ * @param requestFrame - Injectable rAF seam (default: shared frame loop).
  *
  * @example
  * ```tsx
- * const mv = useMotionValue(0, { mass: 1, stiffness: 200, damping: 20 });
- * mv.setTarget(100); // animate to 100
+ * const mv = useMotionValue(0, { response: 360, bounce: 0.3 });
+ * useEffect(() => mv.setTarget(100), [mv]);
  * ```
  */
 export function useMotionValue(
   initial: number,
-  spring: SpringParams = { mass: 1, stiffness: 200, damping: 20 },
+  spring: SpringOptions = DEFAULT_SPRING,
   requestFrame?: MotionValueOptions['requestFrame'],
 ): MotionValue {
-  const mvRef = useRef<MotionValue | null>(null);
+  const current = useRef<MotionValue | null>(null);
+  // Only the first pose comes from initial. Inline option literals must not restart a flight.
+  const mv = useMemo(() => createBoundValue({
+    initial: current.current?.value ?? initial,
+    initialVelocity: current.current?.velocity,
+    spring,
+    clamp: spring.clamp,
+    requestFrame,
+  }), [spring.response, spring.bounce, spring.clamp, spring.mass, spring.stiffness, spring.damping, requestFrame]);
 
-  if (mvRef.current === null) {
-    mvRef.current = createBoundValue({ initial, spring, requestFrame });
-  }
-
-  // React StrictMode в dev повторяет setup→cleanup→setup для passive/layout
-  // effects без нового render. Разрушение оттуда оставляло хукам
-  // уничтоженный captured MV. Insertion lifecycle не участвует в этом replay
-  // и подходит для синхронного finalizer: здесь нет DOM/state-эффектов.
+  // Commit ownership before refs attach. StrictMode replays layout/passive effects,
+  // but not insertion effects; a discarded render must not destroy the active value.
   useInsertionEffect(() => {
-    const owned = mvRef.current;
-    return () => {
-      owned?.destroy();
-      if (mvRef.current === owned) mvRef.current = null;
-    };
-  }, []);
+    current.current = mv;
+    return () => mv.destroy();
+  }, [mv]);
 
-  return mvRef.current;
+  return mv;
 }
 
 // ─── useSpring ────────────────────────────────────────────────────────────
@@ -114,7 +115,7 @@ export function useMotionValue(
  *   style is changed.
  *
  * @param target - The value to animate toward. Changing this triggers re-animation.
- * @param spring - Spring physics parameters.
+ * @param spring - Response in ms and bounce, or physical parameters. Use clamp: true for opacity.
  * @param reducedMotionMode - 'instant' | 'fade'. Default: 'instant'.
  * @param requestFrame - Injectable rAF seam for deterministic testing.
  * @returns The current animated value (starts at `target` on first render).
@@ -122,14 +123,14 @@ export function useMotionValue(
  * @example
  * ```tsx
  * function Box({ open }: { open: boolean }) {
- *   const x = useSpring(open ? 100 : 0, { mass: 1, stiffness: 300, damping: 30 });
+ *   const x = useSpring(open ? 100 : 0, { response: 360, bounce: 0.3 });
  *   return <div style={{ transform: `translateX(${x}px)` }} />;
  * }
  * ```
  */
 export function useSpring(
   target: number,
-  spring: SpringParams = { mass: 1, stiffness: 200, damping: 20 },
+  spring: SpringOptions = DEFAULT_SPRING,
   reducedMotionMode: 'instant' | 'fade' = 'instant',
   requestFrame?: MotionValueOptions['requestFrame'],
 ): number {
@@ -176,8 +177,8 @@ export interface MotionStyleOptions {
   template?: string;
   /** Initial value. Default: `target` (static until the first retarget). */
   from?: number;
-  /** Spring physics parameters. */
-  spring?: SpringParams;
+  /** Response in ms and bounce, or physical parameters. Use clamp: true for opacity. */
+  spring?: SpringOptions;
   /** Reduced-motion character mode. 'instant' (default) | 'fade'. */
   reducedMotionMode?: 'instant' | 'fade';
   /** Injectable requestAnimationFrame seam (deterministic testing). */
@@ -222,67 +223,32 @@ function _applyValue(el: unknown, value: number, property: string, template: str
  * ```
  */
 export function useMotionStyle(options: MotionStyleOptions): (el: HTMLElement | null) => void {
-  const { target, reducedMotionMode } = options;
-
-  // Latest options read by the (stable) helpers below — property/template/spring
-  // are always current without re-subscribing.
-  const optsRef = useRef(options);
-  optsRef.current = options;
-
-  // MotionValue owns the frame loop; the bound element lives in a ref.
-  const mvRef = useRef<MotionValue | null>(null);
+  const { target, reducedMotionMode, property = 'opacity', template = '{v}' } = options;
+  const mv = useMotionValue(options.from ?? target, options.spring, options.requestFrame);
   const elRef = useRef<HTMLElement | null>(null);
   const appliedPropertyRef = useRef<string | null>(null);
-
-  // Lazily (re)create the MotionValue. StrictMode runs effect setup→cleanup→setup
-  // WITHOUT re-rendering, so the cleanup that destroys+nulls the MV must be
-  // recoverable here — otherwise the second setup would deref a destroyed value.
-  // One live MV at a time (the previous is destroyed before this creates a new).
-  const ensureMv = useCallback((): MotionValue => {
-    if (mvRef.current === null) {
-      const o = optsRef.current;
-      mvRef.current = createBoundValue({
-        initial: o.from ?? o.target,
-        spring: o.spring ?? { mass: 1, stiffness: 200, damping: 20 },
-        requestFrame: o.requestFrame,
-      });
-    }
-    return mvRef.current;
-  }, []);
+  const projection = useRef({ mv, property, template });
+  useInsertionEffect(() => {
+    projection.current = { mv, property, template };
+  }, [mv, property, template]);
 
   // Delegation boundary: write the animated number into the bound element's style
   // using the CURRENT property/template. Re-reads elRef each frame so it survives
   // ref reassignment. NO setState → zero component renders.
   const write = useCallback((v: number): void => {
-    const o = optsRef.current;
     const el = elRef.current;
     if (el === null) return;
-    const property = o.property ?? 'opacity';
+    const { property, template } = projection.current;
     const previousProperty = appliedPropertyRef.current;
     if (previousProperty !== null && previousProperty !== property) {
       (el.style as unknown as Record<string, string>)[previousProperty] = '';
     }
-    _applyValue(el, v, property, o.template ?? '{v}');
+    _applyValue(el, v, property, template);
     appliedPropertyRef.current = property;
   }, []);
 
-  // First-frame stability: create eagerly on the initial render.
-  ensureMv();
-
-  // Subscribe before paint (layout effect: initial `from` write lands
-  // synchronously, no entrance flash). Refs attach during commit, before effects,
-  // so elRef.current is set. Cleanup unsubscribes + destroys + nulls; ensureMv
-  // above makes a StrictMode remount recreate cleanly.
-  useIsoLayoutEffect(() => {
-    const mv = ensureMv();
-    write(mv.value);
-    const unsub = mv.onChange(write);
-    return () => {
-      unsub();
-      mv.destroy();
-      mvRef.current = null;
-    };
-  }, [ensureMv, write]);
+  // onChange publishes the current pose synchronously before paint.
+  useIsoLayoutEffect(() => mv.onChange(write), [mv, write]);
 
   // Drive animation on target change (velocity preserved). reduced-motion snaps
   // via snapTo — NOT a bare DOM write: snapTo stops any live run and resyncs the
@@ -291,20 +257,17 @@ export function useMotionStyle(options: MotionStyleOptions): (el: HTMLElement | 
   // state. snapTo emits → subscription writes the DOM. Parity with lit/vue.
   useIsoLayoutEffect(() => {
     if (prefersReducedMotion()) {
-      ensureMv().snapTo(target);
+      mv.snapTo(target);
       void reducedMotionMode; // mode changes caller CSS, not binding behaviour
     } else {
-      ensureMv().setTarget(target);
+      mv.setTarget(target);
     }
-  }, [target, reducedMotionMode, ensureMv]);
+  }, [target, reducedMotionMode, mv]);
 
-  // Смена только CSS-проекции не эмитит MotionValue и не должна ждать нового
-  // кадра. Переписываем settled/live значение и снимаем прежнее свойство.
-  const property = options.property ?? 'opacity';
-  const template = options.template ?? '{v}';
+  // A projection-only change does not emit a frame, even at rest.
   useIsoLayoutEffect(() => {
-    write(ensureMv().value);
-  }, [property, template, ensureMv, write]);
+    write(projection.current.mv.value);
+  }, [property, template, write]);
 
   // Stable ref callback: records the element and, on attach, writes the CURRENT
   // value immediately. The write matters for late/conditional attach (e.g.
@@ -316,9 +279,9 @@ export function useMotionStyle(options: MotionStyleOptions): (el: HTMLElement | 
     (el: HTMLElement | null) => {
       if (el === null) appliedPropertyRef.current = null;
       elRef.current = el;
-      if (el !== null) write(ensureMv().value);
+      if (el !== null) write(projection.current.mv.value);
     },
-    [ensureMv, write],
+    [write],
   );
 }
 

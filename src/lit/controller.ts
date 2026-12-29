@@ -24,15 +24,14 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import type { MotionValue, MotionValueOptions, RequestFrameFn } from '../motion-value.js';
 import { createBoundValue } from '../internal/binding-value.js';
-import { type SpringParams } from '../spring.js';
 
 /** Injectable matchMedia seam — тот же контракт, что и DriverOptions['matchMedia']. */
 export type MatchMediaFn = (query: string) => MediaQueryList;
 
 /** Опции для MotionController. */
 export interface MotionControllerOptions {
-  /** Параметры пружины. По умолчанию: { mass: 1, stiffness: 200, damping: 20 }. */
-  readonly spring?: SpringParams;
+  /** response в мс и bounce либо физические параметры. Для opacity укажите clamp: true. */
+  readonly spring?: MotionValueOptions['spring'] & Pick<MotionValueOptions, 'clamp'>;
   /** Инъектируемый rAF-seam (детерминированные тесты). */
   readonly requestFrame?: RequestFrameFn;
   /**
@@ -44,7 +43,7 @@ export interface MotionControllerOptions {
   readonly matchMedia?: MatchMediaFn | undefined;
 }
 
-const DEFAULT_SPRING: SpringParams = { mass: 1, stiffness: 200, damping: 20 };
+const DEFAULT_SPRING = { mass: 1, stiffness: 200, damping: 20 };
 
 /**
  * Резолвит matchMedia seam: явный инжект побеждает; иначе — глобальный
@@ -82,7 +81,7 @@ function prefersReducedMotion(matchMedia: MatchMediaFn | undefined): boolean {
  * @example
  * ```ts
  * class MyElement extends LitElement {
- *   private motion = new MotionController(this, 0, { spring: { mass: 1, stiffness: 200, damping: 20 } });
+ *   private motion = new MotionController(this, 0, { spring: { response: 360, bounce: 0.3, clamp: true } });
  *   render() {
  *     return html`<div style="opacity: ${this.motion.value}"></div>`;
  *   }
@@ -101,12 +100,12 @@ export class MotionController implements ReactiveController {
     this._value = initial;
     this._matchMedia = resolveMatchMedia(options.matchMedia);
 
-    const mvOptions: MotionValueOptions = {
+    this._mv = createBoundValue({
       initial,
       spring: options.spring ?? DEFAULT_SPRING,
+      clamp: options.spring?.clamp,
       requestFrame: options.requestFrame,
-    };
-    this._mv = createBoundValue(mvOptions);
+    });
 
     host.addController(this);
   }

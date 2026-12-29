@@ -70,6 +70,26 @@ afterEach(() => {
 // ─── Suite A: Svelte store contract ──────────────────────────────────────
 
 describe('springStore — Svelte store contract', () => {
+  it('response в мс сохраняет отскок; физика ограничена по умолчанию, clamp меняет обе формы', () => {
+    const peak = (spring: Parameters<typeof springStore>[1]) => {
+      const clock = makeVirtualClock(10);
+      const store = springStore(0, spring, 'instant', clock.requestFrame);
+      const positions: number[] = [];
+      store.subscribe(value => positions.push(value));
+      store.set(100);
+      clock.drainAll();
+      store.destroy();
+      expect(positions.at(-1)).toBe(100);
+      return Math.max(...positions);
+    };
+    const response = { response: 360, bounce: 0.5 };
+    const physics = { mass: 1, stiffness: 200, damping: 10 };
+    expect(peak(response)).toBeGreaterThan(116);
+    expect(peak({ ...response, clamp: true })).toBe(100);
+    expect(peak(physics)).toBe(100);
+    expect(peak({ ...physics, clamp: false })).toBeGreaterThan(100);
+  });
+
   it('has subscribe, set, and destroy methods', () => {
     // B: API surface — shape matches expected SpringStore interface
     // Mutation proof: remove 'set' from returned object → property check fails

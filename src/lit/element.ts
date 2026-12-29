@@ -12,7 +12,7 @@
  * ```
  * ```ts
  * const el = document.createElement('lab-motion-spring') as LabMotionSpringElement;
- * el.spring = { mass: 1, stiffness: 300, damping: 30 }; // до вставки в DOM
+ * el.spring = { response: 360, bounce: 0.3, clamp: true }; // до вставки в DOM
  * el.target = 1;
  * document.body.appendChild(el);
  * ```
@@ -23,8 +23,7 @@
  */
 
 import { LitElement, html, css, type PropertyValues, type CSSResult, type TemplateResult } from 'lit';
-import { MotionController, type MatchMediaFn } from './controller.js';
-import { type SpringParams } from '../spring.js';
+import { MotionController, type MatchMediaFn, type MotionControllerOptions } from './controller.js';
 import { type RequestFrameFn } from '../motion-value.js';
 
 /** Тег custom element'а. */
@@ -44,8 +43,8 @@ import { renderTemplateValue } from '../internal/template.js';
  *   - `template` (string) — шаблон значения, `{v}` заменяется на число
  *     (по умолчанию '{v}'; пример: 'translateX({v}px)').
  *
- * JS-only свойства (не reflected-атрибуты, задаются до/после вставки в DOM):
- *   - `spring`       — параметры пружины (SpringParams).
+ * JS-only свойства (не reflected-атрибуты, задаются до вставки в DOM):
+ *   - `spring`       — response в мс и bounce либо физические параметры.
  *   - `requestFrame` — инъектируемый rAF-seam (детерминированные тесты).
  *   - `matchMedia`   — инъектируемый prefers-reduced-motion seam.
  */
@@ -70,7 +69,7 @@ export class LabMotionSpringElement extends LitElement {
    * единственный источник дефолта (не дублируем константу здесь, иначе два
    * значения могут разъехаться при тюнинге одного без другого).
    */
-  spring: SpringParams | undefined;
+  spring: MotionControllerOptions['spring'];
   /** JS-only: инъектируемый rAF-seam. */
   requestFrame: RequestFrameFn | undefined;
   /** JS-only: инъектируемый matchMedia-seam (SSR/тесты). */

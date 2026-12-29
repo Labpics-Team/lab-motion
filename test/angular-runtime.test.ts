@@ -45,6 +45,22 @@ function makeScope() {
 }
 
 describe('Angular-биндинг в реальном injection-context', () => {
+  it('injectSpring сохраняет отскок, injectMotionValue ограничивает его по запросу', () => {
+    const clock = makeClock();
+    const scope = makeScope();
+    const spring = { response: 360, bounce: 0.5 };
+    const [x, setX] = scope.run(() => injectSpring(0, spring, 'instant', clock.requestFrame));
+    const alpha = scope.run(() => injectMotionValue(0, { ...spring, clamp: true }, clock.requestFrame));
+    setX(100);
+    alpha.setTarget(1);
+    clock.drain(24); // 12 кадров на каждое значение.
+    expect(x()).toBeGreaterThan(116);
+    expect(alpha.value).toBe(1);
+    scope.destroy();
+    clock.drain(2);
+    expect(clock.pending()).toBe(0);
+  });
+
   it('injectSpring: signal анимируется к цели через клок', () => {
     const clock = makeClock();
     const scope = makeScope();

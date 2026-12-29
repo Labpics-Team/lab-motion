@@ -16,9 +16,9 @@
 import { assertInInjectionContext, DestroyRef, inject, signal, type Signal } from '@angular/core';
 import type { MotionValue, MotionValueOptions } from '../motion-value.js';
 import { createBoundValue } from '../internal/binding-value.js';
-import { type SpringParams } from '../spring.js';
 
-const DEFAULT_SPRING: SpringParams = { mass: 1, stiffness: 200, damping: 20 };
+type SpringOptions = MotionValueOptions['spring'] & Pick<MotionValueOptions, 'clamp'>;
+const DEFAULT_SPRING: SpringOptions = { mass: 1, stiffness: 200, damping: 20 };
 
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -31,11 +31,11 @@ function prefersReducedMotion(): boolean {
  */
 export function injectMotionValue(
   initial: number,
-  spring: SpringParams = DEFAULT_SPRING,
+  spring: SpringOptions = DEFAULT_SPRING,
   requestFrame?: MotionValueOptions['requestFrame'],
 ): MotionValue {
   assertInInjectionContext(injectMotionValue);
-  const mv = createBoundValue({ initial, spring, requestFrame });
+  const mv = createBoundValue({ initial, spring, clamp: spring.clamp, requestFrame });
   inject(DestroyRef).onDestroy(() => {
     mv.destroy();
   });
@@ -43,7 +43,7 @@ export function injectMotionValue(
 }
 
 /**
- * Readonly-сигнал, анимируемый пружиной к цели.
+ * Readonly-сигнал, анимируемый пружиной к цели. response в мс, для opacity укажите clamp: true.
  *
  * @returns [value, setTarget] — сигнал значения (читается вызовом) и
  *   установка цели (mid-flight подхватывает скорость).
@@ -52,13 +52,13 @@ export function injectMotionValue(
  * ```ts
  * @Component({ template: `<div [style.transform]="'translateX(' + x() + 'px)'"></div>` })
  * class Box {
- *   readonly [x, setX] = ... // поле-инициализатор: injectSpring(0)
+ *   readonly x = injectSpring(0, { response: 360, bounce: 0.3 })[0];
  * }
  * ```
  */
 export function injectSpring(
   initial: number,
-  spring: SpringParams = DEFAULT_SPRING,
+  spring: SpringOptions = DEFAULT_SPRING,
   reducedMotionMode: 'instant' | 'fade' = 'instant',
   requestFrame?: MotionValueOptions['requestFrame'],
 ): [Signal<number>, (target: number) => void] {

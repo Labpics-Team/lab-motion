@@ -30,7 +30,9 @@ import * as Vue from 'vue';
 import type { MotionValue, MotionValueOptions, RequestFrameFn } from '../motion-value.js';
 import { createBoundValue } from '../internal/binding-value.js';
 import { renderTemplateValue } from '../internal/template.js';
-import { type SpringParams } from '../spring.js';
+
+type SpringOptions = MotionValueOptions['spring'] & Pick<MotionValueOptions, 'clamp'>;
+const DEFAULT_SPRING: SpringOptions = { mass: 1, stiffness: 200, damping: 20 };
 
 // ─── Reduced-motion detection ─────────────────────────────────────────────
 
@@ -46,7 +48,7 @@ function prefersReducedMotion(): boolean {
  * Вне scope владелец вызывает destroy() явно.
  *
  * @param initial - Initial numeric value. Must be finite.
- * @param spring  - Spring physics parameters.
+ * @param spring - Response in ms and bounce, or physical parameters. Use clamp: true for opacity.
  * @param requestFrame - Injectable rAF seam for deterministic testing.
  *
  * @example
@@ -57,19 +59,60 @@ function prefersReducedMotion(): boolean {
  */
 export function useMotionValue(
   initial: number,
-  spring: SpringParams = { mass: 1, stiffness: 200, damping: 20 },
+  spring: SpringOptions = DEFAULT_SPRING,
   requestFrame?: MotionValueOptions['requestFrame'],
 ): MotionValue {
-  const mv = createBoundValue({ initial, spring, requestFrame });
-
-  // Effect scope может закончиться раньше компонента. Vue 3.0/3.1 ещё не
-  // экспортирует scope API: для этих поддерживаемых версий остаётся unmount.
-  const registerCleanup = Vue.getCurrentScope?.()
-    ? Vue.onScopeDispose
-    : getCurrentInstance() ? onUnmounted : undefined;
-  registerCleanup?.(() => mv.destroy());
-
+  const mv = createBoundValue({ initial, spring, clamp: spring.clamp, requestFrame });
+  onDispose(() => mv.destroy());
   return mv;
+}
+
+function onDispose(cleanup: () => void): void {
+  // Vue 3.0/3.1 have no effect scopes. Outside a scope the caller owns cleanup.
+  if (Vue.getCurrentScope?.()) Vue.onScopeDispose(cleanup);
+  else if (getCurrentInstance()) onUnmounted(cleanup);
+}
+
+function springInputs(spring: SpringOptions) {
+  return [spring.response, spring.bounce, spring.clamp, spring.mass, spring.stiffness, spring.damping];
+}
+
+function drive(mv: MotionValue, target: number): void {
+  if (prefersReducedMotion()) mv.snapTo(target);
+  else mv.setTarget(target);
+}
+
+// Both reactive sources and directives may pass the same object with changed fields,
+// or a fresh literal on every render. Only a change to the settings replaces the spring.
+function bindSpring(initial: number, spring: SpringOptions, clock: RequestFrameFn | undefined, write: (v: number) => void) {
+  let inputs = springInputs(spring);
+  let mv = createBoundValue({ initial, spring, clamp: spring.clamp, requestFrame: clock });
+  mv.onChange(write);
+  return {
+    get value() { return mv.value; },
+    destroy() { mv.destroy(); },
+    update(target: number, next: SpringOptions, requestFrame = clock, settings = springInputs(next)) {
+      if (requestFrame === clock && inputs.every((v, i) => v === settings[i])) {
+        drive(mv, target);
+        return;
+      }
+      const replacement = createBoundValue({
+        initial: mv.value, initialVelocity: mv.velocity, spring: next, clamp: next.clamp, requestFrame,
+      });
+      // Validate the new target before publishing or interrupting the previous run.
+      try {
+        drive(replacement, target);
+        replacement.onChange(write);
+      } catch (error) {
+        replacement.destroy();
+        throw error;
+      }
+      mv.destroy();
+      mv = replacement;
+      inputs = settings;
+      clock = requestFrame;
+    },
+  };
 }
 
 // ─── useSpring ────────────────────────────────────────────────────────────
@@ -87,7 +130,7 @@ export function useMotionValue(
  *   In both cases the element still reaches the target — only the style changes.
  *
  * @param target - A Vue ref or getter returning the target numeric value.
- * @param spring - Spring physics parameters.
+ * @param spring - Response in ms and bounce, or physical parameters. Reactive changes preserve velocity.
  * @param reducedMotionMode - 'instant' | 'fade'. Default: 'instant'.
  * @param requestFrame - Injectable rAF seam for deterministic testing.
  * @returns A readonly Vue ref with the current animated value.
@@ -99,7 +142,7 @@ export function useMotionValue(
  * import { useSpring } from '@labpics/motion/vue';
  *
  * const open = ref(false);
- * const x = useSpring(() => open.value ? 100 : 0, { mass: 1, stiffness: 300, damping: 30 });
+ * const x = useSpring(() => open.value ? 100 : 0, { response: 360, bounce: 0.3 });
  * </script>
  *
  * <template>
@@ -109,35 +152,19 @@ export function useMotionValue(
  */
 export function useSpring(
   target: Ref<number> | (() => number),
-  spring: SpringParams = { mass: 1, stiffness: 200, damping: 20 },
+  spring: SpringOptions = DEFAULT_SPRING,
   reducedMotionMode: 'instant' | 'fade' = 'instant',
   requestFrame?: MotionValueOptions['requestFrame'],
 ): Readonly<Ref<number>> {
-  const initial = typeof target === 'function' ? target() : target.value;
-  const mv = useMotionValue(initial, spring, requestFrame);
-
-  // Reactive ref that tracks the animated value.
-  const value = ref<number>(initial);
-
-  // Subscribe to MotionValue changes.
-  mv.onChange((v) => {
-    value.value = v;
-  });
-
-  // Watch target changes and drive animation.
-  const targetGetter = typeof target === 'function' ? target : () => target.value;
-
-  watch(targetGetter, (newTarget) => {
-    if (prefersReducedMotion()) {
-      // onChange доставит снап в ref, а ядро одним переходом
-      // валидирует target и инвалидирует кадр прежнего полёта.
-      mv.snapTo(newTarget);
-      void reducedMotionMode; // режим меняет CSS потребителя, а не числовой путь
-    } else {
-      mv.setTarget(newTarget);
-    }
-  });
-
+  const getTarget = typeof target === 'function' ? target : () => target.value;
+  const value = ref(getTarget());
+  const binding = bindSpring(value.value, spring, requestFrame, v => { value.value = v; });
+  onDispose(binding.destroy);
+  watch(
+    () => ({ target: getTarget(), settings: springInputs(spring) }),
+    next => binding.update(next.target, spring, requestFrame, next.settings),
+  );
+  void reducedMotionMode; // Both modes snap the number. The caller supplies the CSS fade.
   return value;
 }
 
@@ -172,10 +199,10 @@ export interface MotionDirectiveValue {
    * Example: 'translateX({v}px)', 'scale({v})', 'rgba(0,0,0,{v})'.
    */
   template?: string;
-  /** Initial value for the animation. Defaults to the element's current computed style. */
+  /** Initial value for the animation. Defaults to the target. */
   from?: number;
-  /** Spring physics parameters. */
-  spring?: SpringParams;
+  /** Response in ms and bounce, or physical parameters. Use clamp: true for opacity. */
+  spring?: SpringOptions;
   /**
    * Reduced-motion character mode.
    * 'instant': snap immediately (default).
@@ -191,11 +218,8 @@ export interface MotionDirectiveValue {
 
 /** Internal per-element state stored in the WeakMap. */
 interface DirectiveState {
-  mv: MotionValue;
-  unsub: () => void;
-  property: string;
-  template: string;
-  reducedMotionMode: 'instant' | 'fade';
+  binding: ReturnType<typeof bindSpring>;
+  presentation: { property: string; template: string };
 }
 
 /**
@@ -254,105 +278,47 @@ function _applyValue(
  * ```
  */
 export const vMotion: ObjectDirective<Element, MotionDirectiveValue> = {
-  mounted(el: Element, binding: { value: MotionDirectiveValue }) {
-    const opts: MotionDirectiveValue = binding.value;
-    const property = opts.property ?? 'opacity';
-    const template = opts.template ?? '{v}';
-    const reducedMotionMode = opts.reducedMotionMode ?? 'instant';
-    const springParams: SpringParams = opts.spring ?? { mass: 1, stiffness: 200, damping: 20 };
-
-    // Resolve initial value: explicit `from`, else current computed style, else target.
-    let initial: number;
-    if (opts.from !== undefined && Number.isFinite(opts.from)) {
-      initial = opts.from;
-    } else {
-      initial = opts.target; // Start at target if no `from` provided (no-op until first retarget)
-    }
-
-    const mv = createBoundValue({
-      initial,
-      spring: springParams,
-      requestFrame: opts.requestFrame,
+  mounted(el: Element, { value: opts }) {
+    const presentation = { property: opts.property ?? 'opacity', template: opts.template ?? '{v}' };
+    const initial = opts.from !== undefined && Number.isFinite(opts.from) ? opts.from : opts.target;
+    const spring = opts.spring ?? DEFAULT_SPRING;
+    const binding = bindSpring(initial, spring, opts.requestFrame, v => {
+      _applyValue(el, v, presentation.property, presentation.template);
     });
-
-    // Изменяемое состояние — SSOT для property/template после updated();
-    // иначе snapTo писал бы через устаревшее замыкание момента mounted.
-    const state: DirectiveState = {
-      mv,
-      unsub: () => {},
-      property,
-      template,
-      reducedMotionMode,
-    };
-    _directiveState.set(el, state);
+    _directiveState.set(el, { binding, presentation });
     try {
-      state.unsub = mv.onChange((v) => {
-        _applyValue(el, v, state.property, state.template);
-      });
-
-      // Старт к исходной цели.
-      if (prefersReducedMotion()) {
-        // Единый путь через MotionValue сохраняет DOM и доменное
-        // состояние синхронными и не дублирует finite-политику.
-        mv.snapTo(opts.target);
-      } else {
-        mv.setTarget(opts.target);
-      }
+      binding.update(opts.target, spring);
     } catch (error) {
-      // Vue не обязан вызвать unmounted после ошибки mounted,
-      // поэтому неудачная инициализация убирает ресурс сама.
-      state.unsub();
-      mv.destroy();
+      // Vue need not run unmounted after a failed mount.
+      binding.destroy();
       _directiveState.delete(el);
       throw error;
     }
   },
 
-  updated(el: Element, binding: { value: MotionDirectiveValue }) {
+  updated(el: Element, { value: opts }) {
     const state = _directiveState.get(el);
-    if (!state) return; // unmounted or SSR — no-op
-
-    const newTarget = binding.value.target;
-    // Update property/template if they changed in the new binding value.
-    const property = binding.value.property ?? 'opacity';
-    const template = binding.value.template ?? '{v}';
-    const presentationChanged = property !== state.property || template !== state.template;
-    const previousProperty = state.property;
-    const previousTemplate = state.template;
-    const previousReducedMotionMode = state.reducedMotionMode;
-    state.property = property;
-    state.template = template;
-    state.reducedMotionMode = binding.value.reducedMotionMode ?? 'instant';
-
+    if (!state) return;
+    const { binding, presentation } = state;
+    const { property: previousProperty, template: previousTemplate } = presentation;
+    const { property = 'opacity', template = '{v}' } = opts;
+    presentation.property = property;
+    presentation.template = template;
     try {
-      if (prefersReducedMotion()) {
-        // Подписка пишет актуальные property/template, а snapTo
-        // инвалидирует кадр, уже поставленный предыдущим full-motion полётом.
-        state.mv.snapTo(newTarget);
-      } else {
-        state.mv.setTarget(newTarget);
-      }
+      binding.update(opts.target, opts.spring ?? DEFAULT_SPRING, opts.requestFrame);
     } catch (error) {
-      // Невалидная цель не меняе канал записи: queued-кадры
-      // прежнего полёта продолжат писать в прежнее presentation.
-      state.property = previousProperty;
-      state.template = previousTemplate;
-      state.reducedMotionMode = previousReducedMotionMode;
+      // Queued frames still belong to the previous presentation on rejected updates.
+      presentation.property = previousProperty;
+      presentation.template = previousTemplate;
       throw error;
     }
-
-    // property/template меняют представление, даже если числовая цель
-    // идемпотентна и MotionValue законно не эмитит новое значение.
-    if (presentationChanged) {
-      _applyValue(el, state.mv.value, property, template, previousProperty);
+    if (property !== previousProperty || template !== previousTemplate) {
+      _applyValue(el, binding.value, property, template, previousProperty);
     }
   },
 
   unmounted(el: Element) {
-    const state = _directiveState.get(el);
-    if (!state) return;
-    state.unsub();
-    state.mv.destroy();
+    _directiveState.get(el)?.binding.destroy();
     _directiveState.delete(el);
   },
 };

@@ -17,9 +17,10 @@
  *   target; only the interpolation style changes.
  */
 
-import type { MotionValue, MotionValueOptions } from '../motion-value.js';
+import type { MotionValueOptions } from '../motion-value.js';
 import { createBoundValue } from '../internal/binding-value.js';
-import { type SpringParams } from '../spring.js';
+
+type SpringOptions = MotionValueOptions['spring'] & Pick<MotionValueOptions, 'clamp'>;
 
 // ─── Reduced-motion detection ─────────────────────────────────────────────
 
@@ -69,7 +70,7 @@ export interface SpringStore {
  * using spring physics with smooth velocity pickup on re-target.
  *
  * @param initial - Initial numeric value. Must be finite.
- * @param spring  - Spring physics parameters.
+ * @param spring - Response in ms and bounce, or physical parameters. Use clamp: true for opacity.
  * @param reducedMotionMode - 'instant' | 'fade'. Default: 'instant'.
  *   Controls CHARACTER of animation when prefers-reduced-motion is active.
  * @param requestFrame - Injectable rAF seam for deterministic testing.
@@ -80,7 +81,7 @@ export interface SpringStore {
  *   import { springStore } from '@labpics/motion/svelte';
  *   import { onDestroy } from 'svelte';
  *
- *   const x = springStore(0, { mass: 1, stiffness: 200, damping: 20 });
+ *   const x = springStore(0, { response: 360, bounce: 0.3 });
  *   onDestroy(() => x.destroy());
  * </script>
  *
@@ -90,11 +91,11 @@ export interface SpringStore {
  */
 export function springStore(
   initial: number,
-  spring: SpringParams = { mass: 1, stiffness: 200, damping: 20 },
+  spring: SpringOptions = { mass: 1, stiffness: 200, damping: 20 },
   reducedMotionMode: 'instant' | 'fade' = 'instant',
   requestFrame?: MotionValueOptions['requestFrame'],
 ): SpringStore {
-  const mv = createBoundValue({ initial, spring, requestFrame });
+  const mv = createBoundValue({ initial, spring, clamp: spring.clamp, requestFrame });
 
   // Callback владеет одной активной регистрацией и общей функцией её отзыва.
   const subscribers = new Map<(value: number) => void, () => void>();

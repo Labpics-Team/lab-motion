@@ -33,9 +33,9 @@ import {
 } from '@builder.io/qwik';
 import type { MotionValue, MotionValueOptions } from '../motion-value.js';
 import { createBoundValue } from '../internal/binding-value.js';
-import { type SpringParams } from '../spring.js';
 
-const DEFAULT_SPRING: SpringParams = { mass: 1, stiffness: 200, damping: 20 };
+type SpringOptions = MotionValueOptions['spring'] & Pick<MotionValueOptions, 'clamp'>;
+const DEFAULT_SPRING: SpringOptions = { mass: 1, stiffness: 200, damping: 20 };
 
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -51,18 +51,18 @@ export interface QwikSpring {
 }
 
 /**
- * Числовое значение, анимируемое пружиной к `target.value`.
+ * Числовое значение, анимируемое пружиной к `target.value`. response в мс, для opacity укажите clamp: true.
  *
  * @example
  * ```tsx
- * const x = useSpring(0, { mass: 1, stiffness: 300, damping: 30 });
+ * const x = useSpring(0, { response: 360, bounce: 0.3 });
  * <div style={{ transform: `translateX(${x.value.value}px)` }}
  *      onClick$={() => { x.target.value = 100; }} />
  * ```
  */
 export function useSpring(
   initial: number,
-  spring: SpringParams = DEFAULT_SPRING,
+  spring: SpringOptions = DEFAULT_SPRING,
   reducedMotionMode: 'instant' | 'fade' = 'instant',
   requestFrame?: MotionValueOptions['requestFrame'],
 ): QwikSpring {
@@ -81,6 +81,7 @@ export function useSpring(
       const mv = createBoundValue({
         initial: value.value,
         spring,
+        clamp: spring.clamp,
         requestFrame,
       });
       mv.onChange((v) => {

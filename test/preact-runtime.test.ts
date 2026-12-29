@@ -48,6 +48,33 @@ afterEach(() => {
 });
 
 describe('preact-биндинг в реальном Preact-рантайме', () => {
+  it('useSpring обновляет response и clamp, не перезапуская пружину при одинаковых числах', () => {
+    const clock = makeClock();
+    let update!: (phase: number) => void;
+    function Box() {
+      const [phase, setPhase] = useState(0);
+      update = setPhase;
+      const x = useSpring(phase === 1 ? 100 : 0, {
+        response: phase === 0 ? 900 : 360, bounce: 0.5, clamp: phase === 2,
+      }, 'instant', clock.requestFrame);
+      return h('div', {}, x);
+    }
+    const el = mount(h(Box, {}));
+    act(() => update(1));
+    act(() => clock.drain(4));
+    expect(clock.pending()).toBe(1);
+    expect(Number(el.textContent)).toBeLessThan(100);
+    act(() => clock.drain(8));
+    expect(Number(el.textContent)).toBeGreaterThan(116);
+    act(() => clock.drain());
+    act(() => update(2));
+    act(() => clock.drain(12));
+    expect(Number(el.textContent)).toBe(0);
+    act(() => render(null, el));
+    clock.drain(1);
+    expect(clock.pending()).toBe(0);
+  });
+
   it('useSpring: живой ре-рендер обновляет DOM при setTarget через клок', () => {
     const clock = makeClock();
     let setTarget!: (n: number) => void;
