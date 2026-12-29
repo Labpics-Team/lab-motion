@@ -71,7 +71,7 @@ const EXACT_FIELDS = Object.freeze({
     lit: '>=3.0.0',
     preact: '>=10.3.1',
     react: '>=18.0.0',
-    'solid-js': '>=1.8.0',
+    'solid-js': '>=1.8.0 <2',
     svelte: '>=4.0.0',
     vue: '>=3.0.0',
   },

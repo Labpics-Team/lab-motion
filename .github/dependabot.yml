@@ -11,6 +11,9 @@ updates:
     # This alias verifies the supported TypeScript 5 compatibility floor.
     ignore:
       - dependency-name: typescript5
+      # Solid 2 drops onMount and changes update timing. Migrate the binding and examples together.
+      - dependency-name: solid-js
+        update-types: [version-update:semver-major]
       # Playwright patches keep the browser revisions; new browser lines need a paired image.
       - dependency-name: '@playwright/test'
         update-types:
