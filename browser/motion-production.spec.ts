@@ -94,6 +94,44 @@ test('перехват одной оси сохраняет другую; ста
   expect(result.cancelledOpacity).toBe(true); expect(result.remaining).toBe(0);
 });
 
+test('одна настройка движения для всех карточек, включая смену режима в открытой вкладке', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const media = await page.evaluateHandle(() => {
+    const query = window.matchMedia.bind(window);
+    const current = query('(prefers-reduced-motion: reduce)');
+    let count = 0;
+    window.matchMedia = input => {
+      if (input.includes('prefers-reduced-motion')) count++;
+      return query(input);
+    };
+    return {
+      count: () => count,
+      until: (reduce: boolean) => current.matches === reduce ? Promise.resolve() :
+        new Promise<void>(resolve => current.addEventListener('change', () => resolve(), { once: true })),
+    };
+  });
+  for (const mode of ['no-preference', 'reduce', 'no-preference'] as const) {
+    const ready = await media.evaluateHandle((m, reduce) => ({ applied: m.until(reduce) }), mode === 'reduce');
+    await page.emulateMedia({ reducedMotion: mode });
+    await ready.evaluate(r => r.applied);
+    await ready.dispose();
+    const status = await page.evaluate(async () => {
+      const { animate } = await import('/browser/.artifacts/motion-root.js');
+      return Array.from({ length: 4 }, () => {
+        const el = document.body.appendChild(document.createElement('div'));
+        const run = animate(el, { x: 42 }, { duration: 600 });
+        const state = run.state;
+        run.finish();
+        el.remove();
+        return state;
+      });
+    });
+    expect(status).toEqual(Array(4).fill(mode === 'reduce' ? 'finished' : 'running'));
+  }
+  expect(await media.evaluate(m => m.count())).toBe(1);
+  await media.dispose();
+});
+
 for (const reduce of [false, true]) test(`компонент: список, события, значения и очистка (reduce=${reduce})`, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: reduce ? 'reduce' : 'no-preference' });
   const result = await page.evaluate(async reduce => {

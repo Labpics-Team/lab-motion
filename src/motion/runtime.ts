@@ -25,10 +25,12 @@ function supports(easing: string): boolean {
   cachedSupport = [host, check, easing, result];
   return result;
 }
+// Объект живой: matches обновляется и после смены настройки в открытой вкладке.
+let preference: MediaQueryList | undefined;
 const defaultHost: RuntimeHost = {
   frame,
   now: () => globalThis.performance?.now() ?? Date.now(),
-  reduced: () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  reduced: () => !!(preference ??= globalThis.matchMedia?.('(prefers-reduced-motion: reduce)'))?.matches,
   styles: element => typeof getComputedStyle === 'function' && 'ownerDocument' in element ? getComputedStyle(element) : (element as HTMLElement).style,
   supports,
 };
@@ -322,7 +324,7 @@ class Surface {
     const track = this._tracks[0]!;
     return format(this._key, coordinates(track, at), track._unit);
   }
-  _render(retarget?: boolean): void {
+  _render(retarget?: boolean, intermediate?: boolean): void {
     if (!this._tracks.length) return;
     this._lock(true);
     const effect = this._native;
@@ -333,11 +335,11 @@ class Surface {
     }
     try {
       const style = (this._element as HTMLElement).style;
-      const text = this._text();
-      style.setProperty(this._key, text);
+      style.setProperty(this._key, this._text());
       if (this._nextTransforms) {
-        // Compare the accepted inline spelling, not a decomposed matrix that loses full turns.
-        this._written = style.transform ?? text;
+        // Между кадрами у нас есть точная поза. Чтение CSS сериализует её заново;
+        // сравнивать с внешней записью нужно только после остановки или передачи.
+        if (!intermediate) this._written = this._inline();
         // Смена буферов утверждает только реально записанную позу.
         const previous = this._transforms;
         this._transforms = this._nextTransforms;
@@ -423,15 +425,24 @@ class Surface {
           _template: this._native.effect as KeyframeEffect };
       }
       const effect = this._native;
-      if (!this._transforms) this._written = this._inline();
+      this._written = this._inline();
       this._watch();
       // Новый effect ещё не передан потребителю; сначала скорость, затем точная поза.
       if (first._rate !== 1) effect.playbackRate = first._rate;
+      if (first._elapsed) effect.currentTime = first._elapsed;
       const start = effect.timeline?.currentTime;
-      // Не возобновляем чужую паузу. У Firefox время документа округлено,
-      // поэтому точную локальную позу устанавливаем после привязки к шкале.
-      if (typeof start === 'number' && effect.playState !== 'paused') effect.startTime = start - first._elapsed / first._rate;
-      if (first._elapsed || typeof start === 'number') effect.currentTime = first._elapsed;
+      // До первого кадра пользователь может синхронно вызвать pause/seek.
+      // В Firefox пауза уже запущенного эффекта рисует время между кадрами.
+      if (typeof start === 'number') queueMicrotask(() => {
+        if (effect !== this._native) return;
+        try {
+          if (effect.pending && effect.playState === 'running' && effect.playbackRate > 0) {
+            const time = Number(effect.currentTime);
+            effect.startTime = start - time / effect.playbackRate;
+            effect.currentTime = time;
+          }
+        } catch (error) { this._fail(error); }
+      });
       this._lock(false);
       this._engine._idle(this);
     } catch (error) { this._lock(false); this._fail(error); throw error; }
@@ -512,7 +523,7 @@ class Surface {
     try {
       // The JS pose used for a takeover is the pose actually written below.
       now = this._sync(now);
-      this._render();
+      this._render(false, this._tracks.every(track => !this._ended(track)));
       for (const track of this._tracks) if (moving(track) && this._ended(track)) this._end(track, true);
       if (!this._promoteAfterPaint && !this._tracks.some(moving)) this._engine._idle(this);
     } catch (error) { this._fail(error); return now; }
