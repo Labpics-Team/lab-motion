@@ -26,7 +26,7 @@
  * Дерево: ближайший проецирующий предок ищется composed-подъёмом
  * assignedSlot → parentElement → getRootNode().host (границы ОТКРЫТЫХ shadow
  * root прозрачны; closed — невидимы, документировано). Подъём тотален к
- * враждебным parent-циклам: Set посещённых + пер-play мемо (амортизация O(N+D)
+ * враждебным parent-циклам: пер-play мемо (амортизация O(N+D)
  * вместо O(N·D)); цикл → узел честно считается корнем, НИКОГДА не бросаем.
  *
  * Риски (спека §10): getComputedStyle 8×N — синхронный style recalc (смягчение:
@@ -88,12 +88,27 @@ export interface DomProjectionControls {
 
 // ─── Швы по умолчанию (DOM резолвится в момент вызова) ───────────────────────
 
-function defaultGetScroll(): { x: number; y: number } {
-  const g = globalThis as { scrollX?: number; scrollY?: number };
-  return { x: g.scrollX as number, y: g.scrollY as number };
+function measureBatch(getScroll: DomProjectionOptions['getScroll']) {
+  let x = 0;
+  let y = 0;
+  try {
+    const scroll = getScroll ? getScroll() : { x: globalThis.scrollX, y: globalThis.scrollY };
+    if (Number.isFinite(scroll.x)) x = scroll.x;
+    if (Number.isFinite(scroll.y)) y = scroll.y;
+  } catch {
+    x = y = 0;
+  }
+  return (el: DomProjectionElement): FlipRect | undefined => {
+    try {
+      const rect = el.getBoundingClientRect();
+      return { x: rect.x + x, y: rect.y + y, width: rect.width, height: rect.height };
+    } catch {
+      return undefined; // Узел исчез между capture и play.
+    }
+  };
 }
 
-type ComputedStyleFn = (el: DomProjectionElement) => { getPropertyValue(n: string): string };
+type ComputedStyleFn = NonNullable<DomProjectionOptions['getComputedStyle']> | typeof getComputedStyle;
 
 // ─── Парсинг радиусов (спека §3.5: computed longhand'ы, % → px на замере) ────
 
@@ -106,15 +121,11 @@ const RADIUS_LONGHANDS = [
 
 /** 'Xpx' | 'X%' → px против базы (% — семантика CSS: x-полуось от width, y — от height). */
 function parseRadiusToken(token: string, base: number): number | null {
-  if (token.endsWith('px')) {
-    const n = Number(token.slice(0, -2));
-    return Number.isFinite(n) ? n : null;
-  }
-  if (token.endsWith('%')) {
-    const n = Number(token.slice(0, -1));
-    return Number.isFinite(n) ? (n * base) / 100 : null;
-  }
-  return null; // calc()/var()/иные юниты → честная тихая деградация (радиусы undefined)
+  const percent = token.endsWith('%');
+  if (!percent && !token.endsWith('px')) return null;
+  const n = Number(token.slice(0, percent ? -1 : -2));
+  if (!Number.isFinite(n)) return null;
+  return percent ? (n * base) / 100 : n;
 }
 
 function readRadii(
@@ -124,7 +135,7 @@ function readRadii(
   getCS: ComputedStyleFn,
 ): BoxRadii | undefined {
   try {
-    const cs = getCS(el);
+    const cs = getCS(el as HTMLElement);
     // Шорт-чек: border-radius пуст/'0px' → узел без радиусов (ноль работы в полёте).
     const shorthand = cs.getPropertyValue('border-radius');
     if (shorthand === '' || shorthand === '0px') return undefined;
@@ -150,7 +161,6 @@ function readRadii(
 type SavedInline = readonly [string, string, string];
 
 interface CapturedEntry {
-  readonly el: DomProjectionElement;
   readonly id: string;
   readonly first: FlipRect;
   readonly radiiFirst: BoxRadii | undefined;
@@ -161,9 +171,7 @@ interface FlightEntry {
   readonly el: DomProjectionElement;
   readonly saved: SavedInline;
   readonly radiiFirst: BoxRadii | undefined;
-  readonly radiiLast: BoxRadii | undefined;
-  /** Degenerate-узел: transform восстановлен ОДИН раз на полёт, не каждый кадр. */
-  degenerateRestored: boolean;
+  degenerateRestored?: boolean;
 }
 
 function restoreProp(
@@ -183,50 +191,63 @@ function safeInline(el: DomProjectionElement, name: string): string {
   }
 }
 
-/** Потолок composed-подъёма — второй эшелон за Set посещённых (циклы ловит Set;
- *  потолок глушит враждебные getter'ы, плодящие свежие «родители» бесконечно). */
+// Потолок нужен для getter'ов, порождающих бесконечно новых родителей.
 const MAX_ANCESTOR_HOPS = 4096;
 
 function composedParent(el: DomProjectionElement): DomProjectionElement | null {
-  const slot = el.assignedSlot;
-  if (slot !== null && slot !== undefined && slot !== el) return slot;
-  const parent = el.parentElement;
-  if (parent !== null && parent !== undefined) return parent;
-  if (typeof el.getRootNode === 'function') {
-    try {
-      const host = (el.getRootNode() as { readonly host?: DomProjectionElement | null } | null)?.host;
-      if (host !== null && host !== undefined && host !== el) return host;
-    } catch {
-      return null;
+  try {
+    const slot = el.assignedSlot;
+    if (slot && slot !== el) return slot;
+    const parent = el.parentElement;
+    if (parent) return parent;
+    const root = el.getRootNode?.() as { host?: DomProjectionElement } | null | undefined;
+    const host = root?.host;
+    return host === el ? null : host ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Один подъём на весь общий путь. Временная метка false отличает цикл
+// от уже обработанного корня (null). Пропавшие при замере узлы прозрачны.
+type MeasuredNode = ProjectionPlayNode & { parent?: string | null };
+function linkParents(measured: Map<DomProjectionElement, MeasuredNode>): void {
+  const memo = new Map<DomProjectionElement, string | null | false>();
+  const path: DomProjectionElement[] = [];
+  for (const el of measured.keys()) {
+    if (memo.has(el)) continue;
+    let cursor: DomProjectionElement | null = el;
+    while (cursor && !memo.has(cursor) && path.length <= MAX_ANCESTOR_HOPS) {
+      memo.set(cursor, false);
+      path.push(cursor);
+      cursor = composedParent(cursor);
+    }
+    const known = cursor && memo.get(cursor);
+    let parent = cursor && known !== false ? measured.get(cursor)?.id ?? known ?? null : null;
+    while (path.length) {
+      const item = path.pop()!;
+      memo.set(item, parent);
+      const node = measured.get(item);
+      if (node) {
+        node.parent = parent;
+        if (known !== false) parent = node.id;
+      }
     }
   }
-  return null;
 }
 
 /** Создать DOM-контроллер проекции: capture → (мутация потребителя) → play. */
 export function createDomProjection(options?: DomProjectionOptions): DomProjectionControls {
   const radius = options?.radius !== false;
-  const getScroll = options?.getScroll ?? defaultGetScroll;
-  // rAF резолвится в момент вызова фабрики (SSR-safe импорт); нет rAF в среде →
-  // undefined → драйвер завершает полёт синхронно (канон flip :251-256).
-  const requestFrame =
-    options?.requestFrame ??
-    (typeof (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame ===
-    'function'
-      ? (cb: (ts?: number) => void): number =>
-          (
-            globalThis as unknown as {
-              requestAnimationFrame: (cb: (ts?: number) => void) => number;
-            }
-          ).requestAnimationFrame(cb)
-      : undefined);
+  const getScroll = options?.getScroll;
+  const requestFrame = options?.requestFrame ?? (typeof globalThis.requestAnimationFrame === 'function'
+    ? (cb: (ts?: number) => void) => globalThis.requestAnimationFrame(cb)
+    : undefined);
 
-  const resolveComputedStyle = (): ComputedStyleFn | undefined => {
-    if (options?.getComputedStyle !== undefined) return options.getComputedStyle;
-    const g = globalThis as { getComputedStyle?: unknown };
-    if (typeof g.getComputedStyle !== 'function') return undefined;
-    const fn = g.getComputedStyle as (el: unknown) => { getPropertyValue(n: string): string };
-    return (el) => fn(el);
+  const radiiOf = (el: DomProjectionElement, rect: FlipRect): BoxRadii | undefined => {
+    if (!radius) return undefined;
+    const getCS = options?.getComputedStyle ?? globalThis.getComputedStyle;
+    return typeof getCS === 'function' ? readRadii(el, rect.width, rect.height, getCS) : undefined;
   };
 
   /** Стабильные id элементов (переживают повторные capture — ключ continuity драйвера). */
@@ -300,57 +321,24 @@ export function createDomProjection(options?: DomProjectionOptions): DomProjecti
 
   return {
     capture(elements: readonly DomProjectionElement[]): void {
-      const scroll = getScrollSafe(getScroll);
-      const getCS = radius ? resolveComputedStyle() : undefined;
+      const measure = measureBatch(getScroll);
       const map = new Map<DomProjectionElement, CapturedEntry>();
-
       for (const el of elements) {
-        if (el === null || el === undefined || typeof el.getBoundingClientRect !== 'function') {
-          continue; // враждебный вход — тихая деградация, не бросок
-        }
+        if (map.has(el) || typeof el?.getBoundingClientRect !== 'function') continue;
         const id = idOf(el);
-        const flightEntry = controls.playing ? flightEls?.get(id) : undefined;
-
-        let first: FlipRect | undefined;
-        let radiiFirst: BoxRadii | undefined;
-        let saved: SavedInline;
-
-        if (flightEntry !== undefined) {
-          // §4.2: узел активного полёта — аналитический V(p̂), DOM под нашим
-          // transform НЕ меряется; прежние инлайны — из состояния полёта.
-          // radiiFirst — инертный маркер канала: если полёт доживёт до play(),
-          // драйвер сам ребейзит radii.first на СВОЁ p̂ (first: undefined ниже).
-          first = controls.boxAt(id);
-          radiiFirst =
-            flightEntry.radiiFirst !== undefined && flightEntry.radiiLast !== undefined
-              ? flightEntry.radiiFirst
-              : undefined;
-          saved = flightEntry.saved;
-        } else {
-          saved = [
+        const active = controls.playing ? flightEls?.get(id) : undefined;
+        const first = active ? controls.boxAt(id) : measure(el);
+        if (!first) continue;
+        map.set(el, {
+          id,
+          first,
+          radiiFirst: active ? active.radiiFirst : radiiOf(el, first),
+          saved: active?.saved ?? [
             safeInline(el, 'transform'),
             safeInline(el, 'transform-origin'),
             safeInline(el, 'border-radius'),
-          ];
-        }
-
-        if (first === undefined) {
-          let rect: { x: number; y: number; width: number; height: number };
-          try {
-            rect = el.getBoundingClientRect();
-          } catch {
-            continue; // исчезнувший/враждебный узел — никогда не бросает
-          }
-          first = {
-            x: rect.x + scroll.x,
-            y: rect.y + scroll.y,
-            width: rect.width,
-            height: rect.height,
-          };
-          if (getCS !== undefined) radiiFirst = readRadii(el, rect.width, rect.height, getCS);
-        }
-
-        map.set(el, { el, id, first, radiiFirst, saved });
+          ],
+        });
       }
       captured = map;
     },
@@ -367,106 +355,27 @@ export function createDomProjection(options?: DomProjectionOptions): DomProjecti
       }
 
       // (б) batch-MEASURE: только чтения (один принудительный reflow).
-      const scroll = getScrollSafe(getScroll);
-      const getCS = radius ? resolveComputedStyle() : undefined;
-      type Measured = readonly [CapturedEntry, FlipRect, BoxRadii | undefined];
-      const measured: Measured[] = [];
-      const measuredIds = new Set<string>();
-      for (const cap of captured.values()) {
-        let rect: { x: number; y: number; width: number; height: number };
-        try {
-          rect = cap.el.getBoundingClientRect();
-        } catch {
-          continue; // узел исчез между capture и play — тихая деградация
-        }
-        const last: FlipRect = {
-          x: rect.x + scroll.x,
-          y: rect.y + scroll.y,
-          width: rect.width,
-          height: rect.height,
-        };
-        const radiiLast =
-          getCS !== undefined ? readRadii(cap.el, rect.width, rect.height, getCS) : undefined;
-        measured.push([cap, last, radiiLast]);
-        measuredIds.add(cap.id);
-      }
-
-      // (в) дерево по composed-предкам + старт полёта.
-      // Подъём тотален и амортизирован: пер-play мемо (element → ответ подъёма
-      // из него) + Set посещённых в текущем подъёме. Враждебный parent-цикл
-      // (повторное посещение / возврат к стартовому элементу) → ВЕСЬ путь
-      // подъёма честно корневой (null) — createProjector ниже никогда не
-      // получит parent-цикла, из враждебного DOM-состояния не бросаем.
-      const byEl = captured;
-      const ancestorMemo = new Map<DomProjectionElement, string | null>();
-      const findAncestorId = (el: DomProjectionElement): string | null => {
-        const known = ancestorMemo.get(el);
-        if (known !== undefined) return known;
-        // path[i] — узлы подъёма; ответ каждого = ближайший замеренный СТРОГО
-        // выше него, поэтому мимо кандидатов идём до терминала (мемо/корень/цикл).
-        const path: DomProjectionElement[] = [el];
-        const seen = new Set<DomProjectionElement>([el]);
-        let terminal: string | null = null;
-        let cycle = false;
-        let cursor = composedParent(el);
-        let hops = 0;
-        while (cursor !== null && hops < MAX_ANCESTOR_HOPS) {
-          const memo = ancestorMemo.get(cursor);
-          if (memo !== undefined) {
-            // Мемо узла = ответ подъёма ИЗ него (ближайший замеренный СТРОГО
-            // выше); пришедшему СНИЗУ замеренный узел-носитель мемо — сам ответ.
-            const entry = byEl.get(cursor);
-            terminal = entry !== undefined && measuredIds.has(entry.id) ? entry.id : memo;
-            break;
-          }
-          if (seen.has(cursor)) {
-            cycle = true; // цикл → корень: кандидаты внутри цикла не считаются
-            break;
-          }
-          seen.add(cursor);
-          path.push(cursor);
-          cursor = composedParent(cursor);
-          hops++;
-        }
-        // Ответы назад по пути: терминал, поверх — ближайший замеренный кандидат.
-        let answer: string | null = terminal;
-        for (let i = path.length - 1; i >= 0; i--) {
-          const node = path[i];
-          ancestorMemo.set(node, cycle ? null : answer);
-          const entry = byEl.get(node);
-          if (entry !== undefined && measuredIds.has(entry.id)) answer = entry.id;
-        }
-        return ancestorMemo.get(el) ?? null;
-      };
-
-      const nodes: ProjectionPlayNode[] = measured.map(([cap, last, radiiLast]) => ({
-        id: cap.id,
-        parent: findAncestorId(cap.el),
-        // Узел ВСЁ ЕЩЁ активного полёта → first: undefined: visual pickup
-        // V(p̂)/radii/opacity считает драйвер на момент play — C⁰ и при
-        // отложенном play (пружина уехала после capture). Новый узел — снимок.
-        first: controls.playing && flightEls !== null && flightEls.has(cap.id) ? undefined : cap.first,
-        last,
-        radii:
-          cap.radiiFirst !== undefined && radiiLast !== undefined
-            ? { first: cap.radiiFirst, last: radiiLast }
-            : undefined,
-      }));
-
-      // Новый writer-таргет ДО старта (первый кадр драйвера — синхронный).
-      const newFlight = new Map<string, FlightEntry>();
-      for (const [cap, , radiiLast] of measured) {
-        newFlight.set(cap.id, {
-          el: cap.el,
-          saved: cap.saved,
-          radiiFirst: cap.radiiFirst,
-          radiiLast,
-          degenerateRestored: false,
+      const measure = measureBatch(getScroll);
+      const measured = new Map<DomProjectionElement, MeasuredNode>();
+      const next = new Map<string, FlightEntry>();
+      for (const [el, { id, first, saved, radiiFirst }] of captured) {
+        const last = measure(el);
+        if (!last) continue;
+        // Без начальных радиусов канал не активен: лишний getComputedStyle не нужен.
+        const end = radiiFirst && radiiOf(el, last);
+        const radii = radiiFirst && end && { first: radiiFirst, last: end };
+        measured.set(el, {
+          id,
+          // Если полёт ещё жив, драйвер берёт положение на момент play, не capture.
+          first: controls.playing && flightEls?.has(id) ? undefined : first,
+          last,
+          radii,
         });
+        next.set(id, { el, saved, radiiFirst: radii?.first });
       }
-      flightEls = newFlight;
-
-      controls.play(nodes);
+      linkParents(measured);
+      flightEls = next;
+      controls.play([...measured.values()]);
 
       // Записи transform-origin '0 0' (жёсткий контракт формул, P5) — ПОСЛЕ
       // успешного controls.play (createProjector внутри): любой будущий бросок
@@ -474,7 +383,7 @@ export function createDomProjection(options?: DomProjectionOptions): DomProjecti
       // (синхронный JS). Синхронный finish (нет rAF / reduce) уже восстановил
       // инлайны и обнулил flightEls — origin тогда не пишем.
       if (flightEls !== null) {
-        for (const [cap] of measured) cap.el.style.setProperty('transform-origin', '0 0');
+        for (const el of measured.keys()) el.style.setProperty('transform-origin', '0 0');
       }
 
       // Снимок потреблён ОДНОКРАТНО: повторный play без нового capture —
@@ -493,16 +402,4 @@ export function createDomProjection(options?: DomProjectionOptions): DomProjecti
       return controls.playing;
     },
   };
-}
-
-function getScrollSafe(getScroll: () => { x: number; y: number }): { x: number; y: number } {
-  try {
-    const s = getScroll();
-    return {
-      x: typeof s.x === 'number' && Number.isFinite(s.x) ? s.x : 0,
-      y: typeof s.y === 'number' && Number.isFinite(s.y) ? s.y : 0,
-    };
-  } catch {
-    return { x: 0, y: 0 };
-  }
 }
