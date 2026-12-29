@@ -29,22 +29,30 @@ export function drive(opts: DriveOptions): Promise<void> {
   if (!Number.isFinite(to)) throw new MotionParamError('LM024: finite to required');
   if (!Number.isFinite(initialVelocity)) throw new MotionParamError('LM025: finite initialVelocity required');
   const clamp = opts.clamp ?? !opts.spring?.bounce;
-  const value = new MotionValue({ initial: from, initialVelocity, spring: opts.spring, requestFrame: opts.requestFrame, clamp });
+  const range = to - from;
+  // drive publishes only positions. Keep speed in strokes/s: multiplying it
+  // by a large finite range can overflow even when every position fits.
+  const velocity = initialVelocity / range;
+  const value = new MotionValue({
+    initial: 0, initialVelocity: Number.isFinite(velocity) ? velocity : 0,
+    spring: opts.spring, requestFrame: opts.requestFrame, clamp,
+  });
   if (from === to) return Promise.resolve();
-  if (prefersReducedMotion(opts.matchMedia) || !Number.isFinite(to - from)) {
+  if (prefersReducedMotion(opts.matchMedia) || !Number.isFinite(range)) {
     onStep(to);
     return Promise.resolve();
   }
-  let last = from;
+  let last = 0;
   // onChange sends an initial snapshot, drive only sends animation frames.
   let subscribed = false;
   value.onChange(next => {
     if (!subscribed) return;
-    last = clamp ? (from < to ? Math.max(last, next) : Math.min(last, next)) : next;
-    if (clamp && last === to) value.stop();
-    onStep(last);
+    last = clamp ? Math.max(last, next) : next;
+    const position = last === 1 ? to : from + last * range;
+    if ((clamp && last === 1) || !Number.isFinite(position)) value.stop();
+    onStep(Number.isFinite(position) ? position : to);
   });
   subscribed = true;
-  value.setTarget(to);
+  value.setTarget(1);
   return value.finished.then(() => value.destroy());
 }
