@@ -61,6 +61,39 @@ describe('Одна пружина от события до удаления со
     expect(y.value).toBe(action === 'snapTo' ? 0 : 100);
   });
 
+  it('после долгой паузы отсчёт идёт от нового события, скорость остаётся прежней', () => {
+    const clock = frames();
+    const value = new MotionValue({ initial: 100, spring, requestFrame: clock.requestFrame });
+    const [x, setX, dispose] = createSpring(100, spring, 'instant', clock.requestFrame);
+    value.setTarget(0, 0); setX(0, 0);
+    clock.step(16);
+    expect(value.value).toBeLessThan(100);
+    const before = value.value, speed = value.velocity;
+    const reference = new MotionValue({ initial: before, initialVelocity: speed, spring, requestFrame: clock.requestFrame });
+    value.setTarget(200, 400); setX(200, 400); reference.setTarget(200, 400);
+    for (const ms of [400, 408, 416, 448, 600]) {
+      clock.step(ms);
+      expect(value.value).toBeCloseTo(reference.value, 9);
+      expect(value.velocity).toBeCloseTo(reference.velocity, 9);
+      expect(x()).toBeCloseTo(reference.value, 9);
+    }
+    value.destroy(); reference.destroy(); dispose();
+  });
+
+  it('первый общий кадр Solid учитывает время между событием и кадром', () => {
+    const clock = frames();
+    vi.stubGlobal('requestAnimationFrame', clock.requestFrame);
+    vi.stubGlobal('performance', { now: () => 400 });
+    const [x, setX, dispose] = createSpring(100, { mass: 1, stiffness: 100, damping: 20 });
+    try {
+      setX(0);
+      clock.step(416);
+      expect(x()).toBeCloseTo(100 * 1.16 * Math.exp(-.16), 9);
+    } finally {
+      dispose(); clock.step(432); vi.unstubAllGlobals();
+    }
+  });
+
   it('первый кадр броска уже прошёл расстояние от момента отпускания', () => {
     const clock = frames();
     const y = new MotionValue({ initial: 100, initialVelocity: -1000, spring: { mass: 1, stiffness: 100, damping: 20 }, requestFrame: clock.requestFrame });

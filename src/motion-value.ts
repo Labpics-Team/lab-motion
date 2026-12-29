@@ -7,7 +7,11 @@ import type { SpringParams } from './internal/types.js';
 import type { MotionResult, MotionSpring } from './motion/types.js';
 
 /** Timestamp in milliseconds, or no timestamp to advance one fixed step. */
-export type RequestFrameFn = (cb: (ts?: number) => void) => number;
+export type RequestFrameFn = {
+  (cb: (ts?: number) => void): number;
+  /** Current time in the same milliseconds as the callback, if known before the first frame. */
+  readonly now?: () => number | undefined;
+};
 
 export interface MotionValueOptions {
   readonly initial: number;
@@ -102,6 +106,8 @@ export class MotionValue {
     const from = this._value, speed = this._velocity;
     const idle = target === from && Math.abs(speed) < EPSILON;
     if (finite(target) === this._target && (this._run || idle)) return;
+    // Explicit release wins. During continuous tracking preserve the last displayed frame.
+    time ??= this._run ? this._last : this._requestFrame!.now?.();
     if (time !== undefined) finite(time);
     this._epoch++;
     this._settle(true);
@@ -116,8 +122,7 @@ export class MotionValue {
       ? Math.sign(speed) * Math.max(EPSILON, Math.abs(from) * Number.EPSILON) : span;
     const v0 = speed / this._range;
     this._v0 = Number.isFinite(v0) ? v0 : 0;
-    // Use the displayed frame, not the time of the next scheduled callback.
-    this._start = this._last = this._run ? this._last : time ?? (this._requestFrame === defaultRequestFrame ? globalThis.performance?.now() : undefined);
+    this._start = this._last = time;
     this._count = this._elapsed = 0;
     if (!this._run) this._schedule();
   }

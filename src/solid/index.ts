@@ -45,7 +45,7 @@ export function createMotionValue(
  * Пружина для числового сигнала. Для opacity укажите clamp: true.
  *
  * @returns [value, setTarget, destroy] — аксессор значения, установка цели
- *   (mid-flight подхватывает скорость), явная уборка для ownerless-кода.
+ *   (второй аргумент — время события в мс), явная уборка вне компонента.
  *
  * @example
  * ```tsx
@@ -58,7 +58,7 @@ export function createSpring(
   spring: SpringOptions = DEFAULT_SPRING,
   reducedMotionMode: 'instant' | 'fade' = 'instant',
   requestFrame?: MotionValueOptions['requestFrame'],
-): [() => number, (target: number) => void, () => void] {
+): [() => number, (target: number, time?: number) => void, () => void] {
   const [value, setValue] = createSignal(initial);
   const mv = createBoundValue({ initial, spring, clamp: spring.clamp ?? false, requestFrame });
   mv.onChange(setValue);
@@ -80,18 +80,18 @@ export function createSpring(
   };
   if (getOwner() !== null) onCleanup(destroy);
 
-  const setTarget = (next: number): void => {
+  const setTarget = (next: number, time?: number): void => {
     if (destroyed) return;
     // Некорректная попытка не должна перезаписывать последнюю принятую цель.
     // Ядро сообщит об ошибке в обеих ветках.
-    if (Number.isFinite(next)) target = next;
+    if (Number.isFinite(next) && (time === undefined || Number.isFinite(time))) target = next;
     if (media?.matches) {
       // Сигнал уже подписан на MotionValue: доменный снап закрывает
       // валидацию, сброс скорости и инвалидацию stale-кадра.
       mv.snapTo(next);
       void reducedMotionMode;
     } else {
-      mv.setTarget(next);
+      mv.setTarget(next, time);
     }
   };
 
