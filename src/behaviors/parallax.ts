@@ -1,7 +1,7 @@
 import { remember } from '../motion/pointer.js';
 
 const active = /* @__PURE__ */ new WeakSet<HTMLElement>();
-const offset = '--lm-parallax';
+const offset = '--lab-motion-parallax';
 
 /** A dedicated plane. A gain of 0.5 moves half as far; larger gains paint in front. */
 export function createParallax(container: HTMLElement, layers: Iterable<readonly [HTMLElement, number]>): {
