@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { isMap, isScalar, isSeq, parse, parseDocument, stringify } from 'yaml';
 import { createVitest, type CliOptions } from 'vitest/node';
 import { bashExecutable } from './helpers/bash.js';
+import { gitHistory } from './helpers/git-history.js';
 
 type Step = {
   uses?: string;
@@ -104,72 +105,56 @@ describe('Compose release boundaries', () => {
       expect(step.env).toMatchObject({ AVAILABLE: '${{ steps.transition.outputs.available }}' });
       const temporary = mkdtempSync(join(tmpdir(), 'motion-compose-inputs-'));
       const checkout = join(temporary, 'source');
-      const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
-      mkdirSync(checkout);
-      const gitInput = (input: string, ...args: string[]) => {
-        const result = spawnSync('git', ['-C', checkout, ...args], { env: cleanEnv, encoding: 'utf8', input });
-        expect(result.status, result.stderr).toBe(0);
-        return result.stdout.trim();
-      };
-      const git = (...args: string[]) => gitInput('', ...args);
-      const write = (path: string, content: string | Buffer) => {
-        mkdirSync(resolve(checkout, path, '..'), { recursive: true });
-        writeFileSync(join(checkout, path), content);
-      };
-      const commit = () => { git('add', '-A'); git('commit', '-qm', 'fixture'); return git('rev-parse', 'HEAD'); };
       try {
-        git('init', '-q', '-b', 'main');
-        git('config', 'user.name', 'Fixture');
-        git('config', 'user.email', 'fixture@example.invalid');
-        git('config', 'commit.gpgsign', 'false');
-        git('config', 'core.autocrlf', 'false');
-        write('README.md', 'base');
-        write('native/compose/base.kt', 'original');
+        mkdirSync(checkout);
+        const { git, env: cleanEnv, commit, checkout: materialize } = gitHistory(checkout);
+        const initial: Record<string, string> = { 'README.md': 'base', 'native/compose/base.kt': 'original' };
         if (scenario !== 'release') {
-          write('.github/scripts/source_transition.py', readFileSync(new URL('../.github/scripts/source_transition.py', import.meta.url)));
-          write('.github/scripts/native_compose_inputs.py', readFileSync(new URL('../.github/scripts/native_compose_inputs.py', import.meta.url)));
-        }
-        const base = commit();
-        git('checkout', '-qb', 'author');
-        if (scenario === 'renamed') {
-          mkdirSync(join(checkout, 'docs'));
-          git('mv', 'native/compose/base.kt', 'docs/moved.md');
-        } else if (['npm-workflow', 'mixed-npm-workflow', 'shared-workflow'].includes(scenario)) {
-          const name = scenario === 'shared-workflow' ? 'ci.yml' : packageWorkflowFile;
-          write('.github/workflows/' + name, sourceFiles.get(name)! + '\n# updated\n');
-          if (scenario === 'mixed-npm-workflow') write('native/compose/new.kt', 'author');
-        } else if (['irrelevant', 'target-only', 'merge-resolution', 'release'].includes(scenario)) {
-          write('README.md', 'author');
-        } else {
-          write('native/compose/new.kt', 'author');
-          if (scenario === 'large') {
-            // Проверяем diff деревьев. В индексе остаются все 2000 путей, но checkout и
-            // merge не создают заново тысячи одинаковых файлов на диске (#304).
-            git('sparse-checkout', 'set', '--no-cone', '/*', '!/docs/');
-            const blob = gitInput('docs', 'hash-object', '-w', '--stdin');
-            const entries = Array.from({ length: 2000 }, (_, i) => `100644 ${blob}\tdocs/file-${i}.md\n`);
-            gitInput(entries.join(''), 'update-index', '--index-info');
+          for (const script of ['source_transition.py', 'native_compose_inputs.py']) {
+            const path = '.github/scripts/' + script;
+            initial[path] = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
           }
         }
-        const author = commit();
-        git('checkout', '-q', 'main');
-        if (['target-only', 'merge-resolution'].includes(scenario)) write('native/compose/base.kt', 'target');
-        else write('target.txt', 'target');
-        const target = commit();
-        git('merge', '--no-ff', '--no-commit', author);
-        if (scenario === 'merge-resolution') write('native/compose/base.kt', 'original');
-        let head = commit();
+        const baseMark = commit('main', initial);
+        const changes: Record<string, string | null> = {};
+        if (scenario === 'renamed') {
+          changes['native/compose/base.kt'] = null;
+          changes['docs/moved.md'] = 'original';
+        } else if (['npm-workflow', 'mixed-npm-workflow', 'shared-workflow'].includes(scenario)) {
+          const name = scenario === 'shared-workflow' ? 'ci.yml' : packageWorkflowFile;
+          changes['.github/workflows/' + name] = sourceFiles.get(name)! + '\n# updated\n';
+          if (scenario === 'mixed-npm-workflow') changes['native/compose/new.kt'] = 'author';
+        } else if (['irrelevant', 'target-only', 'merge-resolution', 'release'].includes(scenario)) {
+          changes['README.md'] = 'author';
+        } else {
+          changes['native/compose/new.kt'] = 'author';
+          if (scenario === 'large') {
+            // Все пути остаются в Git, но не создаём 2000 лишних файлов на диске (#304).
+            git(['sparse-checkout', 'set', '--no-cone', '/*', '!/docs/']);
+            for (let i = 0; i < 2000; i++) changes['docs/file-' + i + '.md'] = 'docs';
+          }
+        }
+        const authorMark = commit('author', changes, [baseMark]);
+        const targetPath = ['target-only', 'merge-resolution'].includes(scenario) ? 'native/compose/base.kt' : 'target.txt';
+        const targetMark = commit('main', { [targetPath]: 'target' }, [baseMark]);
+        const merged = scenario === 'merge-resolution' ? { ...changes, 'native/compose/base.kt': 'original' } : changes;
+        const headMark = commit('main', merged, [targetMark, authorMark]);
+        const id = materialize();
+        const base = id(baseMark), author = id(authorMark), target = id(targetMark);
+        let head = id(headMark);
         if (scenario === 'large') {
-          const paths = git('diff', '--name-only', target, head).split(/\r?\n/);
+          const paths = git(['diff', '--name-only', target, head]).split(/\r?\n/);
           expect(paths).toHaveLength(2001);
           expect(paths.at(-1)).toBe('native/compose/new.kt');
         }
         if (scenario === 'failed') {
-          const tree = gitInput('040000 tree ' + 'f'.repeat(40) + '\tmissing\n', 'mktree', '--missing');
-          head = git('commit-tree', tree, '-p', target, '-p', author, '-m', 'unavailable tree');
-          git('update-ref', 'HEAD', head);
+          // Сначала извлекаем рабочие скрипты, потом ломаем только дерево HEAD.
+          const tree = git(['mktree', '--missing'], '040000 tree ' + 'f'.repeat(40) + '\tmissing\n');
+          head = git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            'commit-tree', tree, '-p', target, '-p', author, '-m', 'unavailable tree']);
+          git(['update-ref', 'HEAD', head]);
         }
-        if (scenario === 'replacement') git('replace', head, target);
+        if (scenario === 'replacement') git(['replace', head, target]);
         const event = join(temporary, 'event.json'), output = join(temporary, 'output');
         writeFileSync(event, JSON.stringify({
           number: 42, repository: { full_name: 'example/motion' },
@@ -715,39 +700,22 @@ print(str(module["verified"](Path.cwd(), os.environ, fetch)).lower())
     ['wrong-repository', false],
   ] as const)('решение по checked Git и ответам GitHub — %s', (scenario, expected) => {
     const root = mkdtempSync(join(tmpdir(), 'motion-queue-proof-'));
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
-    const git = (...args: string[]) => {
-      const result = spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
-      expect(result.status, result.stderr).toBe(0);
-      return result.stdout.trim();
-    };
-    const write = (path: string, value: string) => {
-      mkdirSync(resolve(root, path, '..'), { recursive: true });
-      writeFileSync(join(root, path), value);
-    };
-    const commit = () => { git('add', '-A'); git('commit', '-qm', 'fixture'); return git('rev-parse', 'HEAD'); };
     try {
-      git('init', '-q', '-b', 'main');
-      git('config', 'user.name', 'Fixture');
-      git('config', 'user.email', 'fixture@example.invalid');
-      git('config', 'commit.gpgsign', 'false');
-      write('native/compose/model.kt', 'A');
-      const a = commit();
-      write('native/compose/model.kt', 'B');
-      const b = commit();
-      write('src/motion/runtime.ts', 'C');
-      if (scenario === 'changed-native-input') write('native/compose/model.kt', 'C');
-      if (scenario === 'changed-native-contract') write('.github/workflows/native-compose.yml', 'new contract');
-      let c = commit();
-      let pushBefore = ['direct', 'direct-without-run'].includes(scenario) ? b : a;
+      const { commit, checkout, env } = gitHistory(root);
+      const first = commit('main', { 'native/compose/model.kt': 'A' });
+      const second = commit('main', { 'native/compose/model.kt': 'B' }, [first]);
+      const changes: Record<string, string> = { 'src/motion/runtime.ts': 'C' };
+      if (scenario === 'changed-native-input') changes['native/compose/model.kt'] = 'C';
+      if (scenario === 'changed-native-contract') changes['.github/workflows/native-compose.yml'] = 'new contract';
+      let tip = commit('main', changes, [second]);
+      let before = ['direct', 'direct-without-run'].includes(scenario) ? second : first;
       if (scenario === 'not-first-parent') {
-        git('checkout', '-qb', 'side', a);
-        write('docs/side.md', 'side');
-        pushBefore = commit();
-        git('checkout', '-q', 'main');
-        git('merge', '--no-ff', '-m', 'side parent', 'side');
-        c = git('rev-parse', 'HEAD');
+        const side = { 'docs/side.md': 'side' };
+        before = commit('side', side, [first]);
+        tip = commit('main', side, [tip, before]);
       }
+      const id = checkout();
+      const a = id(first), b = id(second), c = id(tip), pushBefore = id(before);
       const event = join(root, 'push.json');
       writeFileSync(event, JSON.stringify({
         before: pushBefore, after: c, ref: 'refs/heads/main',
@@ -800,6 +768,7 @@ describe('CI: подготовка и полнота проверок', () => {
   it('сохраняет обязательные проверки и потребительские границы', () => assertNativeGraph(sources()));
   it('принимает patch Playwright, но требует образ для другой линии браузеров', () => {
     const [major, minor, patch] = playwrightVersion.split('.').map(Number);
+    if (minor === undefined || patch === undefined) throw new Error(`Неполная версия Playwright: ${playwrightVersion}`);
     assertNativeGraph(sources(), `${major}.${minor}.${patch + 1}`);
     const nextMinor = `${major}.${minor + 1}.0`;
     expect(() => assertNativeGraph(sources(), nextMinor)).toThrow(`Playwright ${nextMinor} requires`);
