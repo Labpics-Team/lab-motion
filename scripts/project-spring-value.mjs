@@ -30,7 +30,9 @@ function names(n, out = new Set()) {
     assert(n.operator===ts.SyntaxKind.MinusToken||n.operator===ts.SyntaxKind.PlusToken,'non-arithmetic unary operation');
     names(n.operand,out);
   }
-  else if (ts.isBinaryExpression(n)) {
+  else if (ts.isConditionalExpression(n)) {
+    names(n.condition,out); names(n.whenTrue,out); names(n.whenFalse,out);
+  } else if (ts.isBinaryExpression(n)) {
     assert(['+','-','*','/'].includes(text(n.operatorToken)), 'non-arithmetic expression');
     names(n.left,out); names(n.right,out);
   } else if (ts.isCallExpression(n)) {
@@ -41,7 +43,7 @@ function names(n, out = new Set()) {
   return out;
 }
 const body=block(solver.body);
-// There must be one and only one value assignment in each of the three
+// There must be one and only one value assignment in each of the two
 // modal branches and at t <= 0. The positional slice cannot silently omit
 // a later mutation of a variable it reads.
 const valueWrites=[];
@@ -55,7 +57,7 @@ function writes(node) {
   ts.forEachChild(node,writes);
 }
 writes(solver.body);
-assert.equal(valueWrites.length,4,'expected exactly four positional assignments');
+assert.equal(valueWrites.length,3,'expected exactly three positional assignments');
 const start=body.find(s=>ts.isIfStatement(s) && text(s.expression)==='t <= 0');
 assert(start && text(start.thenStatement).includes('value = 0;') && start.elseStatement, 'initial law changed');
 const outer=block(start.elseStatement);
@@ -89,13 +91,11 @@ function emitMode(branch,indent) {
   lines.push(indent+'return t => {',indent+'  if (t <= 0) return 0;',
     ...dyn.map(x=>indent+'  '+declaration(x)),indent+'  return '+text(expr)+';',indent+'};');
 }
-let node=outer[split];
-while(ts.isIfStatement(node)){
-  assert(ts.isBinaryExpression(node.expression)&&['zeta < 1','zeta === 1'].includes(text(node.expression)),'unexpected modal dispatch');
-  lines.push('  if ('+text(node.expression)+') {');emitMode(node.thenStatement,'    ');lines.push('  }');
-  node=node.elseStatement;assert(node,'missing modal fallback');
-}
-emitMode(node,'  ');lines.push('}','');
+const node=outer[split];
+assert(ts.isBinaryExpression(node.expression)&&text(node.expression)==='zeta <= 1','unexpected modal dispatch');
+assert(node.elseStatement,'missing modal fallback');
+lines.push('  if ('+text(node.expression)+') {');emitMode(node.thenStatement,'    ');lines.push('  }');
+emitMode(node.elseStatement,'  ');lines.push('}','');
 const generated=lines.join('\n');
 if(process.argv.includes('--check')){
   assert.equal(readFileSync(output,'utf8').replace(/\r\n/g,'\n'),generated,'stale positional solver; regenerate with node scripts/project-spring-value.mjs');

@@ -169,28 +169,22 @@ export const validateSpringParams: (p: SpringParams) => void =
 
 /**
  * Internal solver — same as spring() but skips validation.
- * Used by drive() which validates spring params once at its boundary (before any
- * Promise or frame is scheduled) so the per-frame tick loop pays zero validation cost.
- * Never call this directly from outside this module; use spring() or drive() instead.
+ * Use after validation when sampling the same spring repeatedly.
  *
  * @internal
  */
 export function springUnchecked(params: SpringParams, t: number): SpringResult {
-  // Делегат к общему солверу (internal/solver.ts, v0=0 — частный случай):
-  // формы решений символьно идентичны прежним построчным. Общий clampFinite
-  // сохраняет политику результата spring; у motion-value своя.
-  const { value, velocity } = solveSpring(params, t, 0);
-  return {
-    value: clampFinite(value),
-    velocity: clampFinite(velocity),
-  };
+  // Без внешнего буфера результат принадлежит вызову: не копируем его для clamp.
+  const sample = solveSpring(params, t, 0);
+  sample.value = clampFinite(sample.value);
+  sample.velocity = clampFinite(sample.velocity);
+  return sample;
 }
 
 /**
  * Compute normalized spring position and velocity at time `t` (seconds).
  *
  * Public entry point — validates params then delegates to the solver.
- * drive() uses springUnchecked() internally (params already validated at drive boundary).
  *
  * Analytical closed-form solution for a spring-mass-damper system:
  *   m * x'' + c * x' + k * x = k  (driving toward 1)
