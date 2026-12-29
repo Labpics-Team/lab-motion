@@ -99,7 +99,8 @@ export class MotionValue {
   /** Start from the displayed pose. With a custom clock, pass the release timestamp in ms. */
   setTarget(target: number, time?: number): void {
     if (!this._spring) return;
-    const idle = target === this._value && Math.abs(this._velocity) < EPSILON;
+    const from = this._value, speed = this._velocity;
+    const idle = target === from && Math.abs(speed) < EPSILON;
     if (finite(target) === this._target && (this._run || idle)) return;
     if (time !== undefined) finite(time);
     this._epoch++;
@@ -107,9 +108,14 @@ export class MotionValue {
     this._pending = undefined;
     this._target = target;
     if (idle) { this._run = undefined; this._velocity = 0; return; }
-    this._from = this._value;
-    this._range = target - this._from || EPSILON;
-    this._v0 = this._velocity / this._range;
+    this._from = from;
+    // A sideways throw can carry speed with zero remaining distance. Use a
+    // representable signed span so the normalized speed cannot poison later frames.
+    const span = target - from;
+    this._range = Math.abs(span) <= EPSILON && speed
+      ? Math.sign(speed) * Math.max(EPSILON, Math.abs(from) * Number.EPSILON) : span;
+    const v0 = speed / this._range;
+    this._v0 = Number.isFinite(v0) ? v0 : 0;
     // Use the displayed frame, not the time of the next scheduled callback.
     this._start = this._last = this._run ? this._last : time ?? (this._requestFrame === defaultRequestFrame ? globalThis.performance?.now() : undefined);
     this._count = this._elapsed = 0;
@@ -141,19 +147,19 @@ export class MotionValue {
     this._emit(this._target = target);
   }
 
-  private _schedule(timer = false): void {
+  private _schedule(timer?: boolean): void {
     let ready: boolean | undefined;
     // The callback is also the ticket: a duplicate or late delivery cannot advance its successor.
     const tick = (ts?: number) => {
       if (tick !== this._run) return;
-      if (ready === undefined) { timer = true; return; }
+      if (ready === undefined) timer = true;
       if (!ready) return;
       ready = false;
       this._elapsed = ts === undefined ? this._elapsed + FIXED_DT_S : ((this._last = ts) - (this._start ??= ts)) / 1000;
       const epoch = this._epoch;
       const { value, velocity } = solveSpring(this._spring!, this._elapsed, this._v0, solverSample);
       const range = this._range;
-      const next = this._clamp && value <= 0 ? this._from : this._clamp && value >= 1 ? this._target : this._from + value * range;
+      const next = this._clamp && (value <= 0 || this._from === this._target) ? this._from : this._clamp && value >= 1 ? this._target : this._from + value * range;
       const speed = velocity * range;
       if (epoch !== this._epoch) {
         if (this._run === tick) this._schedule(timer);
@@ -174,7 +180,7 @@ export class MotionValue {
     }
   }
 
-  private _emit(value: number, velocity = 0, tick?: () => void, timer = false): void {
+  private _emit(value: number, velocity = 0, tick?: () => void, timer?: boolean): void {
     this._epoch++;
     this._value = value;
     this._velocity = velocity;
