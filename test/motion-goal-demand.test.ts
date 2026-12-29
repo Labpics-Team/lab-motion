@@ -112,10 +112,18 @@ for (const native of [false, true]) it(`a stream keeps the visible pose and mome
   const start = (x: number) => h.runtime.animate(h.element, { x }, options) as Run;
   let run = start(50);
   try {
-    h.step(16);
-    run = start(90);
-    h.step(32);
+    expect(h.writes).toHaveLength(0);
     const builds = work.builds, effects = h.effects.length;
+    if (native) h.effects[0]!.currentTime = 16;
+    h.step(16);
+    const initial = run, writes = h.writes.length;
+    run = start(90);
+    expect(await initial.finished).toEqual({ status: 'stopped' });
+    // A running effect must publish its pose once before cancellation.
+    expect(h.writes).toHaveLength(writes + Number(native));
+    expect(h.x()).toBeGreaterThan(0);
+    expect(h.x()).toBe([...run._tracks()][0]!._value[0]);
+    h.step(32);
     for (let i = 0; i < 48; i++) {
       const old = run;
       const target = i % 3 === 1 ? -i : 100 + i;

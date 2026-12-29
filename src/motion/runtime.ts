@@ -113,7 +113,7 @@ interface Track extends Draft {
   _origin: number;
   _rate: number;
   _paused: boolean;
-  _retargets: number;
+  _live: boolean;
 }
 
 function coordinates(track: Track, at: 0 | 1 | 2): readonly number[] {
@@ -302,7 +302,7 @@ class Surface {
   }
   _sample(track: Track, rate: number = this._native?.playbackRate ?? track._rate): void {
     track._unit = sample(track._program, track._elapsed, track._value, track._velocity,
-      track._paused ? 0 : rate, track._retargets > 1);
+      track._paused ? 0 : rate, track._live);
   }
   _ended(track: Track): boolean {
     return track._rate < 0 ? track._elapsed <= 0 : track._elapsed >= track._program._duration;
@@ -394,12 +394,12 @@ class Surface {
       this._promoteAfterPaint = paintedSince !== undefined && active.some(track => track._stamp < paintedSince);
       const first = active[0]!, seg = first._program._segments[0]!;
       const _nativeEase = !this._promoteAfterPaint && !this._interruptedAtStart && nativeProperties.includes(this._key) &&
-        first._rate > 0 && typeof this._element.animate === 'function' && first._retargets <= 1
+        first._rate > 0 && typeof this._element.animate === 'function' && !first._live
         ? nativeEase(first._program) : undefined;
       const canNative = _nativeEase !== undefined && active.every(track => !track._paused && (track === first ||
         track._rate === first._rate && track._elapsed === first._elapsed && track._stamp === first._stamp &&
         track._program._duration === first._program._duration && track._program._segments[0]!._at === seg._at &&
-        track._retargets <= 1 && nativeEase(track._program) === _nativeEase));
+        !track._live && nativeEase(track._program) === _nativeEase));
       if (!canNative) { this._engine._wake(this); return; }
       this._lock(true);
       if (!this._engine._host.supports(_nativeEase)) {
@@ -674,20 +674,21 @@ export class Runtime {
         const group = this._surface(draft._group._element, path._key, draft._group);
         group._refresh();
         const existing = group._track(path._key);
-        let retargets = 0;
+        let live = false;
         if (!draft._reduced && path._identity && existing?._program._identity) {
           if (!existing._reduced && same(path._identity, existing._program._identity)) { run._own(existing); continue; }
-          // Only repeated live input bypasses the curve. Prepared sequences keep their stops.
-          if (liveInput && path._segments[0]!._timing._spring) retargets = existing._retargets + 1;
+          // A running spring driven by another goal no longer needs CSS stops.
+          // Keep authored and explicitly controlled timelines on their original path.
+          live = liveInput && !!path._segments[0]!._timing._spring && !existing._origin && moving(existing);
         }
-        if (!draft._reduced && retargets <= 1) for (const segment of path._segments) materialize(segment);
+        if (!draft._reduced && !live) for (const segment of path._segments) materialize(segment);
         if (!touched.has(group)) {
           if (group._busy) failMotion('Повторный вход');
           if (group._native) { group._sync(now); group._render(true); }
           touched.add(group);
         }
         const track = draft as Track;
-        track._retargets = retargets;
+        track._live = live;
         track._group = group; track._value = []; track._velocity = [];
         track._owner = undefined; track._elapsed = draft._reduced ? path._duration : 0;
         track._rate = 1; track._paused = false; track._stamp = now; track._phase = phase; track._origin = 0;
@@ -698,8 +699,10 @@ export class Runtime {
       for (const group of touched) {
         // A host callback may already have started a successor on a later surface.
         if (group._native) continue;
-        // A live takeover starts on the last displayed pose. Write only the next frame.
-        if (group._tracks.some(t => t._retargets <= 1 || t._elapsed >= t._program._duration)) group._render();
+        // An implicit spring starts on the visible transform. Writing it again
+        // here forces style resolution on the next element before the first frame.
+        if (!liveInput || group._tracks.some(t => t._elapsed >= t._program._duration || !t._live &&
+            !(group._key === 'transform' && t._program._identity && t._program._segments[0]!._timing._spring))) group._render();
         for (const track of group._tracks) if (track._elapsed >= track._program._duration) group._end(track, true);
         group._reconcile(batch);
       }
