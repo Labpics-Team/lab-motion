@@ -98,7 +98,8 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     if (!this._now || this._cleaning) return;
     this._validateValue(target);
     this._trackInput(this._from, time);
-    this.retarget(target);
+    // Legacy seconds may have an arbitrary origin. Event timestamps share the frame clock.
+    this.retarget(target, typeof time === 'number' ? undefined : this._following!.t * 1000);
   }
 
   override start(): void {
@@ -106,7 +107,7 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     else super.start();
   }
 
-  override retarget(target: number): void {
+  override retarget(target: number, time?: number): void {
     const input = this._following;
     if (!input) return super.retarget(target);
     if (!this._now || this._cleaning) return;
@@ -115,7 +116,7 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
       this._following = undefined;
       super.retarget(target);
     } else {
-      this._retargetFrom(this._from, this._inputVelocity(), target, ++this._epoch);
+      this._retargetFrom(this._from, this._inputVelocity(), target, ++this._epoch, undefined, time);
     }
     if (this._following !== input) input.release?.(super.finished);
   }

@@ -57,6 +57,44 @@ describe('CompositorSpring as a presence animation', () => {
     panel.destroy();
   });
 
+  it('starts fallback motion at the release event, not at the next frame', () => {
+    const queue: Array<(t?: number) => void> = [];
+    const panel = createCompositorFollow({ ...options, from: 100, spring: { mass: 1, stiffness: 100, damping: 20 },
+      apply: vi.fn(), requestFrame: cb => queue.push(cb),
+    });
+    panel.beginFollow({ timeStamp: 0 });
+    panel.settle(0, { timeStamp: 100 });
+    for (const dt of [8, 16, 32]) {
+      queue.shift()!(100 + dt);
+      expect(panel.value).toBeCloseTo(100 * (1 + dt / 100) * Math.exp(-dt / 100), 9);
+    }
+    panel.destroy();
+  });
+
+  it.each([true, false])('a pointer catching an exit keeps the panel mounted until a new decision: %s', async open => {
+    const exit = effect(), next = effect();
+    const target = { animate: vi.fn().mockReturnValueOnce(exit).mockReturnValueOnce(next) };
+    const panel = createCompositorFollow({ ...options, target, apply: vi.fn() });
+    const gone = vi.fn();
+    const presence = createPresenceTransition({ initiallyPresent: true, onGone: gone,
+      exit: () => { panel.retarget(1); return panel; },
+      enter: () => { panel.retarget(0); return panel; },
+    });
+    const closing = presence.setPresent(false);
+    const held = panel.beginFollow({ timeStamp: 50 });
+    expect(await closing).toEqual({ status: 'superseded', present: false });
+    expect(gone).not.toHaveBeenCalled();
+    expect(presence.state).not.toBe('gone');
+    panel.follow(held / 2, { timeStamp: 100 });
+    const release = presence.setPresent(open);
+    expect(target.animate).toHaveBeenCalledTimes(2);
+    next.finish();
+    expect(await release).toEqual({ status: 'finished', present: open });
+    expect(gone).toHaveBeenCalledTimes(open ? 0 : 1);
+    expect(presence.state).toBe(open ? 'present' : 'gone');
+    presence.destroy(); panel.destroy();
+  });
+
   it('keeps a paused external clock at its selected position', () => {
     const paused = { ...effect(), playState: 'paused' };
     const panel = new CompositorSpring({ ...options, target: { animate: () => paused } });

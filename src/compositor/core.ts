@@ -625,7 +625,7 @@ export class CompositorSpring {
 
   /** @internal Продолжение из уже захваченного состояния того же owner. */
   protected _retargetFrom(
-    from: number, velocity: number, newTarget: number, generation: number, mv?: MotionValue,
+    from: number, velocity: number, newTarget: number, generation: number, mv?: MotionValue, time?: number,
   ): void {
     const range = newTarget - from;
     const v0Norm = Math.abs(range) > RANGE_EPSILON
@@ -635,7 +635,7 @@ export class CompositorSpring {
         : Infinity; // normalized curve cannot represent absolute impulse at zero range
     if (this._tryNative(from, newTarget, v0Norm, generation)) return;
     if (mv) this.retarget(newTarget);
-    else this._startLive(from, velocity, newTarget, generation);
+    else this._startLive(from, velocity, newTarget, generation, time);
   }
 
   /**
@@ -850,7 +850,7 @@ export class CompositorSpring {
   }
 
   /** @internal Без цели создаёт пассивный fallback: delay не запускает движение заранее. */
-  protected _startLive(value: number, velocity: number, target: number | undefined, generation: number): MotionValue {
+  protected _startLive(value: number, velocity: number, target: number | undefined, generation: number, time?: number): MotionValue {
     const previous = this._from;
     const requestFrame = this._requestFrame;
     const mv = new MotionValue({
@@ -876,7 +876,7 @@ export class CompositorSpring {
     else {
       this._commitOwner();
       this._mv = mv;
-      if (target !== undefined) mv.setTarget(this._to = target);
+      if (target !== undefined) mv.setTarget(this._to = target, time);
     }
     return mv;
   }
