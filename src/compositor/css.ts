@@ -5,7 +5,7 @@ import { solveSpring } from '../internal/solver.js';
 import { MotionError } from '../motion/model.js';
 import type { MotionSpring } from '../motion/types.js';
 import { DEFAULT_TOLERANCE } from './curve.js';
-import { roundShortest } from './format.js';
+import { roundStop } from './format.js';
 import { failSpringCurveBudget, tryBuildSpringNodes } from './segmenter.js';
 
 /**
@@ -13,8 +13,7 @@ import { failSpringCurveBudget, tryBuildSpringNodes } from './segmenter.js';
  * response в миллисекундах задаёт период, а длительность определяется затуханием.
  * Вместо response и bounce можно передать mass, stiffness и damping.
  */
-export function springCSS(input: MotionSpring): string {
-  if (input === undefined) input = DEFAULT_SPRING;
+export function springCSS(input: MotionSpring = DEFAULT_SPRING): string {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new MotionError('spring');
   // Считываем известные параметры один раз. Чужие getters не вызываем.
   const source: Partial<Record<keyof MotionSpring, number>> = {};
@@ -28,7 +27,7 @@ export function springCSS(input: MotionSpring): string {
   try {
     params = resolveSpring(source as MotionSpring);
   } catch (error) {
-    if (!(error instanceof MotionParamError) || (error.code === 'LM091' && source.damping !== 0)) throw error;
+    if (!(error instanceof MotionParamError) || error.code === 'LM091' && source.damping !== 0) throw error;
     throw new MotionError(error.message);
   }
   const [samples, horizon] = tryBuildSpringNodes(params, 0, DEFAULT_TOLERANCE) ?? failSpringCurveBudget();
@@ -44,7 +43,8 @@ export function springCSS(input: MotionSpring): string {
     if (Math.hypot(1 - value, velocity / omega) > DEFAULT_TOLERANCE / 2) lo = t;
     else hi = t;
   }
-  const ms = hi < .1 ? Number((hi * 1000).toPrecision(3)) : Math.ceil(hi * 1000);
+  const time = hi * 1000;
+  const ms = time < 100 ? +time.toPrecision(3) : Math.ceil(time);
 
   // |v| ≤ ω. Округление времени, как и прогресса, сдвигает точку не более
   // чем на .0005. Считаем проценты от напечатанных мс, не растягивая кривую.
@@ -52,9 +52,9 @@ export function springCSS(input: MotionSpring): string {
   let stops = '0';
   // Первые две пары задают нулевую касательную для перехвата, в CSS достаточно старта.
   for (let i = 4; i < samples.length; i += 2) {
-    const percent = roundShortest(samples[i] * horizon * 1000 / ms, digits);
-    if (Number(percent) >= 100) break;
-    stops += `,${roundShortest(samples[i + 1], 3)} ${percent}%`;
+    const percent = roundStop(samples[i] * horizon * 1000 / ms, digits);
+    if (percent >= 100) break;
+    stops += `,${roundStop(samples[i + 1], 3)} ${percent}%`;
   }
   return `${ms}ms linear(${stops.replace(/\b0\./g, '.')},1)`;
 }

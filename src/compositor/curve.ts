@@ -18,7 +18,7 @@ import {
   storeSpringLinearCache,
   type SpringLinearCache,
 } from './cache.js';
-import { roundShortest } from './format.js';
+import { roundStop } from './format.js';
 import {
   failSpringCurveBudget,
   buildRestingSpringNodesWithHorizon,
@@ -84,38 +84,23 @@ function emitArtifact(
   // округление progress ≤tol/16 и сдвиг времени ≤tol/16. Для кусочно-
   // линейной функции с максимальным наклоном L
   // time-rounding эквивалентен монотонной перепараметризации и даёт ошибку
-  // ≤L·max|Δpercent|. minGap не позволяет соседним stops схлопнуться.
-  let maxSlope = 0;
-  let minGap = 100;
+  // ≤L·max|Δpercent|. Запас 2 / gap разделяет соседние точки.
+  let precision = 1000;
   for (let i = 2; i < samples.length; i += 2) {
     const gap = samples[i]! - samples[i - 2]!;
     const slope = Math.abs((samples[i + 1]! - samples[i - 1]!) / gap);
-    if (slope > maxSlope) maxSlope = slope;
-    if (gap < minGap) minGap = gap;
+    precision = Math.max(precision, 8 * slope / tolerance, 2 / gap);
   }
   const progressDigits = Math.max(4, Math.ceil(Math.log10(8 / tolerance)));
-  const percentDigits = Math.max(
-    3,
-    Math.ceil(Math.log10(8 * maxSlope / tolerance)),
-    Math.ceil(Math.log10(2 / minGap)),
-  );
+  const percentDigits = Math.ceil(Math.log10(precision));
   let out = 'linear(';
   for (let i = 0; i < samples.length; i += 2) {
-    // Первый interior-stop — защищённая физическая касательная. Обычное
-    // округление 4/3 меняло её slope на десятки процентов; shortest roundtrip
-    // сохраняет оба double и тем самым v0 до машинной точности.
-    const progress = i === 2 || progressDigits > 100
-      ? String(samples[i + 1]!)
-      : roundShortest(samples[i + 1]!, progressDigits);
-    const percent = i === 2 || percentDigits > 100
-        ? String(samples[i]!)
-        : roundShortest(samples[i]!, percentDigits);
-    out += (i === 0 ? '' : ', ') + progress + ' ' + percent + '%';
-    // Number(token) моделирует CSS parser один раз на cold compile. TypedArray
-    // до эмиссии принадлежит компилятору; затем тот же буфер становится
-    // защищённой частью внутреннего artifact, без передачи raw-узлов наружу.
-    samples[i] = +percent;
-    samples[i + 1] = +progress;
+    // Первая касательная задаёт скорость броска: сохраняем оба числа точно.
+    if (i !== 2) {
+      samples[i] = roundStop(samples[i]!, percentDigits);
+      samples[i + 1] = roundStop(samples[i + 1]!, progressDigits);
+    }
+    out += (i ? ', ' : '') + samples[i + 1] + ' ' + samples[i] + '%';
   }
   return [out + ')', samples, durationMs];
 }

@@ -37,7 +37,6 @@ import {
   CompositorSpring,
   CompositorStaggerGroup,
 } from '../src/compositor/stagger/index.js';
-import { roundShortest } from '../src/compositor/format.js';
 import type { SpringNode } from '../src/compositor/segmenter.js';
 
 function target(): {
@@ -74,10 +73,10 @@ function emit(nodes: readonly SpringNode[], tolerance = 1 / 400): string {
     const node = nodes[i]!;
     const progress = i === 1 || progressDigits > 100
       ? String(node.progress)
-      : roundShortest(node.progress, progressDigits);
+      : String(+node.progress.toFixed(progressDigits));
     const percent = i === 1 || percentDigits > 100
       ? String(node.percent)
-      : roundShortest(node.percent, percentDigits);
+      : String(+node.percent.toFixed(percentDigits));
     out += `${progress} ${percent}%`;
     if (i < nodes.length - 1) out += ', ';
   }

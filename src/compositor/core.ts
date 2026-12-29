@@ -14,7 +14,7 @@ import {
   type SpringParams,
   validateSpringForFrameLoop,
 } from '../spring.js';
-import { supportsWaapi, type WaapiAnimatable } from '../waapi/index.js';
+import type { WaapiAnimatable } from '../waapi/index.js';
 import { MotionValue, type RequestFrameFn } from '../motion-value.js';
 import { failSpringCurveBudget, type SpringNode } from './segmenter.js';
 import {
@@ -48,7 +48,6 @@ import {
   COMPOSITOR_TIERS,
   requiresExplicitSpringKeyframes,
   resolveCompositorTierCode,
-  supportsLinearEasing,
 } from './detect.js';
 
 export { type SpringNode } from './segmenter.js';
@@ -223,13 +222,9 @@ export function compilePlan(options: CompositorPlanOptions, maxValueError?: numb
   const [easing, samples, duration] = compileSpringExecutionArtifactTupleUnchecked(spring, v0, tolerance);
   const explicit = requiresExplicitSpringKeyframes();
   const keyframes = springKeyframes(property, from, to, format, samples, explicit);
-  const nodes = new Array<SpringNode>(samples.length / 2);
-  for (let i = 0; i < nodes.length; i++) {
-    nodes[i] = {
-      progress: samples[i * 2 + 1]!,
-      percent: samples[i * 2]!,
-    };
-  }
+  const nodes: SpringNode[] = [];
+  for (let i = 0; i < samples.length; i += 2)
+    nodes.push({ percent: samples[i]!, progress: samples[i + 1]! });
   return {
     keyframes,
     easing: explicit ? 'linear' : easing,
@@ -284,8 +279,7 @@ export function readCompositorSpring(
  * проверяется Element.prototype.animate. Оба решения мемоизированы в detect.ts.
  */
 export function supportsCompositor(target?: unknown): boolean {
-  return supportsWaapi(target) &&
-    (requiresExplicitSpringKeyframes() || supportsLinearEasing());
+  return resolveCompositorTierCode({ target }) === 0;
 }
 
 // ─── CompositorSpring (контроллер: ретаргет + байт-паритетный fallback) ──────
@@ -493,11 +487,12 @@ export class CompositorSpring {
 
   /** Завершение текущей цели. При отмене или замене результат — stopped. */
   get finished(): Promise<MotionResult> {
-    if (this._completion) return this._completion;
+    const done = this._completion;
+    if (done) return done;
     const host = this._host;
     if (host === undefined) {
-      if (this._completion === undefined && this._mv) return this._mv.finished;
-      return this._completion = Promise.resolve({ status: this._completion === null ? 'stopped' : 'finished' });
+      if (done === undefined && this._mv) return this._mv.finished;
+      return this._completion = Promise.resolve({ status: done === null ? 'stopped' : 'finished' });
     }
     // Публикуем ожидание до чтения host.finished: getter может сменить цель.
     const pending = this._completion = new Promise<MotionResult>(resolve => { this._resolve = resolve; });
