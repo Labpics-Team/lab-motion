@@ -6,6 +6,7 @@
 
 import { MotionParamError } from '../errors.js';
 import { cubicBezierUnchecked } from '../internal/cubic-bezier.js';
+import { springParams } from '../internal/resolve-spring.js';
 import {
   DEFAULT_DURATION_MS,
   DEFAULT_SPRING,
@@ -122,15 +123,7 @@ export function springFromDurationBounce(durationS: number, bounce: number): Spr
   if (!Number.isFinite(bounce) || bounce < 0 || bounce >= 1) {
     throw new MotionParamError('LM109: 0 <= bounce < 1');
   }
-  const dampingRatio = 1 - bounce;
-  const omega0 = (2 * Math.PI) / durationS;
-  const params: SpringParams = {
-    mass: 1,
-    stiffness: omega0 * omega0,
-    damping: 2 * dampingRatio * omega0,
-  };
-  // Физическая валидация (#218): конструктор токена проверяет физические параметры, бюджет
-  // кадра проверяет исполнитель на своей границе (validateSpringForFrameLoop).
+  const params = springParams(2 * Math.PI / durationS, 1 - bounce, 1);
   validateSpringPhysics(params);
   return params;
 }

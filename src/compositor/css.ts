@@ -16,18 +16,19 @@ import { failSpringCurveBudget, tryBuildSpringNodes } from './segmenter.js';
 export function springCSS(input: MotionSpring): string {
   if (input === undefined) input = DEFAULT_SPRING;
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new MotionError('spring');
-  // Только известные поля: неизвестные getters не вызываются даже при отказе.
-  const { mass, stiffness, damping, response, bounce } = input;
-  const source = { mass, stiffness, damping, response, bounce };
-  for (const key of Object.keys(input)) {
-    if (!Object.hasOwn(source, key)) throw new MotionError(key);
+  // Считываем известные параметры один раз. Чужие getters не вызываем.
+  const source: Partial<Record<keyof MotionSpring, number>> = {};
+  for (const key of Object.keys(input) as (keyof MotionSpring)[]) {
+    if (!['mass', 'stiffness', 'damping', 'response', 'bounce'].includes(key)) throw new MotionError(key);
+    const value = input[key];
+    if (value !== undefined) source[key] = value;
   }
   // CSS различает ошибку опций и превышение допустимой длительности.
   let params;
   try {
     params = resolveSpring(source as MotionSpring);
   } catch (error) {
-    if (!(error instanceof MotionParamError) || (error.code === 'LM091' && damping !== 0)) throw error;
+    if (!(error instanceof MotionParamError) || (error.code === 'LM091' && source.damping !== 0)) throw error;
     throw new MotionError(error.message);
   }
   const [samples, horizon] = tryBuildSpringNodes(params, 0, DEFAULT_TOLERANCE) ?? failSpringCurveBudget();

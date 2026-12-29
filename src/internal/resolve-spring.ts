@@ -2,20 +2,25 @@ import { MotionParamError } from '../errors.js';
 import type { MotionSpring } from '../motion/types.js';
 import { validateSpringForFrameLoop, type SpringParams } from '../spring.js';
 
-/** Один период в миллисекундах, а не время полного затухания. */
-export function responseSpring(response: number, bounce: number): SpringParams {
-  const frequency = 2000 * Math.PI / response;
-  return { mass: 1, stiffness: frequency * frequency, damping: 2 * (1 - bounce) * frequency };
+/** Общая физика для периода в секундах, отклика в мс и других параметризаций. */
+export function springParams(omega: number, ratio: number, mass: number): SpringParams {
+  return { mass, stiffness: mass * omega * omega, damping: 2 * mass * ratio * omega };
 }
 
-/** Сохраняем физические параметры без копии; пересчёт нужен только при создании. */
+export function responseSpring(response: number, bounce: number): SpringParams {
+  return springParams(2000 * Math.PI / response, 1 - bounce, 1);
+}
+
+/** Физические параметры остаются живыми. Короткая запись пересчитывается один раз. */
 export function resolveSpring(input: MotionSpring): SpringParams {
+  const physical = input?.mass !== undefined;
+  const fields = physical ? ['mass', 'stiffness', 'damping', 'clamp'] : ['response', 'bounce', 'clamp'];
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !fields.includes(key))) {
+    throw new MotionParamError('LM088: use mass/stiffness/damping or response/bounce');
+  }
   let spring: SpringParams;
-  if (input?.mass !== undefined) {
-    if (input.response !== undefined || input.bounce !== undefined) throw new MotionParamError('LM088: use mass/stiffness/damping or response/bounce');
-    spring = input;
-  } else {
-    if (!input || typeof input !== 'object' || input.damping !== undefined || input.stiffness !== undefined || 'duration' in input) throw new MotionParamError('LM088: use mass/stiffness/damping or response/bounce');
+  if (physical) spring = input;
+  else {
     const { response = 320, bounce = 0 } = input;
     if (!Number.isFinite(response) || response <= 0) throw new MotionParamError('LM108: response > 0 ms');
     if (!Number.isFinite(bounce) || bounce < 0 || bounce >= 1) throw new MotionParamError('LM109: 0 <= bounce < 1');

@@ -4,6 +4,7 @@ import { validateSpringPhysics, type SpringParams } from '../spring.js';
 export { validateSpringPhysics, validateSpringForFrameLoop } from '../spring.js';
 import { CONVERGENCE_THRESHOLD } from '../internal/constants.js';
 import { makeSpringValueSampler } from '../internal/solver.js';
+import { springParams } from '../internal/resolve-spring.js';
 import { MotionParamError } from '../errors.js';
 
 /** ln(100): множитель времени затухания огибающей до 1%. */
@@ -111,18 +112,9 @@ function massOf(mass: number | undefined): number {
   return mass;
 }
 
-/**
- * Точная сборка {m, k, c} из канонических координат (ω₀, ζ, m):
- * k = m·ω₀², c = 2m·ζ·ω₀ — БЕЗ коэрсии (#218). Скейл (m,k,c)→(λm,λk,λc)
- * не меняет ω₀/ζ/траекторию, поэтому mass — не перцептивная ручка, а
- * нормировка. Композиция с физическим валидатором — страж конечности.
- */
+/** Конструкторы допускают незатухающие колебания, в отличие от кадрового цикла. */
 function exactParams(omega0: number, zeta: number, mass: number): SpringParams {
-  const params: SpringParams = {
-    mass,
-    stiffness: mass * omega0 * omega0,
-    damping: 2 * mass * zeta * omega0,
-  };
+  const params = springParams(omega0, zeta, mass);
   validateSpringPhysics(params);
   return params;
 }
