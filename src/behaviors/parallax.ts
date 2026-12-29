@@ -35,6 +35,7 @@ export function createParallax(container: HTMLElement, layers: Iterable<readonly
   const order = depth ? null : new Map([...new Set(gains.values())].sort((a, b) => a - b).map((gain, i) => [gain, i]));
   const style = container.style;
   const reset = [remember(style, 'transform'), remember(style, depth ? 'transform-style' : offset)];
+  const saved = new Map<HTMLElement, () => void>();
   active.add(container);
   style.transform = 'none';
   if (depth) style.transformStyle = 'preserve-3d';
@@ -42,9 +43,13 @@ export function createParallax(container: HTMLElement, layers: Iterable<readonly
   for (const [node, gain] of gains) {
     active.add(node);
     const layer = node.style;
-    reset.push(remember(layer, 'transform'));
+    // Сохраняем только заданные стили. Обычным слоям достаточно снять наши свойства.
+    if (layer.transform || (order && layer.zIndex)) {
+      const transform = remember(layer, 'transform');
+      const z = order && remember(layer, 'z-index');
+      saved.set(node, () => { transform(); z?.(); });
+    }
     if (order) {
-      reset.push(remember(layer, 'z-index'));
       layer.zIndex = String(order.get(gain));
       layer.transform = gain ? `scale(${gain}) var(${offset}) scale(${1 / gain})` : 'none';
     } else layer.transform = `translateZ(${gain}px)`;
@@ -59,9 +64,19 @@ export function createParallax(container: HTMLElement, layers: Iterable<readonly
     dispose() {
       if (!reset.length) return;
       active.delete(container);
-      for (const node of gains.keys()) active.delete(node);
+      for (const node of gains.keys()) {
+        active.delete(node);
+        const restore = saved.get(node);
+        if (restore) restore();
+        else {
+          node.style.transform = '';
+          if (!depth) node.style.zIndex = '';
+        }
+      }
       gains.clear();
-      for (const restore of reset.splice(0)) restore();
+      saved.clear();
+      for (const restore of reset) restore();
+      reset.length = 0;
     },
   };
 }
