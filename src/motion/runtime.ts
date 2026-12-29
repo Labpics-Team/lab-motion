@@ -106,6 +106,8 @@ interface Track extends Draft {
   _owner: Run | undefined;
   _elapsed: number;
   _stamp: number;
+  _phase: object;
+  _origin: number;
   _rate: number;
   _paused: boolean;
   _retargets: number;
@@ -192,9 +194,15 @@ export class Run implements Playback {
     try {
       // Один момент на всю команду, даже если предыдущая запись заняла кадр.
       let now: number | undefined;
-      let shareStart: true | undefined;
-      if (action === 'seek') for (const group of this._groups) if (!group._native) { shareStart = true; break; }
-      failures = attemptAll(this._groups, group => { now = group._control(action, time, this, undefined, now, shareStart); });
+      // JS фиксирует фазу до того, как pause/stop снимет её нативный источник.
+      const phase = {};
+      const apply = (group: Surface): void => { now = group._control(action, time, this, undefined, now, phase); };
+      let native: Surface[] | undefined;
+      failures = attemptAll(this._groups, group => {
+        if (group._native && this._groups.size > 1) (native ??= []).push(group);
+        else apply(group);
+      });
+      if (native) attemptAll(native, apply, failures);
     } finally { engine._operations--; }
     try { engine._flush(); } catch (error) { failures.push(error); }
     rethrow(failures, 'Ошибки управления');
@@ -228,6 +236,8 @@ function sameOrigin(segment: Segment, current: Origin): boolean {
   return segment._unit === current._unit && same(segment._from, current._coordinates) &&
     same(segment._velocity, current._velocity);
 }
+
+const nativeProperties = ['transform', 'opacity'];
 
 class Surface {
   _tracks: readonly Track[] = [];
@@ -265,8 +275,8 @@ class Surface {
   // Native currentTime уже находится на исходной шкале Program.
   _position(track: Track, now: number, local: CSSNumberish | null | undefined): number {
     if (track._paused || !this._native && track._rate === 0) return track._elapsed;
-    const time = this._native
-      ? Number.isFinite(local) ? local as number : track._elapsed
+    if (!this._native && this._engine._host === defaultHost) local = this._engine._phaseTime(track);
+    const time = typeof local === 'number' && Number.isFinite(local) ? local : this._native ? track._elapsed
       : track._elapsed + Math.max(0, now - track._stamp) * track._rate;
     return Math.min(track._program._duration, Math.max(0, time));
   }
@@ -390,7 +400,7 @@ class Surface {
       // После явной фазы сосед может ещё не нарисовать свой кадр. До этого его время не сравниваем.
       this._promoteAfterPaint = paintedSince !== undefined && active.some(track => track._stamp < paintedSince);
       const first = active[0]!, seg = first._program._segments[0]!;
-      const _nativeEase = !this._promoteAfterPaint && !this._interruptedAtStart && first._retargets <= 1 && (this._key === 'transform' || this._key === 'opacity')
+      const _nativeEase = !this._promoteAfterPaint && !this._interruptedAtStart && first._retargets <= 1 && nativeProperties.includes(this._key)
         ? nativeEase(first._program) : undefined;
       const canNative = first._rate > 0 && _nativeEase !== undefined && typeof this._element.animate === 'function' &&
         active.every(track => !track._paused && track._retargets <= 1 && (track === first || track._rate === first._rate && nativeEase(track._program) === _nativeEase &&
@@ -430,7 +440,9 @@ class Surface {
       this._watch();
       // Новый effect ещё не передан потребителю; сначала скорость, затем точная поза.
       if (first._rate !== 1) effect.playbackRate = first._rate;
-      if (first._elapsed !== 0) effect.currentTime = first._elapsed;
+      const start = effect.timeline?.currentTime;
+      if (typeof start === 'number') effect.startTime = start - first._elapsed / first._rate;
+      else if (first._elapsed !== 0) effect.currentTime = first._elapsed;
       this._lock(false);
       this._engine._idle(this);
     } catch (error) { this._lock(false); this._fail(error); throw error; }
@@ -455,7 +467,7 @@ class Surface {
     };
     void token.then(() => settle(true), error => settle(false, error));
   }
-  _control(action: ControlAction, time: number, owner?: Run, selected: readonly Track[] = this._tracks, now?: number, shareStart?: boolean): number | undefined {
+  _control(action: ControlAction, time: number, owner?: Run, selected: readonly Track[] = this._tracks, now?: number, phase: object = {}): number | undefined {
     let paintedSince: number | undefined;
     try {
       const effect = this._native;
@@ -466,8 +478,7 @@ class Surface {
           const first = selected[0]!;
           if (time < first._program._duration &&
               effect.playState === 'running' && effect.finished === this._token && effect.playbackRate === first._rate) {
-            if (shareStart) now ??= number(this._engine._host.now(), 'clock');
-            for (const track of selected) track._elapsed = time;
+            for (const track of selected) { track._origin = track._elapsed = time; track._phase = phase; }
             if (effect.pending) effect.playbackRate = first._rate;
             effect.currentTime = time;
             return now;
@@ -476,7 +487,7 @@ class Surface {
       }
       if (!selected.some(owns)) return now;
       if (this._busy) {
-        this._engine._after(() => this._control(action, time, owner, selected));
+        this._engine._after(() => this._control(action, time, owner, selected, undefined, phase));
         return now;
       }
       // Явная фаза JS заменяет только выбранные часы, не материализуя соседей.
@@ -484,6 +495,10 @@ class Surface {
       now = this._sync(now, overwrite ? owns : undefined);
       if (overwrite) paintedSince = now;
       if (!selected.some(owns)) return now;
+      // После перехвата одна команда может продолжить несколько разных позиций.
+      for (const track of selected) if (owns(track)) {
+        track._phase = phase; track._origin = action === 'seek' ? time : track._elapsed;
+      }
       if (typeof action === 'function') {
         action(this, selected.filter(owns));
       } else {
@@ -534,6 +549,15 @@ export class Runtime {
   _operations = 0;
   private _subscribing = false;
   constructor(readonly _host: RuntimeHost = defaultHost) {}
+  _phaseTime(track: Track): CSSNumberish | null | undefined {
+    const groups = this._surfaces.get(track._group._element)!;
+    for (const key of nativeProperties) {
+      const source = groups[key];
+      if (source?._native) for (const other of source._tracks)
+        if (other._owner === track._owner && other._phase === track._phase &&
+            other._origin === track._origin && other._rate === track._rate) return source._native.currentTime;
+    }
+  }
   _notify(element: Element, key: string, action: () => void): void {
     const owner = this._surfaces.get(element)?.[key]?._track(key)?._owner;
     if (owner) owner._notifications++;
@@ -648,6 +672,7 @@ export class Runtime {
   _execute(drafts: readonly Draft[], total?: number, liveInput = false): Playback {
     const run = new Run(total ?? 0);
     const touched = new Set<Surface>();
+    const phase = {};
     let now: number | undefined;
     try {
       for (const draft of drafts) {
@@ -673,7 +698,7 @@ export class Runtime {
         track._retargets = retargets;
         track._group = group; track._value = first.slice(); track._velocity = first.slice();
         track._owner = undefined; track._elapsed = draft._reduced ? draft._program._duration : 0;
-        track._rate = 1; track._paused = false; track._stamp = now;
+        track._rate = 1; track._paused = false; track._stamp = now; track._phase = phase; track._origin = 0;
         group._sample(track);
         run._own(track, draft._reduced); group._attach(track);
       }
