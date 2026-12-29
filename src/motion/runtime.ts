@@ -306,7 +306,7 @@ class Surface {
     const state = this._nextTransforms;
     if (state) {
       // У пары нативных кадров должен совпадать состав transform даже на нулевом угле.
-      let translation = at !== 0;
+      let translation = true;
       for (const track of this._tracks) {
         const key = track._program._key;
         state[key] = coordinates(track, at)[0]!;
@@ -314,7 +314,7 @@ class Surface {
       }
       const plain = !state.rotate && !state.skewX && !state.skewY && state.scaleX === 1 && state.scaleY === 1;
       if (!at && plain && !state.x && !state.y) return 'none';
-      return transform(state, translation && plain);
+      return transform(state, plain && (!at || translation));
     }
     const track = this._tracks[0]!;
     return format(this._key, coordinates(track, at), track._unit);
@@ -704,7 +704,8 @@ export class Runtime {
       }
       const batch = this._host === defaultHost && touched.size > 1 ? Object.create(null) as NativeBatch : undefined;
       for (const group of touched) {
-        group._render();
+        // A live takeover starts on the last displayed pose. Write only the next frame.
+        if (!group._tracks.every(t => t._retargets > 1 && !t._reduced && t._elapsed < t._program._duration)) group._render();
         for (const track of group._tracks) if (track._elapsed >= track._program._duration) group._end(track, true);
         group._reconcile(batch);
       }

@@ -83,6 +83,28 @@ it('moving same-goal adoption never constructs discarded cold spring curves', as
   } finally { prior.stop(); next.stop(); }
 });
 
+for (const native of [false, true]) it(`turning a corner carries velocity on the axis already at its target, native=${native}`, async () => {
+  const h = harness(native);
+  const first = h.runtime.animate(h.element, { x: 100, y: 0 }, { duration: 100, ease: 'linear' });
+  if (native) h.effects[0]!.currentTime = 50;
+  h.step(50);
+  const x = h.pose('x');
+  const turn = h.runtime.animate(h.element, { x, y: 100 }, { spring: { mass: 1, stiffness: 100, damping: 20 } });
+  expect(await first.finished).toEqual({ status: 'stopped' });
+  h.effects[0]?.complete();
+  await Promise.resolve();
+  for (const dt of [8, 16, 32, 100, 240]) {
+    h.step(50 + dt);
+    expect(h.x()).toBeCloseTo(x + dt * Math.exp(-dt / 100), 6);
+  }
+  const next = h.runtime.animate(h.element, { x: -50, y: 20 }, { spring: { response: 300 } });
+  expect(await turn.finished).toEqual({ status: 'stopped' });
+  h.step(4000);
+  expect(await next.finished).toEqual({ status: 'finished' });
+  expect(h.x()).toBe(-50);
+  expect(h.renders.size).toBe(0);
+});
+
 for (const native of [false, true]) it(`a stream keeps the visible pose and momentum without compiling future frames, native=${native}`, async () => {
   const h = harness(native);
   // Critical damping with ω = 12 makes the exact pose independent of the segment compiler.
@@ -97,7 +119,9 @@ for (const native of [false, true]) it(`a stream keeps the visible pose and mome
     for (let i = 0; i < 48; i++) {
       const old = run;
       const target = i % 3 === 1 ? -i : 100 + i;
+      const writes = h.writes.length;
       run = start(target);
+      expect(h.writes).toHaveLength(writes);
       const track = [...run._tracks()][0]!;
       const a = track._value[0]! - target, b = track._velocity[0]! + 12 * a;
       expect(h.x()).toBe(track._value[0]);
