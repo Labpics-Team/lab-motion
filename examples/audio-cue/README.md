@@ -11,4 +11,4 @@ pnpm exec vite build --config examples/audio-cue/vite.config.mjs
 pnpm exec vite preview --config examples/audio-cue/vite.config.mjs --host 127.0.0.1 --port 4180
 ```
 
-В другом терминале `node examples/audio-cue/smoke.mjs` проверяет Chromium. Для Firefox и WebKit задайте `MOTION_BROWSER=firefox` или `MOTION_BROWSER=webkit`. Проверка проходит через публичный экспорт установленного архива, клавиатурный и указательный ввод нативной шкалы, RTL, фокус, ручной и системный режимы без движения. События `pagehide/pageshow` в smoke синтетические; фактическое восстановление из bfcache ими не доказано.
+В другом терминале запустите `node examples/audio-cue/smoke.mjs` для Chromium. Для Firefox и WebKit задайте `MOTION_BROWSER=firefox` или `MOTION_BROWSER=webkit`. Проверьте шкалу с клавиатурой и указателем, в режиме RTL и с отключённым движением. Чтобы проверить восстановление из кэша браузера, откройте другую страницу в той же вкладке и нажмите «Назад».

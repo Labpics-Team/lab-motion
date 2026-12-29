@@ -1,12 +1,10 @@
 # Разработка Lab Motion
 
-Назначение и подключение пакета — в [README](README.md), устройство —
-в [docs/architecture.md](docs/architecture.md), публичные контракты —
-в [документации](docs/index.md).
+[Что импортировать](README.md) · [Как устроено движение](docs/architecture.md) · [API](docs/api.md)
 
 ## Запустить проект
 
-Версии Node и pnpm заданы в `package.json`.
+В CI используется Node.js 24. Версия pnpm указана в [package.json](package.json). Из корня проекта выполните:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -14,49 +12,42 @@ pnpm check:static
 pnpm test
 ```
 
-`pnpm test` собирает пакет и выполняет Vitest. Для отдельной проверки:
+`pnpm test` собирает пакет, сверяет документацию с исходниками и запускает Vitest.
+Для проверки команд из [CI](.github/workflows/ci.yml) нужен Bash 4.1 или новее.
+В Windows подойдёт Git for Windows. Если Bash не нашёлся, задайте `GIT_BASH_PATH`.
 
-```sh
-pnpm exec vitest run test/spring-ode-oracle.test.ts
-pnpm exec playwright test --project=chromium
-```
+## Проверить изменение
 
-Браузерным сценариям нужен собранный `dist` (`pnpm build`) и браузер нужного
-проекта (`pnpm exec playwright install webkit`, если упал WebKit). Для отдельного
-падения из CI скопируйте строку `Run locally` из журнала и выполните её из корня
-репозитория в Bash. Если сбой зависит от соседних сценариев, повторите исходную
-команду всей доли из того же журнала.
+- **Физика пружины:** `pnpm exec vitest run test/spring-ode-oracle.test.ts`.
+- **Движение в браузере:** соберите пакет командой `pnpm build`, установите Chromium
+  (`pnpm exec playwright install chromium`) и запустите `pnpm test:browser`.
+- **Размер:** после сборки запустите `pnpm size`. Для таблицы в README берите байты
+  gzip из раздела `import-cost потребителя`, а не размер всего модуля.
+- **Скорость:** сравните `pnpm bench` до и после изменения на одной машине.
+- **Плагин Vite:** после сборки выполните `node scripts/compiler-acceptance.mjs --trace`.
+  Поле `refusal` покажет, почему вызов остался в браузерном коде.
 
-Проверкам команд workflow нужен
-Bash 4.1 или новее; в Windows используется Git for Windows, явный путь —
-`GIT_BASH_PATH`. Полный состав CI задают [workflows](.github/workflows/ci.yml).
-
-Математическое ядро проверяется без DOM и глобальных часов.
-Поведение DOM, WAAPI и layout проверяется в настоящем браузере.
-При изменении публичного поведения обновите соответствующий тест и справку.
-Команда `pnpm size` показывает, сколько весит каждый импорт после сборки и сжатия.
-Для сравнения скорости на одной машине запустите `pnpm bench` до и после изменения.
-Для отладки плагина Vite после сборки выполните
-`node scripts/compiler-acceptance.mjs --trace`. Поле `refusal` подскажет,
-почему плагин оставил вызов в браузерном коде.
+Чтобы повторить сбой браузерного теста из CI, выполните строку `Run locally`
+из журнала в Bash из корня проекта. Установите тот же браузер, например
+`pnpm exec playwright install webkit`. Если по отдельности тест проходит,
+запустите всю группу из того же журнала.
 
 ## Документация и примеры
 
-`docs/` одновременно служит исходником сайта VitePress.
-Навигация находится в `docs/.vitepress/`; примеры в `examples/` используют
-публичные импорты.
+Если изменили поведение API, обновите тест и пример для пользователя.
+Страницы из [docs](docs/) входят в npm-пакет и публикуются на сайте VitePress.
+Для просмотра правок запустите `pnpm docs:dev`. [Примеры приложений](examples/)
+импортируют библиотеку так же, как пользователь.
+
+Для проверки ссылок и импортов без сборки:
 
 ```sh
-pnpm docs:dev
-pnpm docs:build
-pnpm docs:preview
+pnpm check:docs-drift
+pnpm exec vitest run test/readme-facts.test.ts test/pack-release-boundary.test.ts
 ```
 
-`pnpm docs:test` проверяет собранный сайт. Для подпапки задайте
-`DOCS_BASE=/имя/` при сборке и preview.
+Для проверки сайта после `pnpm docs:build` запустите `pnpm docs:test`.
+Для просмотра сборки вручную — `pnpm docs:preview`. Если сайт доступен из
+подпапки, задайте `DOCS_BASE=/имя/` для всех трёх команд.
 
-## Доставка
-
-[Выпуск версии](docs/RELEASES.md) описывает команды публикации.
-Общий порядок review и merge находится в
-[Labpics delivery](https://github.com/Labpics-Team/.github/blob/main/docs/delivery.md).
+[Как выпустить новую версию](docs/RELEASES.md)

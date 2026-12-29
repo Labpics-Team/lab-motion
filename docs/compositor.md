@@ -1,11 +1,67 @@
 # Пружина под пальцем
 
-Пока вы тянете панель, она следует за пальцем. После отпускания браузер
-может довести её до цели, даже когда JavaScript занят. Поймайте панель
-на полпути, и новый жест начнётся с этого места.
+Для двух положений панели достаточно [`snap`](recipes.md#панель-и-карусель).
+Если нужно дождаться закрытия или [выбрать остановку после жеста](#панель-с-тремя-остановками),
+используйте `createCompositorFollow`. Для [перехода в CSS](#пружина-для-css-и-web-animations) хватит `springCSS`.
 
-Для двух положений достаточно [`snap`](recipes.md#панель-и-карусель).
-Здесь разберём, как выбирать между несколькими остановками.
+## Шторка с прерываемым закрытием
+
+Откройте шторку, закройте и тут же нажмите кнопку ещё раз. Шторка развернётся
+с текущей скоростью и останется на экране. Пример для 0.7.0.
+
+```html
+<button type="button" aria-controls="sheet" aria-expanded="false">Подробности</button>
+<section id="sheet" hidden
+  style="position:fixed; inset:auto 0 0; padding:2rem; background:Canvas; border-top:1px solid; transform:translateY(100%)">
+  Доставка завтра с 10:00 до 12:00
+</section>
+```
+
+```js
+import { createCompositorFollow } from '@labpics/motion/compositor/follow'
+import { createPresenceTransition } from '@labpics/motion/presence'
+
+const button = document.querySelector('[aria-controls="sheet"]')
+const sheet = document.getElementById('sheet')
+if (!(button instanceof HTMLButtonElement) || !sheet) {
+  throw new Error('Добавьте шторку и кнопку перед запуском примера')
+}
+
+const slide = createCompositorFollow({
+  target: sheet, property: 'transform', from: 100, to: 0,
+  spring: { response: 420, bounce: 0.2 },
+  format: y => `translateY(${y}%)`,
+  apply: value => { sheet.style.transform = String(value) },
+  matchMedia: window.matchMedia.bind(window),
+})
+
+const presence = createPresenceTransition({
+  enter() {
+    sheet.hidden = false
+    slide.retarget(0)
+    return slide
+  },
+  exit() {
+    slide.retarget(100)
+    return slide
+  },
+  onGone() { sheet.hidden = true },
+})
+
+const toggle = () => {
+  const open = button.getAttribute('aria-expanded') !== 'true'
+  button.setAttribute('aria-expanded', String(open))
+  presence.setPresent(open)
+}
+button.addEventListener('click', toggle)
+```
+
+Верните одну и ту же пружину из `enter` и `exit`. После `retarget` у неё уже
+новый `finished`. При повторном открытии `setPresent(false)` завершится со
+статусом `superseded`, а `onGone` не сработает. Прячьте шторку только в `onGone`.
+
+При удалении компонента вызовите `button.removeEventListener('click', toggle)`,
+`presence.destroy()` и `slide.destroy()` в таком порядке.
 
 ## Панель с тремя остановками
 
@@ -19,8 +75,8 @@ import { createCompositorFollow } from '@labpics/motion/compositor/follow'
 export function trackPanel(panel: HTMLElement, handle: HTMLElement) {
   const motion = createCompositorFollow({
     target: panel, property: 'transform', from: 0, to: 0,
-    spring: { mass: 1, stiffness: 170, damping: 26 },
-    format: y => 'translateY(' + y + 'px)',
+    spring: { response: 420, bounce: 0.2 },
+    format: y => `translateY(${y}px)`,
     apply: value => { panel.style.transform = String(value); },
     matchMedia: window.matchMedia.bind(window),
   });
@@ -48,9 +104,13 @@ export function trackPanel(panel: HTMLElement, handle: HTMLElement) {
   отпускания, даже если палец стоял на месте. Тогда панель не унаследует
   скорость давно закончившегося взмаха.
 
-`bindPointer` передаёт координаты в пикселях и время в секундах. Когда
-браузер отменяет жест, панель возвращается к прежней цели.
-При удалении компонента вызовите `dispose()` на результате `trackPanel`.
+`bindPointer` передаёт координаты в пикселях и `t` в секундах. Если слушаете
+события сами, передавайте сам `PointerEvent`: `motion.beginFollow(event)`,
+`motion.follow(y, event)`, `motion.settle(stop, event)`. Число `event.timeStamp`
+задано в миллисекундах, его нельзя подставлять вместо `t`.
+
+При отмене жеста панель возвращается к прежней цели. При удалении компонента
+вызовите `dispose()` на результате `trackPanel`.
 
 [Пример с кнопками и управлением фокусом](recipes.md#панель-и-карусель)
 
@@ -60,9 +120,7 @@ export function trackPanel(panel: HTMLElement, handle: HTMLElement) {
 Когда нужен контроль над одним числом внутри CSS-строки, создайте `CompositorSpring`.
 
 ```typescript
-import {
-  CompositorSpring,
-} from '@labpics/motion/compositor';
+import { CompositorSpring } from '@labpics/motion/compositor';
 
 const card = document.querySelector<HTMLElement>('.card')!;
 const slide = new CompositorSpring({
@@ -80,10 +138,15 @@ slide.start();
 следующего отрезка. Для точного совпадения с экраном оставьте `fill: 'both'`
 и линейную связь числа с координатой.
 
-Если карточка должна мягко догонять палец, вызовите `const live = slide.handoffToLive()`
+Чтобы карточка мягко догоняла палец, вызовите `const live = slide.handoffToLive()`
 один раз при захвате. Обновляйте `live.setTarget(x)` во время жеста. На отпускании
 вызовите `slide.handoffToCompositor(destination)`. После передачи движения
 браузеру старый `live` больше не управляет карточкой.
+
+`await slide.finished` возвращает `{ status: 'finished' }` при достижении цели
+и `{ status: 'stopped' }` после `slide.cancel()` или смены цели на ходу.
+Если прочитать `motion.finished` между `beginFollow` и `settle`, ожидание
+продолжится до конца движения после отпускания.
 
 Чтобы удержать позу, вызовите `slide.handoffToLive().stop()`. Сам `slide.stop()`
 снимает браузерный эффект, и под ним может оказаться прежний стиль.
@@ -119,22 +182,22 @@ if (!reduced.matches) list.start();
 
 ## Пружина для CSS и Web Animations
 
-```typescript
-import {
-  compileSpringLinear,
-} from '@labpics/motion/compositor';
+`springCSS` возвращает длительность и `linear()` одной строкой. Для дизайн-системы
+можно вызвать её при сборке и записать результат в CSS-переменную.
 
-const easing = compileSpringLinear({
-  mass: 1, stiffness: 170, damping: 26,
-});
-const transition = 'transform 0.6s ' + easing;
+```js
+import { springCSS } from '@labpics/motion/compositor'
+
+const transition = `transform ${springCSS({ response: 420, bounce: 0.2 })}`
 ```
 
-`compileSpringLinear` возвращает CSS-функцию `linear()`. Длительность перехода
-вы задаёте сами. Для `Element.animate` функция `compileSpringPlan` рассчитает
-и кадры, и длительность. `compileStaggerPlan` из `@labpics/motion/compositor/stagger`
-дополнительно вернёт задержки для каждого элемента. Все три функции можно
-вызывать без DOM.
+`response` — период пружины в миллисекундах. Длительность зависит и от затухания:
+чем больше `bounce` (от 0 до 1, не включая 1), тем дольше виден отскок.
+Вместо этой пары можно передать `mass`, `stiffness` и `damping`.
+
+- Свою длительность укажите вместе с `compileSpringLinear(spring)`: она вернёт только `linear()`.
+- Для `Element.animate` используйте `compileSpringPlan`: она рассчитает кадры и длительность.
+- Для группы `compileStaggerPlan` из `@labpics/motion/compositor/stagger` добавит задержки элементов.
 
 ## Как браузер выполняет движение
 

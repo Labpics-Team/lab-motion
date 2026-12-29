@@ -21,6 +21,11 @@ export default defineConfig({
       { text: 'Документация', link: '/getting-started' },
       { text: 'API', link: '/api' },
       { text: 'Рецепты', link: '/recipes' },
+      { text: pkg.version, items: [
+        { text: '0.6.0', link: 'https://github.com/Labpics-Team/lab-motion/blob/v0.6.0/docs/getting-started.md' },
+        { text: '0.5.0', link: 'https://github.com/Labpics-Team/lab-motion/blob/v0.5.0/docs/getting-started.md' },
+        { text: 'Все версии', link: 'https://github.com/Labpics-Team/lab-motion/tags' },
+      ] },
     ],
     sidebar: [
       { text: 'Начало', items: [
@@ -31,6 +36,7 @@ export default defineConfig({
       ] },
       { text: 'Движение', items: [
         { text: 'Состояние компонента', link: '/bindings' },
+        { text: 'Слои и сортировка', link: '/behaviors' },
         { text: 'Появление и уход', link: '/presence' },
         { text: 'Расположение элементов', link: '/projection' },
         { text: 'Переходы по ключу', link: '/smart' },
