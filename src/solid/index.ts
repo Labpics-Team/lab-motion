@@ -20,9 +20,9 @@
 import { createSignal, getOwner, onCleanup } from 'solid-js';
 import type { MotionValue, MotionValueOptions } from '../motion-value.js';
 import { createBoundValue } from '../internal/binding-value.js';
-import { type SpringParams } from '../spring.js';
 
-const DEFAULT_SPRING: SpringParams = { mass: 1, stiffness: 200, damping: 20 };
+type SpringOptions = MotionValueOptions['spring'] & Pick<MotionValueOptions, 'clamp'>;
+const DEFAULT_SPRING: SpringOptions = { mass: 1, stiffness: 200, damping: 20 };
 
 /**
  * Живой MotionValue + dispose. Для продвинутого управления (velocity,
@@ -30,10 +30,10 @@ const DEFAULT_SPRING: SpringParams = { mass: 1, stiffness: 200, damping: 20 };
  */
 export function createMotionValue(
   initial: number,
-  spring: SpringParams = DEFAULT_SPRING,
+  spring: SpringOptions = DEFAULT_SPRING,
   requestFrame?: MotionValueOptions['requestFrame'],
 ): [MotionValue, () => void] {
-  const mv = createBoundValue({ initial, spring, requestFrame });
+  const mv = createBoundValue({ initial, spring, clamp: spring.clamp ?? false, requestFrame });
   const dispose = (): void => {
     mv.destroy();
   };
@@ -42,29 +42,26 @@ export function createMotionValue(
 }
 
 /**
- * Числовой сигнал, анимируемый пружиной к цели.
+ * Пружина для числового сигнала. Для opacity укажите clamp: true.
  *
  * @returns [value, setTarget, destroy] — аксессор значения, установка цели
  *   (mid-flight подхватывает скорость), явная уборка для ownerless-кода.
  *
  * @example
  * ```tsx
- * const [x, setX] = createSpring(0, { mass: 1, stiffness: 300, damping: 30 });
+ * const [x, setX] = createSpring(0, { response: 360, bounce: 0.3 });
  * <div style={{ transform: `translateX(${x()}px)` }} onClick={() => setX(100)} />
  * ```
  */
 export function createSpring(
   initial: number,
-  spring: SpringParams = DEFAULT_SPRING,
+  spring: SpringOptions = DEFAULT_SPRING,
   reducedMotionMode: 'instant' | 'fade' = 'instant',
   requestFrame?: MotionValueOptions['requestFrame'],
 ): [() => number, (target: number) => void, () => void] {
   const [value, setValue] = createSignal(initial);
-  const [mv, disposeMv] = createMotionValue(initial, spring, requestFrame);
-
-  mv.onChange((v) => {
-    setValue(v);
-  });
+  const mv = createBoundValue({ initial, spring, clamp: spring.clamp ?? false, requestFrame });
+  mv.onChange(setValue);
 
   let destroyed = false;
   let target = initial;
@@ -75,14 +72,11 @@ export function createSpring(
     if (!destroyed && media?.matches) mv.snapTo(target);
   };
   media?.addEventListener?.('change', settleReduced);
-  // Слушателей чистит mv.destroy() (listeners.clear в ядре) — отдельная
-  // отписка была бы эквивалентным мутантом. Флаг не даёт адаптеру
-  // опрашивать среду и диспетчить в уже разрушенное ядро. Двойной destroy безопасен.
   const destroy = (): void => {
     if (destroyed) return;
     destroyed = true;
     media?.removeEventListener?.('change', settleReduced);
-    disposeMv();
+    mv.destroy();
   };
   if (getOwner() !== null) onCleanup(destroy);
 

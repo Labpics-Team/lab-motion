@@ -22,7 +22,9 @@
 
 import { MotionParamError } from './errors.js';
 import type { MatchMediaLike } from './internal/media-query.js';
-import { type SpringParams, springUnchecked, validateSpringForFrameLoop } from './spring.js';
+import { springUnchecked } from './spring.js';
+import { resolveSpring } from './internal/resolve-spring.js';
+import type { MotionSpring } from './motion/types.js';
 
 // ─── Константы ────────────────────────────────────────────────────────────────
 
@@ -38,7 +40,7 @@ export interface DriverOptions {
   /** Конечное значение анимации. Должно быть конечным. */
   readonly to: number;
   /** Параметры пружины. */
-  readonly spring: SpringParams;
+  readonly spring: MotionSpring;
   /**
    * Колбэк, вызываемый на каждом шаге с текущим значением.
    * При reduce=true вызывается однократно с финальным `to`.
@@ -61,11 +63,8 @@ export interface DriverOptions {
    */
   readonly initialTimeScale?: number | undefined;
   /**
-   * Clamp emitted values to [from, to].
-   *
-   * Default `true` (легаси CSS-safe). `false` — честная пружина: underdamped
-   * overshoot/bounce эмитится (аналитическая траектория без среза); финальный
-   * settle — ровно `to`, non-finite защита остаётся в силе.
+   * Ограничить движение отрезком от from до to, например для opacity.
+   * При положительном bounce отскок виден, если не задать clamp: true.
    */
   readonly clamp?: boolean | undefined;
 }
@@ -174,14 +173,13 @@ export function createDriver(opts: DriverOptions): AnimationControls {
   if (!Number.isFinite(to)) {
     throw new MotionParamError('LM027');
   }
-  validateSpringForFrameLoop(opts.spring);
+  const spring = resolveSpring(opts.spring);
 
   const range = to - from;
   const absRange = Math.abs(range);
   const lo = range >= 0 ? from : to;
   const hi = range >= 0 ? to : from;
-  // Клэмп-режим: default true; явный false = честная пружина (overshoot эмитится).
-  const bounded = opts.clamp !== false;
+  const bounded = opts.clamp ?? !opts.spring.bounce;
 
   // Флаг overflow: |from| + |to| > MAX_VALUE → range = ±Infinity.
   const overflowRange = !Number.isFinite(range);
@@ -255,7 +253,7 @@ export function createDriver(opts: DriverOptions): AnimationControls {
 
     // Прямой кадр передаёт готовый снимок: проверка сходимости и эмит делят
     // один вызов солвера. seek/progress/cancel остаются независимыми чтениями.
-    const r = sampled ?? springUnchecked(opts.spring, clamped);
+    const r = sampled ?? springUnchecked(spring, clamped);
     const raw = from + r.value * range;
 
     // CSS-safety guard: overflow, NaN или ∞ → snap to to.
@@ -276,7 +274,7 @@ export function createDriver(opts: DriverOptions): AnimationControls {
     if (clamped === Infinity) return 1;
     if (clamped === 0) return 0;
 
-    const r = springUnchecked(opts.spring, clamped);
+    const r = springUnchecked(spring, clamped);
     return clamp(r.value, 0, 1);
   }
 
@@ -375,7 +373,7 @@ export function createDriver(opts: DriverOptions): AnimationControls {
         settle(to);
         return;
       }
-      forwardState = springUnchecked(opts.spring, Math.max(0, _vt));
+      forwardState = springUnchecked(spring, Math.max(0, _vt));
       if (isConvergedState(forwardState)) {
         _tickActive = false;
         settle(to);
@@ -478,7 +476,7 @@ export function createDriver(opts: DriverOptions): AnimationControls {
       // springUnchecked отдаёт нормированную (progress/s) скорость с конечными
       // стражами; денормализация в units/s — умножение на range (границы
       // солвера — единственное место нормировки, инвариант #93).
-      const vel = springUnchecked(opts.spring, clamped).velocity * range;
+      const vel = springUnchecked(spring, clamped).velocity * range;
       // `+ 0` схлопывает −0 (underflow экспонент при range<0 даёт 0·(−range)=−0).
       return Number.isFinite(vel) ? vel + 0 : 0;
     },

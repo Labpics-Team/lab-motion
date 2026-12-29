@@ -1,5 +1,6 @@
 import { DEFAULT_DURATION_MS, DEFAULT_SPRING, STANDARD_EASING_COORDS } from '../internal/motion-defaults.js';
 import { cubicBezierUnchecked } from '../internal/cubic-bezier.js';
+import { responseSpring } from '../internal/resolve-spring.js';
 import { validateSpringForFrameLoop, type SpringParams } from '../spring.js';
 import type { MotionOptions, MotionProperties, MotionScalar, MotionSpring, MotionResult } from './types.js';
 
@@ -64,8 +65,7 @@ export function physics(input: MotionSpring | undefined): SpringParams {
     const period = number(response ?? 320, 'response', Number.MIN_VALUE);
     const b = number(bounce ?? 0, 'bounce', 0);
     if (b >= 1) failMotion('bounce < 1');
-    const frequency = (2 * Math.PI * 1000) / period;
-    result = { mass: 1, stiffness: frequency * frequency, damping: 2 * (1 - b) * frequency };
+    result = responseSpring(period, b);
   }
   validateSpringForFrameLoop(result);
   return result;
