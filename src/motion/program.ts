@@ -31,8 +31,8 @@ export function format(key: string, value: readonly number[], unit: string): str
 }
 export function transform(values: Readonly<Record<string, number>>, translationOnly = false): string {
   const translation = `translate(${values.x}px,${values.y}px)`;
-  // Полная топология сохраняется для любой активной оси помимо x/y.
-  return translationOnly ? translation : `${translation} rotate(${values.rotate}deg) skew(${values.skewX}deg,${values.skewY}deg) scale(${values.scaleX},${values.scaleY})`;
+  // A bare translate rounds small offsets in Chromium. Keep the same scale operation as a full pose.
+  return translationOnly ? `${translation} scale(1)` : `${translation} rotate(${values.rotate}deg) skew(${values.skewX}deg,${values.skewY}deg) scale(${values.scaleX},${values.scaleY})`;
 }
 
 export interface Segment {

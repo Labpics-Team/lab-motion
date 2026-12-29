@@ -20,32 +20,26 @@ export function playhead(playback: Playback): MotionPlayback {
     failMotion('playhead: свойства контролов недоступны');
   let lastTime: number | undefined = run.duration === 0 ? 0 : undefined;
   let lastRate: number | undefined = run._groups.size ? 1 : undefined;
+  // An adopted group can include different clocks or rates. Expose only a shared value.
+  const shared = (rate: boolean): number | undefined => {
+    let now: number | undefined, value: number | undefined;
+    for (const track of run._tracks()) {
+      const group = track._group;
+      const current = rate ? track._rate : group._busy ? track._elapsed :
+        group._position(track, now ??= number(group._engine._host.now(), 'clock'), group._native?.currentTime);
+      if (value !== undefined && value !== current) return;
+      value = current;
+    }
+    return value ?? (rate ? lastRate : lastTime);
+  };
   Object.defineProperties(run, {
-    time: { get(): number | undefined {
-      let now: number | undefined, position: number | undefined;
-      for (const track of run._tracks()) {
-        const group = track._group;
-        now ??= number(group._engine._host.now(), 'clock');
-        const current = group._busy ? track._elapsed
-          : group._position(track, now, group._native?.currentTime);
-        if (position !== undefined && position !== current) return undefined;
-        position = current;
-      }
-      return position ?? lastTime;
-    } },
+    time: { get: () => shared(false) },
     timeScale: {
-      get(): number | undefined {
-        let rate: number | undefined;
-        for (const track of run._tracks()) {
-          if (rate !== undefined && rate !== track._rate) return undefined;
-          rate = track._rate;
-        }
-        return rate ?? lastRate;
-      },
+      get: () => shared(true),
       set(value: number) {
         if (!run._groups.size) return;
         const rate = number(value, 'timeScale');
-        run._apply((group, tracks) => applyRate(group, tracks, rate));
+        run._apply((track, effect) => applyRate(track, effect, rate));
       },
     },
     reverse: { value(): void { run._apply(applyRate); } },
@@ -55,27 +49,11 @@ export function playhead(playback: Playback): MotionPlayback {
 }
 
 /** Подключается только представлением playhead, не является отдельным исполнителем. */
-function applyRate(group: Parameters<ControlOperation>[0], tracks: Parameters<ControlOperation>[1], rate?: number): void {
-  const requested = rate ?? -tracks[0]!._rate, effect = group._native;
-  if (requested >= 0 && effect && tracks.length === group._tracks.length &&
-      typeof effect.updatePlaybackRate === 'function') {
-    group._lock(true);
-    try {
-      // Отложенная смена скорости в WebKit сбрасывает позу при нуле.
-      if (requested) effect.updatePlaybackRate(requested);
-      else effect.playbackRate = 0;
-      for (const track of tracks) {
-        track._rate = rate ?? -track._rate;
-        group._sample(track);
-      }
-    } finally { group._lock(false); }
-    return;
-  }
-  group._detach();
-  for (const track of tracks) {
-    track._rate = rate ?? -track._rate;
-    group._sample(track);
-  }
-  group._render();
-  for (const track of tracks) if (!track._paused && group._ended(track)) group._end(track, true);
+function applyRate(track: Parameters<ControlOperation>[0], effect?: Animation, rate = -track._rate): boolean {
+  track._rate = rate;
+  if (!effect || rate < 0 || typeof effect.updatePlaybackRate !== 'function') return false;
+  // Отложенная смена скорости в WebKit сбрасывает позу при нуле.
+  if (rate) effect.updatePlaybackRate(rate);
+  else effect.playbackRate = 0;
+  return true;
 }
