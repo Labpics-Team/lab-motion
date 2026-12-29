@@ -86,7 +86,7 @@ describe('drive() non-finite from/to — MotionParamError at entry (regression l
   });
 
   it('error exposes a stable code and the invalid value', () => {
-    let caughtMessage = '';
+    let caughtCode = '';
     try {
       drive({
         from: Number.NaN,
@@ -95,9 +95,9 @@ describe('drive() non-finite from/to — MotionParamError at entry (regression l
         spring: { mass: 1, stiffness: 100, damping: 10 },
       });
     } catch (e) {
-      caughtMessage = (e as Error).message;
+      caughtCode = (e as MotionParamError).code;
     }
-    expect(caughtMessage).toBe('LM023');
+    expect(caughtCode).toBe('LM023');
   });
 
   it('error is instanceof MotionParamError AND Error', () => {

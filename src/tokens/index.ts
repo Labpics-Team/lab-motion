@@ -117,10 +117,10 @@ export type EasingTokenName = keyof typeof easing;
  */
 export function springFromDurationBounce(durationS: number, bounce: number): SpringParams {
   if (!Number.isFinite(durationS) || durationS <= 0) {
-    throw new MotionParamError('LM108');
+    throw new MotionParamError('LM108: duration > 0 s');
   }
   if (!Number.isFinite(bounce) || bounce < 0 || bounce >= 1) {
-    throw new MotionParamError('LM109');
+    throw new MotionParamError('LM109: 0 <= bounce < 1');
   }
   const dampingRatio = 1 - bounce;
   const omega0 = (2 * Math.PI) / durationS;

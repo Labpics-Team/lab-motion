@@ -109,10 +109,10 @@ export function settleTimeUpperBound(p: SpringParams, v0 = 0): number {
  */
 export function validateSpringPhysics(p: SpringParams): void {
   if (!Number.isFinite(p.mass) || p.mass <= 0) {
-    throw new MotionParamError('LM088');
+    throw new MotionParamError('LM088: mass > 0');
   }
   if (!Number.isFinite(p.stiffness) || p.stiffness <= 0) {
-    throw new MotionParamError('LM089');
+    throw new MotionParamError('LM089: stiffness > 0');
   }
   // Домен damping включает границу представимости (не бюджет исполнителя):
   // за ζ² > MAX_VALUE полюса вырождаются в double и солвер молча врёт нулём
@@ -122,7 +122,7 @@ export function validateSpringPhysics(p: SpringParams): void {
   // ζ<0; Infinity/overflow → ζ² превышает MAX. √k·√m устойчиво к переполнению.
   const zeta = p.damping / (2 * Math.sqrt(p.stiffness) * Math.sqrt(p.mass));
   if (!(zeta >= 0 && zeta * zeta < 1 / 0)) {
-    throw new MotionParamError('LM090');
+    throw new MotionParamError('LM090: damping >= 0');
   }
 }
 
@@ -144,17 +144,17 @@ export function validateSpringForFrameLoop(p: SpringParams): void {
   // пинует тест. ζ-гард здесь не нужен: вырожденные полюса дают settle=Infinity
   // и отвергаются бюджетом ниже (LM091) — класс «молча неверно» не проходит.
   if (!Number.isFinite(p.mass) || p.mass <= 0) {
-    throw new MotionParamError('LM088');
+    throw new MotionParamError('LM088: mass > 0');
   }
   if (!Number.isFinite(p.stiffness) || p.stiffness <= 0) {
-    throw new MotionParamError('LM089');
+    throw new MotionParamError('LM089: stiffness > 0');
   }
   if (!Number.isFinite(p.damping) || p.damping < 0) {
-    throw new MotionParamError('LM090');
+    throw new MotionParamError('LM090: damping >= 0');
   }
   // SETTLE_BUDGET_S из ADR 0002. Не вычисляем его при импорте модуля.
   if (!(settleTimeAtRestUpperBound(p) <= MAX_FRAMES * FIXED_DT_S)) {
-    throw new MotionParamError('LM091');
+    throw new MotionParamError('LM091: spring must settle in 33s');
   }
 }
 

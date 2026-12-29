@@ -168,10 +168,10 @@ export function createDriver(opts: DriverOptions): AnimationControls {
 
   // ── Валидация входных данных (eagerly, до создания Promise) ───────────────
   if (!Number.isFinite(from)) {
-    throw new MotionParamError('LM026');
+    throw new MotionParamError('LM026: finite from required');
   }
   if (!Number.isFinite(to)) {
-    throw new MotionParamError('LM027');
+    throw new MotionParamError('LM027: finite to required');
   }
   const spring = resolveSpring(opts.spring);
 

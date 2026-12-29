@@ -25,9 +25,9 @@ function prefersReducedMotion(matchMedia: MatchMediaLike | undefined): boolean {
 /** Run once. Bounded properties such as opacity move monotonically toward the goal. */
 export function drive(opts: DriveOptions): Promise<void> {
   const { from, to, onStep, initialVelocity = 0 } = opts;
-  if (!Number.isFinite(from)) throw new MotionParamError('LM023');
-  if (!Number.isFinite(to)) throw new MotionParamError('LM024');
-  if (!Number.isFinite(initialVelocity)) throw new MotionParamError('LM025');
+  if (!Number.isFinite(from)) throw new MotionParamError('LM023: finite from required');
+  if (!Number.isFinite(to)) throw new MotionParamError('LM024: finite to required');
+  if (!Number.isFinite(initialVelocity)) throw new MotionParamError('LM025: finite initialVelocity required');
   const clamp = opts.clamp ?? !opts.spring?.bounce;
   const value = new MotionValue({ initial: from, initialVelocity, spring: opts.spring, requestFrame: opts.requestFrame, clamp });
   if (from === to) return Promise.resolve();

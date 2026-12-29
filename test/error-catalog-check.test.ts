@@ -28,6 +28,14 @@ describe('error catalog checker', () => {
     expect(errors).toEqual([]);
   });
 
+  it('accepts a static hint while checking the code, not the prose', () => {
+    const errors = validateErrorCatalog({
+      catalogText: catalog([row('LM001')]),
+      sources: [['src/range.ts', "throw new MotionParamError('LM001: x > 0');"]],
+    });
+    expect(errors).toEqual([]);
+  });
+
   it('fail-closed отвергает prose, неизвестный код и дополнительные аргументы', () => {
     const errors = validateErrorCatalog({
       catalogText: catalog([row('LM001')]),

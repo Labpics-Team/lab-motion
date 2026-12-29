@@ -26,7 +26,7 @@ const solverSample = { value: 0, velocity: 0 };
 const noop = () => {};
 
 function finite(v: number): number {
-  if (!Number.isFinite(v)) throw new MotionParamError('LM045');
+  if (!Number.isFinite(v)) throw new MotionParamError('LM045: finite value required');
   return v;
 }
 

@@ -148,7 +148,7 @@ describe('convergence-class guard — wall-clock-stall class (regression lock)',
           matchMedia: noReduceMedia(),
         });
       } catch (e) {
-        msg = (e as Error).message;
+        msg = (e as MotionParamError).code;
       }
       expect(msg).toBe('LM091');
     });
@@ -266,7 +266,7 @@ describe('convergence-class guard — wall-clock-stall class (regression lock)',
           matchMedia: noReduceMedia(),
         });
       } catch (e) {
-        msg = (e as Error).message;
+        msg = (e as MotionParamError).code;
       }
       expect(msg).toBe('LM091');
     });

@@ -315,7 +315,7 @@ describe('drive initialVelocity — non-finite → MotionParamError рано (cl
     }
     expect(caught).toBeInstanceOf(MotionParamError);
     expect(caught).toBeInstanceOf(Error);
-    expect((caught as Error).message).toBe('LM025');
+    expect((caught as MotionParamError).code).toBe('LM025');
   });
 });
 

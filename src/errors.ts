@@ -21,15 +21,12 @@ export class MotionParamError extends Error {
   override readonly name = 'MotionParamError';
   declare readonly code: MotionParamErrorCode;
 
-  /**
-   * Старый строковый конструктор остаётся совместимым. Внутренние границы
-   * передают только статический код; причины и исправления живут в каталоге.
-   */
-  constructor(messageOrCode: string) {
-    super(messageOrCode);
-    this.code = messageOrCode <= LAST_MOTION_PARAM_ERROR_CODE &&
-      MOTION_PARAM_ERROR_CODE.test(messageOrCode)
-      ? messageOrCode as MotionParamErrorCode
+  /** The message may contain a short static hint. Catch by code, never by text. */
+  constructor(message: string) {
+    super(message);
+    const code = message.split(': ', 1)[0]!;
+    this.code = code <= LAST_MOTION_PARAM_ERROR_CODE && MOTION_PARAM_ERROR_CODE.test(code)
+      ? code as MotionParamErrorCode
       : 'LM000';
   }
 }
