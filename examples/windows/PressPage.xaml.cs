@@ -19,6 +19,7 @@ public sealed partial class PressPage : Page
     private readonly Window window;
     private SystemPreferenceNotifications? notifications;
     private bool? observedSystemAnimation;
+    private readonly DispatcherTimer preferenceCheck = new();
     private bool windowClosed;
     private ScalarMotion? motion;
     private long pressedToken;
@@ -58,8 +59,17 @@ public sealed partial class PressPage : Page
         enabledToken = Press.RegisterPropertyChangedCallback(Control.IsEnabledProperty, Changed);
         Animation.Checked += PreferenceChanged;
         Animation.Unchecked += PreferenceChanged;
+        preferenceCheck.Tick += CheckSystemPreference;
         trace?.Add("attached", new { scale = XamlRoot.RasterizationScale });
         Update("attach");
+    }
+
+    // Windows может изменить значение без AnimationsEnabledChanged.
+    private void CheckSystemPreference(object? sender, object args)
+    {
+        if (preferenceCheck.IsEnabled && notifications is { IsActive: true } subscription
+            && observedSystemAnimation != settings.AnimationsEnabled)
+            ApplySystemPreference(subscription);
     }
 
     private void Changed(DependencyObject sender, DependencyProperty property)
@@ -240,6 +250,12 @@ public sealed partial class PressPage : Page
         var localAnimation = Animation.IsChecked == true;
         var systemAnimation = settings.AnimationsEnabled;
         observedSystemAnimation = systemAnimation;
+        preferenceCheck.Stop();
+        if (localAnimation)
+        {
+            preferenceCheck.Interval = TimeSpan.FromMilliseconds(systemAnimation ? 50 : 250);
+            preferenceCheck.Start();
+        }
         State.Text = pressed ? "Нажато" : "Отпущено";
         trace?.Add("intent", new
         {
@@ -284,6 +300,11 @@ public sealed partial class PressPage : Page
             trace?.Add("error", new { operation = id, type = error.GetType().Name, message = error.Message });
             trace?.Flush();
             if (id == operation && ReferenceEquals(current, motion)) State.Text = error.Message;
+        }
+        finally
+        {
+            // Завершение заменённой команды не останавливает проверку её преемника.
+            if (systemAnimation && id == operation && ReferenceEquals(current, motion)) preferenceCheck.Stop();
         }
     }
 
@@ -388,6 +409,8 @@ public sealed partial class PressPage : Page
         {
             Attempt(() => Press.UnregisterPropertyChangedCallback(ButtonBase.IsPressedProperty, pressedToken));
             Attempt(() => Press.UnregisterPropertyChangedCallback(Control.IsEnabledProperty, enabledToken));
+            preferenceCheck.Stop();
+            preferenceCheck.Tick -= CheckSystemPreference;
             Animation.Checked -= PreferenceChanged;
             Animation.Unchecked -= PreferenceChanged;
             ++operation;
