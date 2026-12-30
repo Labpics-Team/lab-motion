@@ -2,7 +2,7 @@ import { tryParseValue } from '../value/parse.js';
 import { sampleSpringBasisUnchecked, type MutableSpringBasis } from '../internal/solver.js';
 import { springStep, BASE_GRID_MAX, restingHorizon } from '../compositor/segmenter.js';
 import type { SpringParams } from '../spring.js';
-import { failMotion, number, type Timing } from './model.js';
+import { failMotion, isVariable, number, type Timing } from './model.js';
 import type { MotionScalar } from './types.js';
 
 export const TRANSFORMS: Readonly<Record<string, number>> = { x: 0, y: 0, rotate: 0, skewX: 0, skewY: 0, scaleX: 1, scaleY: 1 };
@@ -44,6 +44,8 @@ export interface Segment {
   readonly _to: readonly number[];
   readonly _velocity: readonly number[];
   readonly _timing: Timing;
+  /** Live CSS endpoint. Numeric coordinates remain available to the sampler. */
+  readonly _theme?: string;
   /** Допуск для всей траектории, включая вклад начальной скорости. */
   readonly _tolerance?: number;
 }
@@ -55,7 +57,7 @@ export interface Program {
   readonly _identity: readonly unknown[] | undefined;
 }
 
-function segment(from: Point, to: Point, velocity: readonly number[], timing: Timing, at: number, duration: number): Segment {
+function segment(from: Point, to: Point, velocity: readonly number[], timing: Timing, at: number, duration: number, target?: MotionScalar): Segment {
   if (from._unit !== to._unit || from._coordinates.length !== to._coordinates.length)
     failMotion('Разные единицы from/to');
   const spring = timing._spring;
@@ -76,10 +78,11 @@ function segment(from: Point, to: Point, velocity: readonly number[], timing: Ti
   }
   const end = at + duration;
   if (!Number.isFinite(end) || duration < 0 || duration > 0 && end === at) failMotion('Непредставимая длительность');
-  return { _at: at, _end: end, _unit: from._unit, _from: from._coordinates, _to: to._coordinates, _velocity: velocity, _timing: timing, _tolerance: tolerance };
+  const _theme = from._unit === 'color' && target !== undefined && isVariable(target) ? target : undefined;
+  return { _at: at, _end: end, _unit: from._unit, _from: from._coordinates, _to: to._coordinates, _velocity: velocity, _timing: timing, _tolerance: tolerance, _theme };
 }
 
-export function program(key: string, from: Point, values: readonly MotionScalar[], authored: boolean, timing: Timing, initialVelocity: readonly number[], offset = 0): Program {
+export function program(key: string, from: Point, values: readonly MotionScalar[], authored: boolean, timing: Timing, initialVelocity: readonly number[], offset = 0, source?: readonly MotionScalar[]): Program {
   const start = authored ? 1 : 0, count = values.length - start;
   const times = authored ? timing._times : undefined;
   if (times && times.length !== values.length) failMotion('times: другая длина');
@@ -92,11 +95,11 @@ export function program(key: string, from: Point, values: readonly MotionScalar[
     const a = times?.[i] ?? i / count;
     const b = times?.[i + 1] ?? (i + 1) / count;
     _segments[i] = segment(current, next, i === 0 ? initialVelocity : zeroVelocity, timing,
-      offset + timing._delay + a * duration, (b - a) * duration);
+      offset + timing._delay + a * duration, (b - a) * duration, source?.[i + start]);
     current = next;
   }
   const last = _segments.at(-1)!;
-  const _identity = authored ? undefined : [from._unit, ...last._to, timing._spring?.mass, timing._spring?.stiffness, timing._spring?.damping,
+  const _identity = authored ? undefined : [last._theme ?? from._unit, ...last._to, timing._spring?.mass, timing._spring?.stiffness, timing._spring?.damping,
     timing._duration, timing._cssEase ?? timing._ease, last._at];
   return { _key: key, _segments, _duration: last._end, _identity };
 }
@@ -200,7 +203,8 @@ export function turn(tracks: readonly { _program: Program }[], state?: Record<st
   return [flight, 'linear', { offset, transform: values }];
 }
 
-export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1, flight?: Flight): string {
+export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1, flight?: Flight,
+  theme?: { _p: number; _dp: number }): Segment {
   const _segments = program._segments;
   let end = _segments.length, at = time >= program._duration ? end - 1 : 0;
   while (at + 1 < end) {
@@ -212,7 +216,8 @@ export function sample(program: Program, time: number, value: number[], velocity
   const _elapsed = Math.max(0, time - segment._at), duration = segment._end - segment._at;
   if (time >= (flight ? segment._at + flight._duration : segment._end)) {
     for (let i = 0; i < segment._to.length; i++) { value[i] = segment._to[i]!; velocity[i] = 0; }
-    return segment._unit;
+    if (segment._theme && theme) { theme._p = 1; theme._dp = 0; }
+    return segment;
   }
   let p = _elapsed ? Math.min(1, _elapsed / duration) : 0, dp = 0;
   if (_elapsed && segment._timing._spring) {
@@ -252,5 +257,16 @@ export function sample(program: Program, time: number, value: number[], velocity
     if (rate !== 1) velocity[i] = rate === 0 ? 0 : velocity[i]! * rate;
     number(value[i], 'value'); number(velocity[i], 'velocity');
   }
-  return segment._unit;
+  if (segment._theme && theme) { theme._p = p; theme._dp = dp * rate; }
+  return segment;
+}
+
+/** Replace just the target contribution; the initial velocity term stays intact. */
+let relativeRGB: boolean | undefined;
+export function themeColor(segment: Segment, value: readonly number[], p: number): string | undefined {
+  if (relativeRGB ??= globalThis.CSS?.supports('color', 'rgb(from red sqrt(r * r) g b)')) {
+    const base = (i: number) => value[i]! - p * segment._to[i]!;
+    const rgb = ['r', 'g', 'b'].map((c, i) => `sqrt(clamp(0,${base(i)} + ${p} * ${c} * ${c},65025))`);
+    return `rgb(from ${segment._theme} ${rgb.join(' ')} / calc(${base(3)} + ${p} * alpha))`;
+  }
 }

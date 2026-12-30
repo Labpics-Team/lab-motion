@@ -55,9 +55,10 @@ export interface ParsedColor {
 
 const HEX_RE = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
-// Hue в legacy comma-синтаксисе имеет знак, но не процент;
-// angle-единицы modern space-синтаксиса здесь по-прежнему не принимаются.
-const RGB_RE = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/i;
+const RGB_RE = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*((?:\d*\.)?\d+%?))?\s*\)$/i;
+// Две грамматики CSS: пробелы требуют «/» перед alpha, запятые — запятую.
+const RGB_SPACE_RE = /^rgba?\(\s*([+-]?(?:\d*\.)?\d+%?)\s+([+-]?(?:\d*\.)?\d+%?)\s+([+-]?(?:\d*\.)?\d+%?)(?:\s*\/\s*([+-]?(?:\d*\.)?\d+%?))?\s*\)$/i;
+// Hue в legacy comma-синтаксисе имеет знак, но не процент.
 const HSL_RE = /^hsla?\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?%?)\s*,\s*(\d+(?:\.\d+)?%?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/i;
 
 /**
@@ -66,7 +67,7 @@ const HSL_RE = /^hsla?\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?%?)\s*,\s*(\d+(
  *
  * Поддержка:
  *   hex: #rgb, #rrggbb, #rgba, #rrggbbaa
- *   rgb: rgb(r, g, b), rgba(r, g, b, a) — r,g,b ∈ [0,255], a ∈ [0,1]
+ *   rgb: rgb(r, g, b), rgba(r, g, b, a), rgb(r g b / a) — числа или проценты
  *   hsl: hsl(h, s%, l%), hsla(h, s%, l%, a) — h ∈ [0,360], s/l ∈ [0,100]
  */
 export function parseColor(value: string): ParsedColor | null {
@@ -87,11 +88,11 @@ export function parseColor(value: string): ParsedColor | null {
   }
 
   const rgb = s[0] === 'r' || s[0] === 'R';
-  const match = (rgb ? RGB_RE : HSL_RE).exec(s);
+  const match = (rgb ? s.includes(',') ? RGB_RE : RGB_SPACE_RE : HSL_RE).exec(s);
   if (!match) return null;
-  const a = match[4] === undefined ? 1 : clamp01(+match[4]);
+  const a = match[4] === undefined ? 1 : parsePct(match[4]);
   if (rgb) return { kind: 'color', format: 'rgb',
-    r: clamp255(+match[1]), g: clamp255(+match[2]), b: clamp255(+match[3]), a };
+    r: channel(match[1]), g: channel(match[2]), b: channel(match[3]), a };
 
   const h = parseHue(match[1]), sv = parsePct(match[2]), lv = parsePct(match[3]);
   const { r, g, b } = hslToRgb(h, sv, lv);
@@ -246,6 +247,10 @@ export function rgbToHsl(r: number, g: number, b: number): { h: number; s: numbe
 }
 
 // ── Вспомогательные зажимы ────────────────────────────────────────────────────
+
+function channel(text: string): number {
+  return text.endsWith('%') ? parsePct(text) * 255 : clamp255(+text);
+}
 
 function clamp255(x: number): number {
   const f = clampFinite(x);

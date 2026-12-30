@@ -2,7 +2,7 @@ import { tryParseUnit } from '../value/units.js';
 import { attemptAll, rethrow } from './attempt-all.js';
 import { frame, type FrameLoop } from '../frame/index.js';
 import { FINISHED, STOPPED, MAX_CHANNELS, failMotion, number, properties, timing, authoredTiming, isVariable, type PropertyInput, type Timing } from './model.js';
-import { TRANSFORMS, isTransform, format, point, program, sample, transform, translation, zeroVelocity, nativeEase, turn, type Point, type Program, type Segment, type Flight } from './program.js';
+import { TRANSFORMS, isTransform, format, point, program, sample, themeColor, transform, translation, zeroVelocity, nativeEase, turn, type Point, type Program, type Segment, type Flight } from './program.js';
 import type { MotionOptions, MotionProperties, MotionResult, MotionScalar, MotionTarget, Playback, PlaybackState } from './types.js';
 
 export interface RuntimeHost {
@@ -103,7 +103,9 @@ type ControlAction = 'pause' | 'play' | 'seek' | 'stop' | 'finish' | ControlOper
 // A prepared binding is the same object that will become the live track.
 export interface Draft { _group: Surface; readonly _program: Program; readonly _reduced: boolean }
 interface Track extends Draft {
-  _unit: string;
+  _segment: Segment;
+  _p: number;
+  _dp: number;
   _value: number[];
   _velocity: number[];
   _owner: Run | undefined;
@@ -281,7 +283,20 @@ class Surface {
   }
   _read(key: string): Origin {
     const track = this._track(key);
-    if (track) return { _coordinates: [...track._value], _unit: track._unit, _velocity: [...track._velocity] };
+    if (track) {
+      const { _unit, _theme, _to } = track._segment;
+      const _coordinates = [...track._value], _velocity = [...track._velocity];
+      // Resolve once on takeover or stop, never during a render loop.
+      if (_theme) {
+        const target = point(key, this._engine._resolveValue(this._element, key, _theme));
+        for (let i = 0; i < 4; i++) {
+          const delta = target._coordinates[i]! - _to[i]!;
+          _coordinates[i] += delta * track._p;
+          _velocity[i] += delta * track._dp;
+        }
+      }
+      return { _coordinates, _unit, _velocity };
+    }
     if (this._transforms) return { _coordinates: [this._transforms[key]!], _unit: '', _velocity: zeroVelocity };
     const text = this._engine._host.styles(this._element).getPropertyValue(key);
     return { ...point(key, key === 'opacity' ? text === '' ? 1 : Number(text) : text || 0), _velocity: zeroVelocity };
@@ -317,10 +332,10 @@ class Surface {
     } finally { this._lock(false); }
   }
   _sample(track: Track, rate: number = this._native?.playbackRate ?? track._rate): void {
-    track._unit = sample(track._program, track._elapsed, track._value, track._velocity,
-      track._paused ? 0 : rate, track._flight);
+    track._segment = sample(track._program, track._elapsed, track._value, track._velocity,
+      track._paused ? 0 : rate, track._flight, track);
   }
-  private _text(at: 0 | 1 | 2 = 0, intermediate?: boolean): string {
+  private _text(at: 0 | 1 | 2 = 0, intermediate?: boolean, freeze?: boolean): string {
     const state = this._nextTransforms;
     if (state) {
       for (const track of this._tracks) state[track._program._key] = coordinates(track, at)[0]!;
@@ -329,17 +344,23 @@ class Surface {
       const xy = !at && translation(state);
       return xy && !state.x && !state.y ? 'none' : transform(state, xy && intermediate);
     }
-    const track = this._tracks[0]!;
-    return format(this._key, coordinates(track, at), track._unit);
+    const track = this._tracks[0]!, segment = track._segment;
+    if (segment._theme) {
+      if (freeze) return format(this._key, this._read(this._key)._coordinates, segment._unit);
+      if (track._elapsed >= segment._end) return segment._theme;
+      const text = themeColor(segment, track._value, track._p);
+      if (text) return text;
+    }
+    return format(this._key, coordinates(track, at), segment._unit);
   }
-  _render(intermediate?: boolean): void {
+  _render(intermediate?: boolean, freeze?: boolean): void {
     if (!this._tracks.length) return;
     this._lock(true);
     const effect = this._native;
     if (effect) this._native = this._token = undefined;
     try {
       const style = (this._element as HTMLElement).style;
-      style.setProperty(this._key, this._text(0, intermediate));
+      style.setProperty(this._key, this._text(0, intermediate, freeze));
       if (this._nextTransforms) {
         if (!intermediate) this._written = this._inline();
         // Утверждаем только принятую браузером позу.
@@ -532,7 +553,7 @@ class Surface {
       });
       if (retained) return now;
       if (overwrite) paintedSince = now;
-      this._render();
+      this._render(false, action === 'stop');
       for (const track of selected) {
         if (!owns(track)) continue;
         if (action === 'stop') this._end(track, false);
@@ -622,7 +643,7 @@ export class Runtime {
     this._offRender = undefined;
     render?.();
   }
-  private _resolveValue(element: Element, key: string, value: MotionScalar): MotionScalar {
+  _resolveValue(element: Element, key: string, value: MotionScalar): MotionScalar {
     if (!isVariable(value)) return value;
     let text = value;
     // Ограничение глубины останавливает цикл и допускает повтор имени в fallback.
@@ -669,7 +690,7 @@ export class Runtime {
           const current = explicit ? { ...explicit, _velocity: zeroVelocity } : group._read(key);
           if (!spec || !sameOrigin(spec._segments[0]!, current)) {
             const timing = authored ? author ??= authoredTiming(clock) : clock;
-            spec = program(key, current, values, authored, timing, current._velocity, offset + i * clock._stagger);
+            spec = program(key, current, values, authored, timing, current._velocity, offset + i * clock._stagger, _values);
           }
         }
         result.push({ _group: group, _program: spec, _reduced: reduced });

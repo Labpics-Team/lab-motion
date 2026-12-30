@@ -7,6 +7,7 @@ it('root цвета нормализуются в RGB с отдельной alph
   for (const colors of [
     ['#ff0000', '#0000ff'],
     ['rgb(255,0,0)', 'rgb(0,0,255)'],
+    ['rgb(255 0 0 / 1)', 'rgb(0 0 255)'],
     ['hsl(0,100%,50%)', 'hsl(240,100%,50%)'],
   ]) {
     const h = harness(true);
