@@ -372,6 +372,42 @@ test('sequence: the same clock drives native motion and layout on different elem
     status: { status: 'stopped' }, remaining: 0 });
 });
 
+for (const oneAxis of [false, true]) test(`sequence: losing a native clock keeps the other channels together (one axis=${oneAxis})`, async ({ page }) => {
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(60_000);
+  const scene = await page.evaluateHandle(async oneAxis => {
+    const { animate, sequence, playhead } = await import('/browser/.artifacts/motion-root.js');
+    const card = () => document.body.appendChild(document.createElement('div'));
+    const a = card(), bar = card(), b = card();
+    const opts = { duration: 1000, ease: 'linear' } as const;
+    const at = { ...opts, at: 0 };
+    const run = playhead(sequence([
+      [a, { x: [0, 100] }, at], [bar, { width: [0, 100] }, at],
+      [b, oneAxis ? { x: [0, 100], y: [0, 100] } : { x: [0, 100] }, at],
+    ]));
+    await Promise.resolve();
+    const effects = [a, b].map(node => node.getAnimations()[0]!);
+    for (const effect of effects) effect.pause();
+    await Promise.all(effects.map(effect => effect.ready));
+    for (const effect of effects) effect.currentTime = 500;
+    const pose = () => [run.time, new DOMMatrixReadOnly(getComputedStyle(a).transform).m41,
+      parseFloat(getComputedStyle(bar).width), new DOMMatrixReadOnly(getComputedStyle(b).transform).m42];
+    return { run, pose, replace: () => animate(b, { x: 200 }, opts) };
+  }, oneAxis);
+  await page.clock.runFor(32);
+  const next = await scene.evaluateHandle(({ replace }) => replace());
+  await page.clock.runFor(80);
+  const result = await scene.evaluate(({ run, pose }, next) => {
+    run.pause(); const paused = pose();
+    run.timeScale = 2; next.seek(250); const moved = pose();
+    run.seek(300); const rewound = pose();
+    run.stop(); next.stop();
+    return { paused, moved, rewound, remaining: document.getAnimations().length };
+  }, next);
+  const held = [500, 50, 50, oneAxis ? 50 : 0];
+  expect(result).toEqual({ paused: held, moved: held, rewound: [300, 30, 30, oneAxis ? 30 : 0], remaining: 0 });
+});
+
 test('layout: изменение приложения выполняется один раз и служебные эффекты уходят', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { layout } = await import('/browser/.artifacts/motion-root.js');

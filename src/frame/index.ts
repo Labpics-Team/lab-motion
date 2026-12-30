@@ -294,9 +294,10 @@ function adapt(loop: FrameLoop) {
   };
 }
 
-const shared = Object.assign(adapt(frame), { now: frameTime });
+let shared: RequestFrameFn | undefined;
 
-/** One update per request. Only the shared browser clock uses the performance timeline. */
+/** Only numeric consumers need the adapter or its release clock. */
 export function asRequestFrame(loop: FrameLoop = frame): RequestFrameFn {
-  return loop === frame ? shared : adapt(loop);
+  if (loop !== frame) return adapt(loop);
+  return shared ??= Object.assign(adapt(frame), { now: frameTime });
 }

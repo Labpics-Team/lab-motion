@@ -129,8 +129,15 @@ function done(track: Track): boolean { return moving(track) && ended(track); }
 
 export class Run implements Playback {
   readonly _groups: Set<Surface> = new Set();
-  // A native channel can supply the phase of the entire run, even across elements.
-  declare _clock?: Track;
+  // null: the last source left the run. undefined: no native source to look up.
+  declare _clock?: Track | null;
+  _source(): Track | undefined {
+    const clock = this._clock;
+    if (clock === undefined || clock?._group._token) return clock;
+    // A partial takeover can retire the shared effect without ending its other axis.
+    for (const track of this._tracks()) if (track._group._token) return this._clock = track;
+    this._clock = undefined;
+  }
   *_tracks(): IterableIterator<Track> {
     for (const group of this._groups) for (const track of group._tracks)
       if (track._owner === this) yield track;
@@ -185,11 +192,12 @@ export class Run implements Playback {
     // Старый компонент не может остановить движение, принятое его преемником.
     const previous = track._owner;
     this._groups.add(track._group); track._owner = this;
+    if (track._group._token) this._clock = track;
     previous?._settle(track, false);
   }
   _settle(track: Track, natural: boolean, failure?: { _error: unknown }): void {
     this._capture?.(track);
-    if (track === this._clock) this._clock = undefined;
+    if (track === this._clock) this._clock = null;
     const group = track._group;
     if (!group._tracks.some(current => current._owner === this)) this._groups.delete(group);
     this._natural &&= natural;
@@ -280,7 +288,7 @@ class Surface {
   _position(track: Track, now: number, local: CSSNumberish | null | undefined): number {
     if (track._paused || (this._native ? !this._token : !track._rate)) return track._elapsed;
     if (!this._native && this._engine._host === defaultHost) {
-      const clock = track._owner!._clock;
+      const clock = track._owner!._source();
       if (clock?._phase === track._phase && clock._origin === track._origin && clock._rate === track._rate)
         local = clock._group._native?.currentTime;
     }
