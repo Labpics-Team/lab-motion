@@ -10,6 +10,19 @@ it('не путает явно выбранную standard и неявную к�
   expect(authoredTiming(timing({ ease: 'standard' }))._cssEase).toBe(explicit._cssEase);
 });
 
+it('a vertical tangent does not send a monotonically advancing timeline backwards', () => {
+  const ease = timing({ ease: [1, 0, 0, 1] })._ease;
+  // Parametric form: x = .5 + 4(u − .5)³. Inverting x is ill-conditioned at .5.
+  let last = 0;
+  for (let i = 0; i <= 1000; i++) {
+    const u = i / 1000, x = .5 + 4 * (u - .5) ** 3;
+    const y = ease(x);
+    expect(y, `u=${u}`).toBeCloseTo(u * u * (3 - 2 * u), 8);
+    expect(y).toBeGreaterThanOrEqual(last);
+    last = y;
+  }
+});
+
 it('повторный вызов заново проверяет пользовательскую кривую', () => {
   const ease: [number, number, number, number] = [0.42, 0, 1, 1];
   const first = timing({ ease });
