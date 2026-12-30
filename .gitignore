@@ -15,6 +15,7 @@ scripts/.compiler-acceptance-tmp
 peer_b.json
 scratchpad
 test-results
+test-results-docs
 playwright-report
 blob-report
 .playwright
