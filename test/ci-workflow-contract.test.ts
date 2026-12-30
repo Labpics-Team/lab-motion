@@ -77,7 +77,7 @@ const pythonSetup = process.platform === 'win32'
 // Закрепление внешних actions проверяется правилом, а не значениями: SHA и версию меняет
 // Dependabot, поэтому контракт требует полный SHA разрешённого репозитория, а не конкретный.
 const allowedActions = new Set([
-  'actions/checkout', 'actions/setup-node', 'actions/setup-java', 'actions/upload-artifact', 'actions/download-artifact',
+  'actions/checkout', 'actions/setup-node', 'actions/setup-java', 'actions/setup-dotnet', 'actions/upload-artifact', 'actions/download-artifact',
 ]);
 const externalAction = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@([0-9a-f]{40})$/;
 const localWorkflow = /^\.\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/;
