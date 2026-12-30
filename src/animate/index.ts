@@ -18,8 +18,8 @@
  *
  * Маршрутизация (авто-tier, решение на вызов):
  *   reduced       → единая снап-политика пакета (мгновенный финал, без кадров);
- *   compositor    → spring-режим + transform/opacity → Element.animate
- *                   (вся кривая в linear()-easing, ноль работы main-потока);
+ *   compositor    → пружина или кадры с easing.standard на transform/opacity
+ *                   → один Element.animate на поверхность без покадрового JS;
  *   иначе         → main-thread rAF-микроцикл (та же замкнутая форма).
  *
  * Инварианты (наследуют ядро): SSR-safe импорт (DOM — только в вызове,
@@ -56,10 +56,11 @@ import {
 import { type SpringParams, validateSpringForFrameLoop } from '../spring.js';
 import type { StaggerOptions } from '../stagger/index.js';
 import { scheduleStagger } from '../stagger/scheduler.js';
-import { buildTransform } from '../value/transform.js';
 import {
   bindGroup,
-  cssAt,
+  settleChannels,
+  storeChannels,
+  writeChannels,
   groupRecord,
   parseProps,
   sharedV0,
@@ -71,6 +72,8 @@ import {
 } from './channels.js';
 import {
   MainUnit,
+  type Ease,
+  type Tween,
   type MotionMode,
   type RequestFrameFn,
 } from './main-unit.js';
@@ -93,23 +96,25 @@ export type AnimateTarget =
   | ArrayLike<AnimatableElement>
   | readonly AnimatableElement[];
 
-/** Значение канала: цель или пара [from, to] (явный from отключает подхват). */
+/** Цель или [from, …, to]. Явный старт отключает подхват; от трёх кадров включается tween. */
 export type AnimatePropValue =
   | number
   | string
-  | readonly [number | string, number | string];
+  | readonly [number | string, number | string, ...(number | string)[]];
 
 /** Каналы движения: transform-шортхенды, opacity, любые CSS-свойства. */
 export type AnimateProps = Record<string, AnimatePropValue>;
 
 /** Опции animate(). spring и duration/ease взаимоисключающие. */
 export interface AnimateOptions {
-  /** Пружина (дефолт режима: tokens spring.default). */
+  /** Пружина по умолчанию для цели или пары; несовместима с тремя и более кадрами. */
   readonly spring?: SpringParams | undefined;
   /** Длительность tween (мс). Задана → режим tween (дефолт ease: standard). */
   readonly duration?: number | undefined;
-  /** Изинг tween t∈[0,1]→прогресс. Задан без duration → duration.base. */
-  readonly ease?: ((t: number) => number) | undefined;
+  /** Одна функция для всех сегментов или N−1 функций для N кадров каждого свойства. */
+  readonly ease?: Ease | readonly Ease[] | undefined;
+  /** N неубывающих долей длительности от 0 до 1. Совпадение внутри — скачок вправо. */
+  readonly times?: readonly number[] | undefined;
   /** Задержка старта (мс, ≥ 0) — всем целям. */
   readonly delay?: number | undefined;
   /** Каскад для многих целей: число = gap (мс) или конфиг ./stagger. */
@@ -175,6 +180,10 @@ interface UnitControls {
 // host-effects и потому не может доверять поздней подмене globalThis.Promise.
 const INTRINSIC_PROMISE = Promise;
 
+function reportHostError(error: unknown): void {
+  try { globalThis.reportError?.(error); } catch { /* Отчёт не владеет lifecycle. */ }
+}
+
 // Promise ассимилирует thenable отдельной внутренней job. Так сохраняется
 // публичный порядок без доверия к заменяемому host-шву queueMicrotask.
 const ASYNC_FINISH = {
@@ -184,7 +193,7 @@ const ASYNC_FINISH = {
 function releaseTransition(rec: GroupRecord, owner: GroupOwner | undefined): void {
   rec._transition = false;
   // User onComplete при release не должен скрыть исходный host-сбой successor.
-  try { owner?._release?.(); } catch { /* owner уже терминализирован */ }
+  try { owner?._commit?.(); } catch { /* owner уже терминализирован */ }
 }
 
 // ─── Дефолтные швы (читаются в вызове — SSR-safe) ────────────────────────────
@@ -202,25 +211,32 @@ function defaultSetTimer(cb: () => void, ms: number): () => void {
 
 // ─── Разбор опций ────────────────────────────────────────────────────────────
 
-function resolveMode(options: AnimateOptions): MotionMode {
-  const input = options.spring;
+function resolveMode(options: AnimateOptions, input: SpringParams | undefined): MotionMode {
   const durationInput = options.duration;
   const easeInput = options.ease;
-  const hasSpring = input !== undefined;
-  const hasTween = durationInput !== undefined || easeInput !== undefined;
-  if (hasSpring && hasTween) {
-    throw new MotionParamError('LM136');
-  }
-  if (hasTween) {
+  const times = options.times;
+  if (durationInput !== undefined || easeInput !== undefined || times !== undefined) {
+    if (input !== undefined) throw new MotionParamError('LM136');
     const durationMs = durationInput ?? DEFAULT_DURATION_MS;
     if (!Number.isFinite(durationMs) || durationMs <= 0) {
       throw new MotionParamError('LM137');
     }
-    const ease = easeInput ?? STANDARD_EASING;
-    if (typeof ease !== 'function') {
+    const offsets = Array.isArray(times) ? collectBoundedArrayLike(times) as number[] : undefined;
+    const curves = Array.isArray(easeInput) ? collectBoundedArrayLike(easeInput) as Ease[] : undefined;
+    if (times !== undefined && (!offsets || offsets[0] !== 0 || offsets.at(-1) !== 1 ||
+      offsets.some((t, i) => !Number.isFinite(t) || t < offsets[i - 1]!))) {
+      throw new MotionParamError('LM141');
+    }
+    if (curves
+      ? !curves.length || curves.some(f => typeof f !== 'function') || offsets && offsets.length !== curves.length + 1
+      : easeInput !== undefined && typeof easeInput !== 'function') {
       throw new MotionParamError('LM138');
     }
-    return { _type: 'tween', _durationMs: durationMs, _ease: ease };
+    return {
+      _type: 'tween', _durationMs: durationMs,
+      _ease: typeof easeInput === 'function' ? easeInput : STANDARD_EASING,
+      _times: offsets, _curves: curves,
+    };
   }
   // Внутренний snapshot не даёт мутации caller-owned объекта сменить физику живого рана
   // после однократного чтения и валидации; кадровый hot-path может быть unchecked.
@@ -256,16 +272,17 @@ function isElementLike(t: unknown): t is AnimatableElement {
   );
 }
 
-function resolveTargets(target: unknown): AnimatableElement[] {
+function resolveTargets(target: unknown, scope?: () => AnimateScopeRoot | undefined): AnimatableElement[] | undefined {
   let source = target;
   if (typeof target === 'string') {
-    const doc = (globalThis as { document?: { querySelectorAll?: (s: string) => unknown } })
-      .document;
+    const doc = scope ? scope() : globalThis.document;
+    if (scope && !doc) return undefined;
     const query = doc?.querySelectorAll;
     if (doc === undefined || typeof query !== 'function') {
       throw new MotionParamError('LM149');
     }
     source = query.call(doc, target);
+    if (scope && !scope()) return undefined;
   }
   // Валидная прямая цель побеждает случайное/hostile поле length.
   if (isElementLike(source)) return [source];
@@ -277,27 +294,8 @@ function resolveTargets(target: unknown): AnimatableElement[] {
 // ─── Снап (единая reduced-политика пакета: мгновенный финал, без кадров) ─────
 
 function writeSnap(el: AnimatableElement, group: GroupKey, bound: BoundGroup): void {
-  if (group === 'transform') {
-    const state = bound._transform!;
-    for (const ch of bound._numeric) state[ch._key] = ch._to;
-    el.style.setProperty('transform', buildTransform(state));
-  } else if (bound._css !== undefined) {
-    bound._css._css = cssAt(bound._css, 1);
-    el.style.setProperty(group, String(bound._css._css));
-  } else {
-    el.style.setProperty(group, String(bound._numeric[0]!._to));
-  }
-}
-
-/** Реестр получает target только после успешного style+cleanup старого owner. */
-function commitSnap(
-  rec: ReturnType<typeof groupRecord>,
-  bound: BoundGroup,
-): void {
-  if (bound._css !== undefined) {
-    rec._cssValue = bound._css._css;
-  }
-  for (const ch of bound._numeric) rec._numeric.set(ch._key, { _value: ch._to, _velocity: 0 });
+  settleChannels(bound);
+  writeChannels(el, group, bound);
 }
 
 /**
@@ -310,8 +308,8 @@ type PlannedGroup = readonly [
   record: ReturnType<typeof groupRecord>,
   bound: BoundGroup,
   delayMs: number,
-  /** Tier 3 — reduced, undefined — main, tuple — compositor. */
-  execution: SpringExecutionArtifactTuple | Extract<CompositorTierCode, 3> | undefined,
+  /** Tier 3 — reduced, undefined — main, tuple или tween — compositor. */
+  execution: SpringExecutionArtifactTuple | Extract<CompositorTierCode, 3> | Tween | undefined,
 ];
 
 // ─── animate ─────────────────────────────────────────────────────────────────
@@ -321,8 +319,9 @@ type PlannedGroup = readonly [
  *
  * @param target  Element | список | CSS-селектор (резолв в момент вызова).
  * @param props   Каналы: x/y/scale/rotate/… (шортхенды transform), opacity,
- *                любые CSS-свойства; значение — цель или пара [from, to].
- * @param options { spring } ИЛИ { duration, ease }; delay; stagger; onComplete.
+ *                любые CSS-свойства; значение — цель или минимум два кадра.
+ * @param options { spring } ИЛИ { duration, times, ease }; delay; stagger; onComplete.
+ * @example animate('.dot', { x: [0, 120, 0] }, { duration: 800, times: [0, .3, 1] })
  * @returns Контролы { finished, play, pause, seek, cancel, stop }.
  * @deprecated Для нового кода используйте animate из корневого @labpics/motion.
  * @throws {MotionParamError} рано, ДО записей в стиль: не-конечные числа,
@@ -333,8 +332,18 @@ export function animate(
   props: AnimateProps,
   options: AnimateOptions = {},
 ): AnimateControls {
+  return run(target, props, options);
+}
+
+function run(
+  target: AnimateTarget,
+  props: AnimateProps,
+  options: AnimateOptions = {},
+  scope?: () => AnimateScopeRoot | undefined,
+): AnimateControls {
   // Future Layout (явный layout:'project'): консервативный маршрутизатор —
   // сомнение оставляет обычный runtime path без подмены семантики.
+  options = requireAnimateOptions(options);
   const surfaceRoute: SurfaceRouteControls | undefined = tryRouteSurfaceTransition(
     target,
     props as unknown as Record<string, unknown>,
@@ -342,15 +351,20 @@ export function animate(
   );
   if (surfaceRoute !== undefined) return surfaceRoute;
 
-  // 1. Options — первая граница: остальные входы могут быть hostile getters.
-  options = requireAnimateOptions(options);
   // Остальная валидация — вся ДО побочных эффектов (ноль записей при броске).
-  const mode = resolveMode(options);
+  const spring = options.spring;
+  let mode = resolveMode(options, spring);
   const baseDelay = resolveDelay(options.delay);
   const staggerInput = options.stagger;
   if (typeof staggerInput === 'number') resolveDelay(staggerInput);
-  const groups = parseProps(requireAnimateProps(props));
-  const els = resolveTargets(target);
+  const topology = mode._type === 'tween'
+    ? mode._times?.length ?? (mode._curves && mode._curves.length + 1) : undefined;
+  const groups = parseProps(requireAnimateProps(props), topology, spring !== undefined);
+  if (mode._type === 'spring' && groups._multi) {
+    mode = { _type: 'tween', _durationMs: DEFAULT_DURATION_MS, _ease: STANDARD_EASING };
+  }
+  const els = resolveTargets(target, scope);
+  if (!els) return animate([], {});
   let targetDelays: number[] | undefined;
   if (staggerInput !== undefined) {
     targetDelays = typeof staggerInput === 'number'
@@ -395,19 +409,23 @@ export function animate(
     for (const [group, list] of groups) {
       const rec = groupRecord(el, group);
       const bound = bindGroup(el, group, list, rec);
-      const v0 = sharedV0(bound._numeric);
-      const execution = tier === 3
-        ? tier
-        : tier === 0 &&
-          mode._type === 'spring' &&
-          (group === 'transform' || group === 'opacity') &&
-          v0 !== undefined
-            ? tryCompileSpringExecutionArtifactTupleUnchecked(
-                mode._spring,
-                v0,
-                DEFAULT_TOLERANCE,
-              )
-            : undefined;
+      let execution: PlannedGroup[5];
+      const channels = bound._numeric;
+      if (tier === 3) execution = tier;
+      else if (tier < 2 && channels.length) {
+        if (mode._type === 'tween') {
+          const n = channels[0]!._stops?.length ?? 0;
+          // WAAPI выбирает последний кадр даже при offset=0. Для нашего точного
+          // первого кадра и разной сетки осей оставляем общий main sampler.
+          if (n > 2 && mode._ease === STANDARD_EASING && !mode._curves && mode._times?.[1] !== 0 &&
+            channels.every(ch => ch._stops?.length === n)) execution = mode;
+        } else if (tier === 0) {
+          const v0 = sharedV0(channels);
+          if (v0 !== undefined) {
+            execution = tryCompileSpringExecutionArtifactTupleUnchecked(mode._spring, v0, DEFAULT_TOLERANCE);
+          }
+        }
+      }
       plan.push([el, group, rec, bound, delayMs, execution]);
     }
   }
@@ -444,11 +462,7 @@ export function animate(
     resolveFinished(ASYNC_FINISH);
     if (natural === total) {
       try { completedOptions.onComplete?.(); } catch (error) {
-        // Отчёт об ошибке callback не владеет lifecycle: hostile reporter не
-        // может спрятать controls или заменить natural completion.
-        try {
-          (globalThis as { reportError?: (reason: unknown) => void }).reportError?.(error);
-        } catch { /* best-effort отчёт host-у */ }
+        reportHostError(error);
       }
     }
   };
@@ -482,33 +496,25 @@ export function animate(
       const previous = rec._owner;
       if (rec._transition) throw new MotionParamError('LM157');
       rec._transition = true;
-      if (execution === 3) {
-        try {
+      let unit: WaapiUnit | MainUnit | undefined;
+      try {
+        if (execution === 3) {
           if (previous) previous._supersede(() => writeSnap(el, group, bound));
           else writeSnap(el, group, bound);
-        } catch (error) {
-          protectedOwner = previous;
-          releaseTransition(rec, previous);
-          throw error;
+          storeChannels(rec, bound);
+          rec._transition = false;
+          report(true);
+          continue;
         }
-        commitSnap(rec, bound);
-        rec._transition = false;
-        report(true);
-        continue;
-      }
-      let unit: WaapiUnit | MainUnit;
-      try {
-        // Compositor execution строится только из spring-mode в plan-фазе, поэтому второй
-        // runtime-discriminant здесь был бы дублированием того же решения.
+        // Ветку исполнения выбираем один раз в plan-фазе.
         if (execution) {
           unit = new WaapiUnit({
             _el: el as WaapiTarget,
             _group: group,
             _record: rec,
             _numeric: bound._numeric,
-            _residuals: bound._residuals,
             _transform: bound._transform,
-            _spring: (mode as Extract<MotionMode, { _type: 'spring' }>)._spring,
+            _spring: mode._spring,
             _delayMs: delayMs,
             _now: now,
             _setTimer: setTimer,
@@ -528,15 +534,9 @@ export function animate(
             _onDone: report,
           });
         }
-      } catch (error) {
-        protectedOwner = previous;
-        releaseTransition(rec, previous);
-        throw error;
-      }
-      try {
         previous?._supersede();
       } catch (error) {
-        unit._rollback();
+        unit?._rollback();
         protectedOwner = previous;
         releaseTransition(rec, previous);
         throw error;
@@ -604,7 +604,7 @@ export interface AnimateScope {
 
 /**
  * Связывает локальные селекторы и cleanup с жизненным циклом компонента.
- * Query выполняется до вызова animate; ошибки селектора остаются ошибками host.
+ * Запрос выполняется после проверки кадров; ошибки селектора остаются ошибками host.
  * После destroy поздние вызовы возвращают завершённый no-op, не читая входы.
  * Уничтожение в синхронном setup отменяет новый run сразу после получения controls;
  * уже совершённые синхронные эффекты не откатываются. Никакого покадрового слоя.
@@ -617,6 +617,7 @@ export function createAnimateScope(root: AnimateScopeRoot): AnimateScope {
   let liveRoot: AnimateScopeRoot | undefined = root;
   const runs = new Set<AnimateControls>();
   let idle: AnimateControls | undefined;
+  const scope = (): AnimateScopeRoot | undefined => liveRoot;
   const cancelRuns = (): void => {
     const errors: unknown[] = [];
     for (const controls of runs) {
@@ -627,13 +628,7 @@ export function createAnimateScope(root: AnimateScopeRoot): AnimateScope {
   return {
     animate(target, props, options): AnimateControls {
       if (!liveRoot) return idle ??= animate([], {});
-      // Cast передаёт недоверенный query-выход существующей defensive границе
-      // full animate. Здесь не копируются проверка элементов и bounded snapshot.
-      const resolved = typeof target === 'string'
-        ? liveRoot.querySelectorAll(target) as AnimateTarget
-        : target;
-      if (!liveRoot) return idle ??= animate([], {});
-      const controls = animate(resolved, props, options);
+      const controls = run(target, props, options, scope);
       // Query, options и host setup могут синхронно уничтожить компонент ещё
       // до того, как обычный animate вернул доступный handle.
       runs.add(controls);
@@ -652,9 +647,7 @@ export function createAnimateScope(root: AnimateScopeRoot): AnimateScope {
       // Это одна job на destroy, не второй кадровый цикл или retry-loop.
       void new INTRINSIC_PROMISE<void>((resolve) => resolve()).then(() => {
         try { cancelRuns(); } catch (error) {
-          try {
-            (globalThis as { reportError?: (reason: unknown) => void }).reportError?.(error);
-          } catch { /* отчёт host-у не владеет освобождением ссылок */ }
+          reportHostError(error);
         } finally { runs.clear(); }
       });
       cancelRuns();

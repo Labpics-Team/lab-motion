@@ -55,19 +55,13 @@ export class SurfaceBatch {
     this._units.push(unit);
     unit._batchSlot = slot;
     if (paused) return;
-    this._active++;
     try {
-      this._subscribe();
+      this._activate(unit);
     } catch (error) {
       // Host reentry мог сдвинуть unit compaction-ом: identity живёт в slot unit.
-      const current = unit._batchSlot;
-      if (current >= 0 && this._units[current] === unit) {
-        this._units[current] = undefined;
-        this._holes++;
-        unit._batchSlot = -1;
-      }
-      if (this._units.length === this._holes) this._resetStorage();
-      else if (this._end < 0) this._compact();
+      // _subscribe уже откатил активность, в том числе при reentry.
+      this._remove(unit, true);
+      if (this._end < 0) this._compact();
       throw error;
     }
   }

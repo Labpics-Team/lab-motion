@@ -53,19 +53,19 @@ describe('animate: владение группировкой parseProps', () => 
     expect(channelKeys(groups.get('transform'))).toEqual(['scaleY', 'scaleX']);
   });
 
-  it('не материализует второй Map группировки в публичном animate', () => {
+  it.each(['opacity', 'x'])('не создаёт второй Map группировки или остаточных осей для %s', key => {
     const target = fakeEl().el;
     const allocations = countMaps(() => {
       void animate(
         target,
-        { opacity: [0, 1] },
+        { [key]: [0, 1] },
         { matchMedia: () => ({ matches: true }) },
       );
     });
 
-    // parseProps + registry owner + numeric state + residuals.
-    // Любой второй группирующий Map увеличивает этот счётчик.
-    expect(allocations).toBe(4);
+    // parseProps + registry owner + numeric state. Даже transform хранит
+    // замороженные оси в общем состоянии без дополнительного Map.
+    expect(allocations).toBe(3);
   });
 
   it('allocation-oracle различает дополнительную материализацию группы', () => {

@@ -18,7 +18,11 @@ it('новая public capability и её типы доступны через у
       const scope: AnimateScope = createAnimateScope(host);
       createAnimateScope(document); createAnimateScope(document.createElement('div').attachShadow({mode: 'open'}));
       const control: AnimateControls = scope.animate('.item', { x: [0, 100] }, { duration: 100 });
-      control.pause(); control.seek(40); control.play(); void control.finished; scope.destroy();
+      control.pause(); control.seek(40); control.play(); void control.finished;
+      scope.animate('.item', { x: [0, 100, 40] }, { times: [0, .3, 1], ease: [t => t, t => t * t] });
+      // @ts-expect-error одного кадра недостаточно
+      scope.animate('.item', { x: [0] });
+      scope.destroy();
       // @ts-expect-error у scope нет второго playback API
       scope.play();
       // @ts-expect-error root обязан иметь querySelectorAll
@@ -41,6 +45,21 @@ it('новая public capability и её типы доступны через у
       s.animate('.late',new Proxy({},{get(){throw Error('late input')}})).finished.then(()=>console.log('scope-package: PASS'));`;
     expect(execFileSync(process.execPath, ['-e', smoke], { cwd: root, encoding: 'utf8', timeout: 30_000 })).toContain('scope-package: PASS');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it.each(['import', 'require'])('%s: несколько кадров используют общую шкалу и добираются до последней точки', mode => {
+  const load = mode === 'import' ? `await import('@labpics/motion/animate')` : `require('@labpics/motion/animate')`;
+  const code = `const {animate} = ${load};
+    let width;
+    const el = { style: {getPropertyValue(){return ''}, setProperty(key, v){width=v}} };
+    const run = animate(el, {width:['0px','80px','20px','60px']}, {
+      duration:400, times:[0,.25,.25,1], ease:[t=>t,t=>t,t=>t*t], requestFrame:()=>1
+    });
+    run.pause(); run.seek(100); if(width!=='20px') throw Error(width);
+    run.seek(250); if(width!=='30px') throw Error(width);
+    run.seek(400); run.finished.then(()=>console.log(width));`;
+  expect(execFileSync(process.execPath, [mode === 'import' ? '--input-type=module' : '--input-type=commonjs', '-e', code],
+    { cwd: root, encoding: 'utf8', timeout: 10_000 }).trim()).toBe('60px');
 });
 
 it('scope вырезается из обычного animate consumer; использование scope — positive control', async () => {

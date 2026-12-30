@@ -11,6 +11,7 @@
  */
 
 import { prefersReduced } from '../compositor/detect.js';
+import { validateSurfaceWidth } from './artifact.js';
 import { validateSpringForFrameLoop } from '../spring.js';
 import { MotionParamError } from '../errors.js';
 import { DEFAULT_SPRING } from '../internal/motion-defaults.js';
@@ -59,13 +60,8 @@ interface LooseOptions {
 // Fallback без документа (нет ни ownerDocument, ни globalThis.document) —
 // отдельный documentless-координатор, не общий с чьим-либо document-scoped.
 const DOCUMENT_COORDINATORS = new WeakMap<object, SurfaceCoordinator>();
-let documentlessCoordinator: SurfaceCoordinator | undefined;
 
-function coordinatorFor(doc: DocumentLike | undefined): SurfaceCoordinator {
-  if (doc === undefined) {
-    documentlessCoordinator ??= createSurfaceCoordinator();
-    return documentlessCoordinator;
-  }
+function coordinatorFor(doc: object = DOCUMENT_COORDINATORS): SurfaceCoordinator {
   let coordinator = DOCUMENT_COORDINATORS.get(doc);
   if (coordinator === undefined) {
     coordinator = createSurfaceCoordinator();
@@ -80,13 +76,8 @@ function defaultRequestFrame(cb: (ts?: number) => void): number {
   // доставленные ts с t0 — без него finished не резолвится в реальном браузере.
   // Вызов МЕТОДОМ на globalThis: оторванная ссылка бросает Illegal invocation.
   return typeof g.requestAnimationFrame === 'function'
-    ? g.requestAnimationFrame((ts) => cb(ts))
-    : (setTimeout(() => cb(performanceNow()), 16) as unknown as number);
-}
-
-function performanceNow(): number {
-  const perf = (globalThis as { performance?: { now(): number } }).performance;
-  return perf !== undefined ? perf.now() : 0;
+    ? g.requestAnimationFrame(cb)
+    : (setTimeout(() => cb(Date.now()), 16) as unknown as number);
 }
 
 // play/pause/seek не существуют для поверхности: движение сертифицировано
@@ -117,7 +108,8 @@ interface GlobalWithComputed {
 // startViewTransition прокидывается только при реальной capability.
 function documentSurfaceHost(doc: DocumentLike): SurfaceHostLike {
   let style: { textContent: string } | undefined;
-  const host: SurfaceHostLike = {
+  return {
+    startViewTransition: callback<NonNullable<DocumentLike['startViewTransition']>>(doc.startViewTransition)?.bind(doc),
     injectCss(css: string): void {
       if (style !== undefined) {
         style.textContent += `\n${css}`;
@@ -133,11 +125,6 @@ function documentSurfaceHost(doc: DocumentLike): SurfaceHostLike {
       style = undefined;
     },
   };
-  if (typeof doc.startViewTransition === 'function') {
-    // Bind обязателен: оторванный метод document бросает Illegal invocation.
-    host.startViewTransition = (update) => doc.startViewTransition!.call(doc, update);
-  }
-  return host;
 }
 
 // Capability/model эксперимент (после VT ready): group-бокс псевдодерева и
@@ -145,25 +132,23 @@ function documentSurfaceHost(doc: DocumentLike): SurfaceHostLike {
 // псевдоэлемента/функции — недоказанная модель (undefined → snap).
 function documentPseudoModelReader(doc: DocumentLike): (name: string) => SurfacePseudoModel | undefined {
   return (name: string): SurfacePseudoModel | undefined => {
-    const gcs = (globalThis as GlobalWithComputed).getComputedStyle;
-    if (typeof gcs !== 'function') return undefined;
     try {
-      const cs = gcs(doc.documentElement, `::view-transition-group(${name})`);
-      const groupWidth = Number.parseFloat(cs.width);
-      if (!Number.isFinite(groupWidth) || groupWidth <= 0) return undefined;
-      const t = cs.transform;
-      return { groupWidth, placement: t === 'none' || t === '' ? 'translate(0px, 0px)' : t };
+      const { width, transform } = (globalThis as GlobalWithComputed).getComputedStyle!(
+        doc.documentElement, `::view-transition-group(${name})`,
+      );
+      const groupWidth = parseFloat(width);
+      if (groupWidth > 0) return {
+        groupWidth, placement: !transform || transform === 'none' ? 'translate(0px, 0px)' : transform,
+      };
     } catch {
       return undefined;
     }
   };
 }
 
-function requireSurfaceWidth(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-    throw new MotionParamError('LM167');
-  }
-  return value;
+// Считываем каждый host getter ровно один раз, до начала транзакции.
+function callback<T extends (...args: never[]) => unknown>(value: unknown): T | undefined {
+  return typeof value === 'function' ? value as T : undefined;
 }
 
 export function tryRouteSurfaceTransition(
@@ -171,81 +156,56 @@ export function tryRouteSurfaceTransition(
   props: Record<string, unknown>,
   options: LooseOptions,
 ): SurfaceRouteControls | undefined {
-  // Не-объект options отвергает фасад (LM156) — маршрутизатор не читает их.
-  if (options === null || typeof options !== 'object' || options.layout !== 'project') {
-    return undefined;
-  }
+  if (options.layout !== 'project') return undefined;
 
   if (props === null || typeof props !== 'object') return undefined;
   const keys = Object.keys(props);
   if (keys.length !== 1 || keys[0] !== 'width') return undefined;
   const value = props['width'];
   if (!Array.isArray(value) || value.length !== 2) return undefined;
-  const rawFrom = value[0];
-  const rawTo = value[1];
-  if (typeof rawFrom !== 'number' || typeof rawTo !== 'number') return undefined;
+  const fromWidth = value[0];
+  const toWidth = value[1];
+  if (typeof fromWidth !== 'number' || typeof toWidth !== 'number') return undefined;
 
-  // V1 slice: одна bounded-цель; селектор/список — обычный runtime path.
-  if (typeof target === 'string') return undefined;
-  if (target === null || target === undefined) return undefined;
-  const el = target as SurfaceTargetLike & { length?: unknown };
-  if (el.length !== undefined && typeof el.style !== 'object') return undefined;
-  if (el.style === undefined || typeof el.style.setProperty !== 'function') return undefined;
+  // Селектор/список остаются на обычном пути; length может быть hostile getter.
+  const el = target as SurfaceTargetLike;
+  if (typeof el?.style?.setProperty !== 'function') return undefined;
 
   // Валидация ДО побочных эффектов: невалидные концы/пружина бросают ошибки
   // фасада, не назначая view-transition-name и не создавая generation.
-  const fromWidth = requireSurfaceWidth(rawFrom);
-  const toWidth = requireSurfaceWidth(rawTo);
-  const springInput = options.spring;
-  const spring = (springInput === undefined ? DEFAULT_SPRING : springInput) as SpringParams;
-  if (springInput !== undefined) validateSpringForFrameLoop(spring);
+  validateSurfaceWidth(fromWidth);
+  validateSurfaceWidth(toWidth);
+  const { spring = DEFAULT_SPRING } = options as { spring?: SpringParams };
+  validateSpringForFrameLoop(spring);
 
   // Фолбэк среды как в обычном runtime path: без него reduced-motion
   // пользователь без явного шва получал бы движение вместо snap.
   const reduced = prefersReduced((options.matchMedia ??
     (globalThis as { matchMedia?: unknown }).matchMedia) as never);
-  const requestFrame = typeof options.requestFrame === 'function'
-    ? options.requestFrame as (cb: (ts?: number) => void) => number
-    : defaultRequestFrame;
-  const onFrame = typeof options.onFrame === 'function'
-    ? options.onFrame as SurfaceRouteOnFrame
-    : undefined;
-  const inputPolicy = options.inputPolicy === 'cancel' || options.inputPolicy === 'block'
-    ? options.inputPolicy as SurfaceInputPolicy
-    : 'finish';
-  const scrollAnchor: SurfaceScrollAnchor = options.scrollAnchor === 'none' ? 'none' : 'preserve-start';
-  const commit = typeof options.commit === 'function'
-    ? options.commit as () => void | Promise<void>
-    : undefined;
-  const getScroll = typeof options.getScroll === 'function'
-    ? options.getScroll as () => number
-    : undefined;
-  const scrollTo = typeof options.scrollTo === 'function'
-    ? options.scrollTo as (position: number) => void
-    : undefined;
-  const onInputIntent = typeof options.onInputIntent === 'function'
-    ? options.onInputIntent as (handler: () => void) => () => void
-    : undefined;
+  const requestFrame = callback<typeof defaultRequestFrame>(options.requestFrame) ?? defaultRequestFrame;
+  const onFrame = callback<SurfaceRouteOnFrame>(options.onFrame);
+  const inputPolicy = options.inputPolicy as SurfaceInputPolicy;
+  const scrollAnchor = options.scrollAnchor as SurfaceScrollAnchor;
+  const commit = callback<() => void | Promise<void>>(options.commit);
+  const getScroll = callback<() => number>(options.getScroll);
+  const scrollTo = callback<(position: number) => void>(options.scrollTo);
+  const onInputIntent = callback<(handler: () => void) => () => void>(options.onInputIntent);
 
   // Host и pseudo-модель резолвятся из документа ЦЕЛИ (iframe/вторичный
   // document): global document — только fallback, иначе generated CSS попал
   // бы не в тот head, а startViewTransition шёл на чужом документе.
   const ownerDoc = (el as { ownerDocument?: DocumentLike | null }).ownerDocument;
   const doc = ownerDoc ?? (globalThis as { document?: DocumentLike }).document;
-  const host = options.host !== undefined
-    ? options.host as SurfaceHostLike
-    : doc !== undefined ? documentSurfaceHost(doc) : undefined;
-  const readPseudoModel = typeof options.readPseudoModel === 'function'
-    ? options.readPseudoModel as (name: string) => SurfacePseudoModel | undefined
-    : doc !== undefined ? documentPseudoModelReader(doc) : undefined;
-  const commitBarrier = typeof options.commitBarrier === 'function'
-    ? options.commitBarrier as () => Promise<void>
-    : undefined;
+  const override = options.host;
+  const host = override !== undefined ? override as SurfaceHostLike : doc && documentSurfaceHost(doc);
+  const readPseudoModel = callback<(name: string) => SurfacePseudoModel | undefined>(options.readPseudoModel)
+    ?? (doc && documentPseudoModelReader(doc));
+  const commitBarrier = callback<() => Promise<void>>(options.commitBarrier);
 
   // Один document — одна active generation; уникальное bounded имя из
   // монотонной последовательности назначается цели inline (снимается в
   // terminal cleanup транзакции), host — DOM-backed capability experiment.
-  const generation = coordinatorFor(doc).begin({ target: el, fromWidth, toWidth });
+  const generation = coordinatorFor(doc).begin();
   el.style.setProperty('view-transition-name', generation.viewTransitionName);
 
   // Синхронный бросок setup (hostile getScroll/capture) не оставляет
@@ -259,7 +219,6 @@ export function tryRouteSurfaceTransition(
       { spring, onFrame, reducedMotion: reduced, inputPolicy, scrollAnchor, commit },
       {
         requestFrame,
-        now: performanceNow(),
         getScroll,
         scrollTo,
         onInputIntent,
@@ -274,27 +233,15 @@ export function tryRouteSurfaceTransition(
     generation.skip();
     throw error;
   }
-  return {
-    committed: controls.committed,
-    ready: controls.ready,
-    finished: controls.finished,
-    cancel: controls.cancel,
-    get state() {
-      return controls.state;
-    },
-    get tier() {
-      return controls.tier;
-    },
+  return Object.assign(controls, {
     // one-shot проекция: play/pause/seek вне контракта поверхности —
     // синхронная типизированная ошибка (LM168), не молчаливый no-op;
     // stop = cancel.
     play: unsupportedSurfaceControl,
     pause: unsupportedSurfaceControl,
     seek: unsupportedSurfaceControl,
-    stop(): void {
-      controls.cancel();
-    },
-  };
+    stop: controls.cancel,
+  });
 }
 
 type SurfaceRouteOnFrame = (frame: {

@@ -14,6 +14,8 @@
  */
 
 import { MotionParamError } from '../errors.js';
+import { buildTransform } from '../value/transform.js';
+import { collectBoundedArrayLike } from './targets.js';
 import { interpolateColor } from '../value/color.js';
 import type { ValueAST } from '../value/parse.js';
 import { tryParseValue } from '../value/parse.js';
@@ -55,9 +57,8 @@ export type GroupKey = string; // 'transform' | 'opacity' | kebab-case CSS-им�
 export interface NumericChannelSpec {
   readonly _kind: 'num';
   readonly _key: string;
+  readonly _stops?: number[];
   readonly _group: GroupKey;
-  /** Явный from из пары [from, to]; undefined — резолв из реестра/стиля. */
-  readonly _explicitFrom: number | undefined;
   readonly _to: number;
 }
 
@@ -65,8 +66,8 @@ export interface NumericChannelSpec {
 export interface CssChannelSpec {
   readonly _kind: 'css';
   readonly _key: string;
+  readonly _stops?: ValueAST[];
   readonly _group: GroupKey;
-  readonly _explicitFrom: ValueAST | undefined;
   readonly _to: ValueAST;
 }
 
@@ -106,8 +107,9 @@ function addSpec(groups: Map<GroupKey, ChannelSpec[]>, spec: ChannelSpec): void 
   else groups.set(spec._group, [spec]);
 }
 
-export function parseProps(props: Record<string, unknown>): Map<GroupKey, ChannelSpec[]> {
-  const groups = new Map<GroupKey, ChannelSpec[]>();
+type Groups = Map<GroupKey, ChannelSpec[]> & { _multi?: boolean };
+export function parseProps(props: Record<string, unknown>, topology?: number, spring?: boolean): Groups {
+  const groups: Groups = new Map<GroupKey, ChannelSpec[]>();
   // Набор и приоритет осей фиксируются до чтения getter-ов значений.
   const keys = Object.keys(props);
   for (const key of keys) {
@@ -115,31 +117,32 @@ export function parseProps(props: Record<string, unknown>): Map<GroupKey, Channe
     if (key === 'transform') {
       throw new MotionParamError('LM140');
     }
-    const pair = Array.isArray(raw) ? raw : undefined;
-    if (pair && pair.length !== 2) {
-      throw new MotionParamError('LM141');
+    const frames = Array.isArray(raw) ? collectBoundedArrayLike(raw) : undefined;
+    const n = frames?.length ?? 2;
+    if (n < 2 || (topology !== undefined && n !== topology)) throw new MotionParamError('LM141');
+    if (n > 2) {
+      if (spring) throw new MotionParamError('LM136');
+      groups._multi = true;
     }
     if (isTransformKey(key) || key === 'opacity') {
       const group: GroupKey = key === 'opacity' ? 'opacity' : 'transform';
-      const explicitFrom = pair ? requireFinite(pair[0]) : undefined;
-      const to = requireFinite(pair ? pair[1] : raw);
+      const stops = frames?.map(requireFinite);
+      const to = stops ? stops[n - 1]! : requireFinite(raw);
+      const add = (axis: string): void => addSpec(groups, {
+        _kind: 'num', _key: axis, _group: group, _to: to, _stops: stops,
+      });
       if (key === 'scale') {
-        if (!keys.includes('scaleX')) {
-          addSpec(groups, { _kind: 'num', _key: 'scaleX', _group: group, _explicitFrom: explicitFrom, _to: to });
-        }
-        if (!keys.includes('scaleY')) {
-          addSpec(groups, { _kind: 'num', _key: 'scaleY', _group: group, _explicitFrom: explicitFrom, _to: to });
-        }
-      } else {
-        addSpec(groups, { _kind: 'num', _key: key, _group: group, _explicitFrom: explicitFrom, _to: to });
-      }
+        if (!keys.includes('scaleX')) add('scaleX');
+        if (!keys.includes('scaleY')) add('scaleY');
+      } else add(key);
     } else {
+      const stops = frames?.map(parseCssValue);
       addSpec(groups, {
         _kind: 'css',
         _key: key,
         _group: camelToKebab(key),
-        _explicitFrom: pair ? parseCssValue(pair[0]) : undefined,
-        _to: parseCssValue(pair ? pair[1] : raw),
+        _stops: stops,
+        _to: stops ? stops[n - 1]! : parseCssValue(raw),
       });
     }
   }
@@ -151,6 +154,7 @@ export function parseProps(props: Record<string, unknown>): Map<GroupKey, Channe
 /** Числовой канал в полёте: from/to/v0 + последнее эмитнутое состояние. */
 export interface NumericChannel {
   readonly _key: string;
+  readonly _stops?: number[];
   readonly _from: number;
   readonly _to: number;
   /** Численно представимая цель солвера; финальный snap всё равно идёт в to. */
@@ -167,6 +171,7 @@ export interface NumericChannel {
 /** CSS-канал в полёте: прогресс-пространство + последняя эмитнутая строка. */
 export interface CssChannel {
   readonly _key: string;
+  readonly _stops?: ValueAST[];
   readonly _fromAst: ValueAST;
   readonly _toAst: ValueAST;
   /**
@@ -206,6 +211,7 @@ function numericChannel(
   from: number,
   to: number,
   velocity: number,
+  _stops?: number[],
 ): NumericChannel {
   const range = to - from;
   const representableRange = Math.max(
@@ -221,6 +227,7 @@ function numericChannel(
   }
   return {
     _key: key,
+    _stops,
     _from: from,
     _to: to,
     _solverTo: solverTo,
@@ -235,15 +242,13 @@ function numericChannel(
 }
 
 /** Устойчивая позиция канала: взвешенная форма не переполняет MAX ↔ -MAX. */
-export function channelAt(channel: NumericChannel, progress: number): number {
-  // Границы возвращают именно public operands: взвешенная форма и `===`
-  // стирают знак IEEE -0, который является частью точного endpoint-контракта.
-  if (progress === 1) return channel._to;
-  // Точный static-span — константа, а не две равные IEEE-слагаемые: у MAX
-  // взвешенная форма может округлиться в nextDown и изобрести движение/C1.
-  if (progress === 0 || channel._from === channel._to) return channel._from;
-  const value = (1 - progress) * channel._from + progress * channel._to;
-  return Number.isFinite(value) ? value : channel._to;
+export function channelAt(channel: NumericChannel, progress: number, i = 0): number {
+  const stops = channel._stops;
+  const from = stops?.[i] ?? channel._from, to = stops?.[i + 1] ?? channel._to;
+  if (progress === 1) return to;
+  if (progress === 0 || from === to) return from;
+  const value = (1 - progress) * from + progress * to;
+  return Number.isFinite(value) ? value : to;
 }
 
 /**
@@ -348,7 +353,7 @@ export interface ChannelSnapshot {
  */
 export interface GroupOwner {
   /** Снимает резерв при rollback до supersede. */
-  _release?(): void;
+  _commit?(): void;
   /** Фиксирует общий снимок до поканального чтения stateful host-часов. */
   _capture?(): void;
   /** Аналитический снимок числового канала в момент прерывания. */
@@ -434,21 +439,6 @@ function readStyleValue(el: AnimatableElement, cssName: string): string {
 
 // ─── Форматирование записи ───────────────────────────────────────────────────
 
-/** Один mutable state на lifecycle группы заменяет Map+object на каждом кадре. */
-function createTransformState(
-  residuals: ReadonlyMap<string, number>,
-  channels: readonly NumericChannel[],
-): Record<string, number> {
-  const state: Record<string, number> = {};
-  residuals.forEach((v, k) => {
-    state[k] = v;
-  });
-  for (const channel of channels) {
-    state[channel._key] = channel._value;
-  }
-  return state;
-}
-
 /** Интерполяция AST, уже прошедшего parse-границу фасада. */
 function interpolateParsed(from: ValueAST, to: ValueAST, p: number): string | number {
   if (from.kind === 'color' && to.kind === 'color') {
@@ -475,17 +465,49 @@ function interpolateParsed(from: ValueAST, to: ValueAST, p: number): string | nu
 }
 
 /** Значение CSS-канала при прогрессе p. */
-export function cssAt(ch: CssChannel, p: number): string | number {
-  return interpolateParsed(ch._fromAst, ch._toAst, p);
+export function cssAt(ch: CssChannel, p: number, i: number = (ch._stops?.length ?? 2) - 2): string | number {
+  const stops = ch._stops;
+  return interpolateParsed(stops?.[i] ?? ch._fromAst, stops?.[i + 1] ?? ch._toAst, p);
 }
 
 // ─── Привязка группы к элементу (from-резолв + подхват прерывания) ───────────
 
 /** Каналы группы, привязанные к элементу, + остаточное transform-состояние. */
+type Surface = Pick<BoundGroup, '_numeric' | '_transform'> & { readonly _css?: CssChannel };
+
+/** Один и тот же финал у reduced и обычного прогона. */
+export function settleChannels(bound: Surface): void {
+  for (const ch of bound._numeric) {
+    ch._value = ch._to;
+    ch._velocity = 0;
+  }
+  if (bound._css) {
+    bound._css._css = cssAt(bound._css, 1);
+    bound._css._dpdt = 0;
+  }
+}
+
+export function writeChannels(el: AnimatableElement, group: GroupKey, bound: Surface): void {
+  const state = bound._transform;
+  if (state) {
+    for (const ch of bound._numeric) state[ch._key] = ch._value;
+    el.style.setProperty(group, buildTransform(state));
+  } else {
+    el.style.setProperty(group, String(bound._css?._css ?? bound._numeric[0]!._value));
+  }
+}
+
+/** Только main может иметь ещё не опубликованный вычисленный кадр. */
+export function storeChannels(rec: GroupRecord, bound: Surface, rendered = false): void {
+  for (const ch of bound._numeric) {
+    rec._numeric.set(ch._key, { _value: rendered ? ch._renderedValue : ch._value, _velocity: 0 });
+  }
+  if (bound._css) rec._cssValue = rendered ? bound._css._renderedCss : bound._css._css;
+}
+
 export interface BoundGroup {
   readonly _numeric: NumericChannel[];
   readonly _css: CssChannel | undefined;
-  readonly _residuals: Map<string, number>;
   /** Единственный transform-state группы; undefined для остальных поверхностей. */
   readonly _transform: Record<string, number> | undefined;
 }
@@ -512,8 +534,8 @@ export function bindGroup(
     if (spec._kind === 'num') {
       let from: number;
       let velocity = 0;
-      if (spec._explicitFrom !== undefined) {
-        from = spec._explicitFrom;
+      if (spec._stops) {
+        from = spec._stops[0]!;
       } else {
         const live = owner?._captureNum(spec._key);
         const stored = rec._numeric.get(spec._key);
@@ -529,12 +551,12 @@ export function bindGroup(
           from = Number.isFinite(read) ? read : 1; // opacity: дефолт браузера
         }
       }
-      numeric.push(numericChannel(spec._key, from, spec._to, velocity));
+      numeric.push(numericChannel(spec._key, from, spec._to, velocity, spec._stops));
     } else {
       let fromAst: ValueAST;
       let v0 = 0;
-      if (spec._explicitFrom !== undefined) {
-        fromAst = spec._explicitFrom;
+      if (spec._stops) {
+        fromAst = spec._stops[0]!;
       } else {
         const live = owner?._captureCss(spec._key);
         // live.css не бывает nullish (string | number) — ?? безопасно каскадит.
@@ -547,6 +569,7 @@ export function bindGroup(
       const initialCss = interpolateParsed(fromAst, spec._to, 0);
       css = {
         _key: spec._key,
+        _stops: spec._stops,
         _fromAst: fromAst,
         _toAst: spec._to,
         _v0: v0,
@@ -561,24 +584,19 @@ export function bindGroup(
   // Остаточное transform-состояние: известные каналы вне нового прогона
   // замораживаются на текущем значении — transform-строка остаётся полной
   // проекцией состояния (новый прогон x не сбрасывает прежний rotate).
-  const residuals = new Map<string, number>();
+  let transform: Record<string, number> | undefined;
   if (group === 'transform') {
-    // Живой owner уже содержит полный transform-ключевой срез; без owner
-    // authority — settled registry. Второй Set не материализуем только затем,
-    // чтобы один раз пройти его в этом же bind.
-    const animated = new Set(specs.map((s) => s._key));
+    // Рендер меняет только активные оси; остальные уже хранятся здесь же.
+    transform = Object.create(null) as Record<string, number>;
+    for (const ch of numeric) transform[ch._key] = ch._value;
     const known = owner?._numericKeys() ?? rec._numeric.keys();
     for (const key of known) {
-      if (animated.has(key)) continue;
+      if (key in transform) continue;
       const snap = owner?._captureNum(key) ?? rec._numeric.get(key);
-      if (snap) residuals.set(key, snap._value);
+      if (snap) transform[key] = snap._value;
     }
   }
-
-  const transform = group === 'transform'
-    ? createTransformState(residuals, numeric)
-    : undefined;
-  return { _numeric: numeric, _css: css, _residuals: residuals, _transform: transform };
+  return { _numeric: numeric, _css: css, _transform: transform };
 }
 
 /** parse() без броска: нераспознанное значение → undefined. */

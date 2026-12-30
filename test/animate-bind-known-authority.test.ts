@@ -62,14 +62,13 @@ describe('bindGroup transform key authority', () => {
     expect(countSetAllocations(() => new Set(['x'])).allocations).toBe(1);
   });
 
-  it('does not materialize a second key Set for settled state', () => {
+  it('does not allocate a key Set for settled state', () => {
     const { result: bound, allocations } = countSetAllocations(() =>
       bindGroup(element, 'transform', parseProps({ x: [0, 100] }).get('transform')!, record()),
     );
 
-    expect(allocations).toBe(1);
-    expect(bound._residuals.get('rotate')).toBe(30);
-    expect(bound._residuals.get('skewX')).toBe(5);
+    expect(allocations).toBe(0);
+    expect(bound._numeric.map(ch => ch._key)).toEqual(['x']);
     expect(bound._transform).toMatchObject({ x: 0, rotate: 30, skewX: 5 });
   });
 
@@ -93,9 +92,8 @@ describe('bindGroup transform key authority', () => {
       bindGroup(element, 'transform', parseProps({ x: [0, 100] }).get('transform')!, record(owner)),
     );
 
-    expect(allocations).toBe(1);
-    expect(bound._residuals.get('rotate')).toBe(42);
-    expect(bound._residuals.get('skewX')).toBe(9);
+    expect(allocations).toBe(0);
+    expect(bound._numeric.map(ch => ch._key)).toEqual(['x']);
     expect(bound._transform).toMatchObject({ x: 0, rotate: 42, skewX: 9 });
   });
 
@@ -125,10 +123,8 @@ describe('bindGroup transform key authority', () => {
         bindGroup(element, 'transform', parseProps({ y: [0, 50] }).get('transform')!, rec),
       );
 
-      expect(allocations).toBe(1);
-      expect(bound._residuals.get('x')).toBe(0);
-      expect(bound._residuals.get('rotate')).toBe(30);
-      expect(bound._residuals.get('skewX')).toBe(5);
+      expect(allocations).toBe(0);
+      expect(bound._numeric.map(ch => ch._key)).toEqual(['y']);
       expect(bound._transform).toMatchObject({ y: 0, x: 0, rotate: 30, skewX: 5 });
     } finally {
       owner.cancel();

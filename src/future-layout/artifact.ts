@@ -16,7 +16,7 @@
 import { MotionParamError } from '../errors.js';
 import type { SpringParams } from '../spring.js';
 import {
-  compileSpringExecutionArtifactTupleUnchecked,
+  tryCompileSpringExecutionArtifactTupleUnchecked,
   DEFAULT_TOLERANCE,
   validateTolerance,
   type SpringSerializedSamples,
@@ -48,7 +48,7 @@ export interface SurfaceExecutionArtifact {
   readonly toWidth: number;
 }
 
-function validateSurfaceWidth(width: number): void {
+export function validateSurfaceWidth(width: number): void {
   if (!Number.isFinite(width) || width <= 0) {
     throw new MotionParamError('LM167');
   }
@@ -69,10 +69,19 @@ export function tryCompileSurfaceArtifact(
   validateSurfaceWidth(fromWidth);
   validateSurfaceWidth(toWidth);
   validateTolerance(tolerance);
-  if (!(couplingBudgetPx > 0) || !Number.isFinite(couplingBudgetPx)) {
-    throw new MotionParamError('LM167');
-  }
+  validateSurfaceWidth(couplingBudgetPx);
+  return compileValidatedSurface(spring, fromWidth, toWidth, initialVelocity, tolerance, couplingBudgetPx);
+}
 
+/** Маршрутизатор уже проверил ширины до захвата DOM; допуски у него фиксированы. */
+export function compileValidatedSurface(
+  spring: SpringParams,
+  fromWidth: number,
+  toWidth: number,
+  initialVelocity = 0,
+  tolerance: number = DEFAULT_TOLERANCE,
+  couplingBudgetPx: number = SURFACE_PRECISION_BUDGET_PX,
+): SurfaceExecutionArtifact | undefined {
   if (fromWidth === toWidth) {
     return {
       easing: DEGENERATE_EASING,
@@ -86,9 +95,10 @@ export function tryCompileSurfaceArtifact(
     };
   }
 
-  let tuple: SpringExecutionArtifactTuple;
+  let tuple: SpringExecutionArtifactTuple | undefined;
   try {
-    tuple = compileSpringExecutionArtifactTupleUnchecked(spring, initialVelocity, tolerance);
+    tuple = tryCompileSpringExecutionArtifactTupleUnchecked(spring, initialVelocity, tolerance);
+    if (!tuple) return undefined;
   } catch {
     return undefined;
   }
@@ -97,15 +107,7 @@ export function tryCompileSurfaceArtifact(
   const durationMs = tuple[2];
   const count = samples.length / 2;
 
-  let minWidth = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < count; i++) {
-    const w = fromWidth + (toWidth - fromWidth) * samples[i * 2 + 1];
-    if (w < minWidth) minWidth = w;
-  }
-  // Позитивность недоказуема (overshoot пересекает сингулярность): reciprocal
-  // неограничен — native plan не запускается, Infinity/NaN в CSS не попадает.
-  if (!(minWidth > 0)) return undefined;
-
+  let minWidth = fromWidth;
   const delta = 1 / toWidth - 1 / fromWidth;
   // Fail-closed: без двух stops и без представимого ненулевого Δ доказательство
   // невозможно, а сериализация дала бы невалидный `linear()` или NaN-токены.
@@ -128,20 +130,22 @@ export function tryCompileSurfaceArtifact(
   let wA = fromWidth;
   // P(0)=0 ⇒ W(0)=fromWidth. Reciprocal вычисляется только после полного допуска.
   const knots: number[] = [a, wA];
+  const stack: number[] = [];
   for (let i = 0; i < count - 1; i++) {
-    const stack: number[] = [samples[(i + 1) * 2]];
+    stack.push(samples[(i + 1) * 2]);
     while (stack.length > 0) {
       const b = stack.pop()!;
       // Левый конец уже проверен. Правый вычисляется один раз для сертификата,
       // Q и следующего интервала; арифметика прежнего бонда не переставляется.
       const wB = widthAt(b, i);
+      if (!(wB > 0)) return undefined;
       const h = b - a;
       const beta = Math.abs(wB - wA) / h;
       const wMin = Math.min(wA, wB);
       const maxW = Math.max(wA, wB);
       const contentW = Math.max(fromWidth, toWidth);
       const qErr = (h * h / 8) * (2 * beta * beta) / (wMin * wMin * wMin) / Math.abs(delta);
-      if (wMin <= 0 || maxW * contentW * Math.abs(delta) * qErr > couplingBudgetPx) {
+      if (maxW * contentW * Math.abs(delta) * qErr > couplingBudgetPx) {
         const mid = (a + b) / 2;
         // Дальше делить некуда, а бюджет не выполнен: доказательство
         // невозможно в double — fail-closed до крупных аллокаций.
@@ -155,6 +159,8 @@ export function tryCompileSurfaceArtifact(
       a = b;
       wA = wB;
     }
+    // На линейном сегменте минимум достигается на одном из исходных концов.
+    minWidth = Math.min(minWidth, wA);
   }
 
   // Execution SSOT — две реально исполняемые CSS-кривые. До допуска узлы хранят

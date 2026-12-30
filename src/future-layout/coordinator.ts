@@ -41,18 +41,8 @@ export interface SurfaceGeneration {
 }
 
 export interface SurfaceCoordinator {
-  begin(input: SurfaceGenerationInput): SurfaceGeneration;
+  begin(input?: SurfaceGenerationInput): SurfaceGeneration;
   readonly activeGeneration: number;
-}
-
-interface GenerationRecord {
-  readonly number: number;
-  readonly name: string;
-  readonly css: string;
-  published: boolean;
-  released: boolean;
-  superseded: boolean;
-  supersedeHandler?: (() => void) | undefined;
 }
 
 // Монотонный счётчик имён realm: уникальные bounded view-transition-name
@@ -68,74 +58,37 @@ function hostCss(name: string): string {
 }
 
 export function createSurfaceCoordinator(): SurfaceCoordinator {
-  let generationSeq = 0;
-  let active: GenerationRecord | undefined;
+  let active = 0;
+  let onSupersede: (() => void) | undefined;
 
-  const coordinator: SurfaceCoordinator = {
-    begin(input: SurfaceGenerationInput): SurfaceGeneration {
-      void input;
-      const previous = active;
-      const name = `lm-surface-${++NAME_SEQ}`;
-      const record: GenerationRecord = {
-        number: ++generationSeq,
-        name,
-        css: hostCss(name),
-        published: false,
-        released: false,
-        superseded: false,
+  return {
+    begin(): SurfaceGeneration {
+      const previous = onSupersede;
+      const generation = active = ++NAME_SEQ;
+      const name = `lm-surface-${generation}`;
+      let published = false, released = false;
+      // Сначала сменяем владельца: cleanup старой проекции может вызвать begin().
+      onSupersede = undefined;
+      try { previous?.(); } catch { /* остановка старой — best effort */ }
+      const release = (): void => {
+        if (active !== generation) return;
+        released = true;
+        active = 0;
+        onSupersede = undefined;
       };
-      active = record;
-      // Supersede: новое начало вытесняет визуальное представление старого —
-      // handler транзакции останавливает её effects/observer ПОСЛЕ того, как
-      // новая generation установлена active: её finish/skip внутри остановки
-      // обязан быть stale no-op (старая запись уже не владеет coordinator'ом).
-      if (previous !== undefined && !previous.released) {
-        previous.superseded = true;
-        const handler = previous.supersedeHandler;
-        previous.supersedeHandler = undefined;
-        if (handler !== undefined) {
-          try { handler(); } catch { /* остановка старой — best effort */ }
-        }
-      }
       return {
-        generation: record.number,
-        viewTransitionName: record.name,
-        generatedCss: record.css,
-        commit(): void {
-          // Stale commit после supersede не публикует состояние.
-          if (active !== record || record.released) return;
-          record.published = true;
-        },
-        finish(): void {
-          // Stale finish не очищает новую generation; cleanup ровно один раз.
-          if (active !== record || record.released) return;
-          record.released = true;
-          active = undefined;
-        },
-        skip(): void {
-          if (active !== record || record.released) return;
-          record.released = true;
-          active = undefined;
-        },
-        get published(): boolean {
-          return record.published;
-        },
-        get released(): boolean {
-          return record.released;
-        },
-        get superseded(): boolean {
-          return record.superseded;
-        },
-        onSupersede(handler: () => void): void {
-          // Регистрация после supersede бессмысленна: handler не вызывается.
-          if (record.superseded || record.released) return;
-          record.supersedeHandler = handler;
-        },
+        generation,
+        viewTransitionName: name,
+        generatedCss: hostCss(name),
+        commit() { if (active === generation) published = true; },
+        finish: release,
+        skip: release,
+        get published() { return published; },
+        get released() { return released; },
+        get superseded() { return !released && active !== generation; },
+        onSupersede(handler) { if (active === generation) onSupersede = handler; },
       };
     },
-    get activeGeneration(): number {
-      return active?.number ?? 0;
-    },
+    get activeGeneration() { return active; },
   };
-  return coordinator;
 }

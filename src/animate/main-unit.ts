@@ -9,8 +9,10 @@ import {
 } from '../internal/read-spring.js';
 import type { RequestFrameFn } from '../motion-value.js';
 import type { SpringParams } from '../spring.js';
-import { buildTransform } from '../value/transform.js';
 import {
+  settleChannels,
+  storeChannels,
+  writeChannels,
   RANGE_EPSILON,
   channelAt,
   cssAt,
@@ -24,11 +26,48 @@ import {
 } from './channels.js';
 import { SurfaceBatch, type SurfaceUnit } from './surface-batch.js';
 
-export type MotionMode =
-  | { readonly _type: 'spring'; readonly _spring: SpringParams }
-  | { readonly _type: 'tween'; readonly _durationMs: number; readonly _ease: (t: number) => number };
-
+export type Ease = (k: number) => number;
+export interface Tween {
+  readonly _type: 'tween';
+  readonly _spring?: never;
+  readonly _durationMs: number;
+  readonly _ease: Ease;
+  readonly _times?: number[];
+  readonly _curves?: Ease[];
+}
+export type MotionMode = { readonly _type: 'spring'; readonly _spring: SpringParams } | Tween;
 export type { RequestFrameFn };
+
+export function offset(mode: Tween, i: number, n: number): number {
+  return mode._times?.[i] ?? i / (n - 1);
+}
+
+/** Как в sampleKeyframes: первый кадр точный, внутри выбираем последний из совпадающих. */
+export function segment(mode: Tween, k: number, n: number): number {
+  if (!k) return 0;
+  let i = 0, end = n - 1;
+  while (end - i > 1) {
+    const m = (end + i) >>> 1;
+    if (k < offset(mode, m, n)) end = m;
+    else i = m;
+  }
+  return i;
+}
+
+/** Производная берётся внутри сегмента, не через скачок на соседний кадр. */
+export function progressAt(mode: Tween, k: number, n: number, i: number, derivative = false): number {
+  const start = offset(mode, i, n);
+  const span = offset(mode, i + 1, n) - start;
+  if (!span) return 0;
+  const local = (k - start) / span;
+  const ease = mode._curves?.[i] ?? mode._ease;
+  if (derivative) {
+    const a = Math.max(0, local - EASE_DERIV_H), b = Math.min(1, local + EASE_DERIV_H);
+    return finiteOrZero((ease(b) - ease(a)) * 1000 / ((b - a) * span * mode._durationMs));
+  }
+  const result = !k && n > 2 ? 0 : ease(local);
+  return Number.isFinite(result) ? result : local;
+}
 
 export interface MainUnitOptions {
   readonly _el: AnimatableElement;
@@ -50,7 +89,6 @@ const EASE_DERIV_H = 1e-3;
 export class MainUnit implements GroupOwner, SurfaceUnit {
   _batchSlot = -1;
   private _o: MainUnitOptions | undefined;
-  private _done = false;
   private _paused: boolean;
   private _active = false;
   private _converged = false;
@@ -75,14 +113,13 @@ export class MainUnit implements GroupOwner, SurfaceUnit {
     try {
       options._batch._add(this, this._paused);
     } catch (error) {
-      this._done = true;
       this._o = undefined;
       throw error;
     }
   }
 
   _captureNum(key: string): ChannelSnapshot | undefined {
-    if (this._done) return undefined;
+    if (!this._o) return undefined;
     const o = this._o!;
     const channel = o._bound._numeric.find((item) => item._key === key);
     if (channel !== undefined) {
@@ -91,27 +128,39 @@ export class MainUnit implements GroupOwner, SurfaceUnit {
       const writing = this._writing;
       let velocity = this._active ? (writing ? channel._velocity : channel._renderedVelocity) : 0;
       if (this._active && o._mode._type === 'tween') {
-        const sampled = (channel._to - channel._from) *
-          this._tweenDerivative(this._liveTweenK());
+        const k = this._liveTweenK(), stops = channel._stops;
+        const n = stops?.length ?? 2;
+        const i = segment(o._mode, k, n);
+        const sampled = (stops ? stops[i + 1]! - stops[i]! : channel._to - channel._from) *
+          this._tweenDerivative(k, n, i);
         velocity = finiteOrZero(sampled);
       }
       return { _value: writing ? channel._value : channel._renderedValue, _velocity: velocity };
     }
-    const frozen = o._bound._residuals.get(key);
+    const frozen = o._bound._transform?.[key];
     return frozen === undefined ? undefined : { _value: frozen, _velocity: 0 };
   }
 
   _captureCss(key: string): CssChannel | undefined {
-    if (this._done) return undefined;
+    if (!this._o) return undefined;
     const channel = this._o!._bound._css;
     if (channel === undefined || channel._key !== key) return undefined;
     const writing = this._writing;
-    const dpdt = !this._active
-      ? 0
-      : this._o!._mode._type === 'tween'
-        ? this._tweenDerivative(this._liveTweenK())
-        : writing ? channel._dpdt : channel._renderedDpdt;
-    return { ...channel, _dpdt: dpdt, _css: writing ? channel._css : channel._renderedCss };
+    const mode = this._o!._mode;
+    const k = this._liveTweenK();
+    const stops = channel._stops;
+    const n = stops?.length ?? 2;
+    const i = mode._type === 'tween' ? segment(mode, k, n) : 0;
+    const dpdt = !this._active ? 0 : mode._type === 'tween'
+      ? this._tweenDerivative(k, n, i)
+      : writing ? channel._dpdt : channel._renderedDpdt;
+    return {
+      ...channel,
+      _fromAst: stops?.[i] ?? channel._fromAst,
+      _toAst: stops?.[i + 1] ?? channel._toAst,
+      _dpdt: dpdt,
+      _css: writing ? channel._css : channel._renderedCss,
+    };
   }
 
   /** k текущего поколения: во время host-write — применяемый, иначе rendered. */
@@ -120,18 +169,13 @@ export class MainUnit implements GroupOwner, SurfaceUnit {
   }
 
   _numericKeys(): readonly string[] {
-    if (this._done) return [];
-    const bound = this._o!._bound;
-    const keys = bound._numeric.map((channel) => channel._key);
-    for (const key of bound._residuals.keys()) keys.push(key);
-    return keys;
+    return Object.keys(this._o?._bound._transform ?? {});
   }
 
   _supersede(replacement?: () => void): void {
-    if (this._done) return;
+    if (!this._o) return;
     replacement?.();
-    this._writeBack();
-    this._finish(false);
+    this._batchAbort();
   }
 
   _rollback(): void {
@@ -139,7 +183,7 @@ export class MainUnit implements GroupOwner, SurfaceUnit {
   }
 
   play(): void {
-    if (this._done || !this._paused || this._o!._record._transition) return;
+    if (!this._o || !this._paused || this._o._record._transition) return;
     this._lastTs = undefined;
     this._paused = false;
     try {
@@ -151,45 +195,34 @@ export class MainUnit implements GroupOwner, SurfaceUnit {
   }
 
   pause(): void {
-    if (this._done || this._paused || this._o!._record._transition) return;
+    if (!this._o || this._paused || this._o._record._transition) return;
     this._paused = true;
     this._o!._batch._deactivate(this);
   }
 
   seek(tMs: number): void {
-    if (this._done || this._o!._record._transition || !Number.isFinite(tMs)) return;
+    if (!this._o || this._o._record._transition || !Number.isFinite(tMs)) return;
     const localMs = Math.max(0, tMs);
     this._active = true;
     // Seek задаёт локальную фазу без восстановления абсолютного timestamp.
     this._phaseMs = localMs;
     this._lastTs = undefined;
     if (this._compute()) this._settle();
-    else this._write();
+    else if (this._o) this._write();
   }
 
   cancel(): void {
-    if (this._done || this._o!._record._transition) return;
+    if (!this._o || this._o._record._transition) return;
     this._batchAbort();
   }
 
   _updateStep(ts: number | undefined): void {
-    if (this._done || this._paused || this._o!._record._transition) return;
-    let dt: number;
-    if (ts === undefined || !Number.isFinite(ts)) {
-      dt = FIXED_DT_MS;
-      this._lastTs = undefined;
-    } else {
-      dt = this._lastTs === undefined ? 0 : ts - this._lastTs;
-      this._lastTs = ts;
-      if (!Number.isFinite(dt)) {
-        dt = FIXED_DT_MS;
-        this._lastTs = undefined;
-      }
-    }
-    if (dt < 0) dt = 0;
+    if (!this._o || this._paused || this._o._record._transition) return;
+    const dt = typeof ts === 'number' ? ts - (this._lastTs ?? ts) : NaN;
+    this._lastTs = Number.isFinite(dt) ? ts : undefined;
     // Фаза накапливает dt напрямую, без вычитания двух почти равных MAX-чисел
     // после seek. Пересечение delay сохраняет весь frame-overshoot.
-    this._phaseMs += dt;
+    this._phaseMs += this._lastTs === undefined ? FIXED_DT_MS : Math.max(0, dt);
     if (this._phaseMs >= 0) this._active = true;
     if (this._active) {
       this._frames++;
@@ -201,19 +234,19 @@ export class MainUnit implements GroupOwner, SurfaceUnit {
   }
 
   _renderStep(): void {
-    if (this._done || this._paused || this._o!._record._transition) return;
+    if (!this._o || this._paused || this._o._record._transition) return;
     if (this._converged) this._settle();
     else if (this._active) this._write();
   }
 
   _batchAbort(): void {
-    if (this._done) return;
+    if (!this._o) return;
     this._writeBack();
     this._finish(false);
   }
 
   _batchRollback(): void {
-    if (this._done) return;
+    if (!this._o) return;
     this._paused = true;
     this._o!._onRollback?.();
   }
@@ -224,14 +257,24 @@ export class MainUnit implements GroupOwner, SurfaceUnit {
     if (o._mode._type === 'tween') {
       if (this._phaseMs >= o._mode._durationMs) return true;
       const k = this._phaseMs / o._mode._durationMs;
-      const eased = o._mode._ease(k);
-      const progress = Number.isFinite(eased) ? eased : k;
+      let n = 0, i = 0, progress = 0;
+      for (const channel of bound._numeric) {
+        const count = channel._stops?.length ?? 2;
+        if (count !== n) {
+          n = count;
+          i = segment(o._mode, k, n);
+          progress = progressAt(o._mode, k, n, i);
+        }
+        channel._value = channelAt(channel, progress, i);
+      }
+      const css = bound._css;
+      if (css) {
+        n = css._stops?.length ?? 2;
+        i = segment(o._mode, k, n);
+        css._css = cssAt(css, progressAt(o._mode, k, n, i), i);
+      }
       this._tweenK = k;
       this._tweenDpdt = NaN;
-      for (const channel of bound._numeric) {
-        channel._value = channelAt(channel, progress);
-      }
-      if (bound._css !== undefined) bound._css._css = cssAt(bound._css, progress);
       return false;
     }
 
@@ -279,16 +322,16 @@ export class MainUnit implements GroupOwner, SurfaceUnit {
     return converged;
   }
 
-  private _tweenDerivative(k = this._tweenK): number {
-    if (k === this._tweenK && !Number.isNaN(this._tweenDpdt)) return this._tweenDpdt;
-    const mode = this._o!._mode;
-    if (mode._type !== 'tween') return 0;
-    const k0 = k > EASE_DERIV_H ? k - EASE_DERIV_H : 0;
-    const k1 = k + EASE_DERIV_H < 1 ? k + EASE_DERIV_H : 1;
-    const raw = ((mode._ease(k1) - mode._ease(k0)) * 1000) /
-      ((k1 - k0) * mode._durationMs);
-    const value = finiteOrZero(raw);
-    if (k === this._tweenK) this._tweenDpdt = value;
+  private _cachedN = 0;
+  private _tweenDerivative(k: number, n: number, i: number): number {
+    if (k === this._tweenK && (!this._cachedN || this._cachedN === n) && !Number.isNaN(this._tweenDpdt)) {
+      return this._tweenDpdt;
+    }
+    const value = progressAt(this._o!._mode as Tween, k, n, i, true);
+    if (k === this._tweenK) {
+      this._tweenDpdt = value;
+      this._cachedN = n;
+    }
     return value;
   }
 
@@ -301,13 +344,7 @@ export class MainUnit implements GroupOwner, SurfaceUnit {
     // успешным) без stale repair-записи после потери lease.
     this._writing = true;
     try {
-      if (o._group === 'transform') {
-        const state = bound._transform!;
-        for (const channel of bound._numeric) state[channel._key] = channel._value;
-        o._el.style.setProperty('transform', buildTransform(state));
-      } else if (bound._css !== undefined) {
-        o._el.style.setProperty(o._group, String(bound._css._css));
-      } else o._el.style.setProperty(o._group, String(bound._numeric[0]!._value));
+      writeChannels(o._el, o._group, bound);
     } finally {
       this._writing = false;
     }
@@ -323,59 +360,36 @@ export class MainUnit implements GroupOwner, SurfaceUnit {
   }
 
   private _settle(): void {
-    if (this._done) return;
+    if (!this._o) return;
     const bound = this._o!._bound;
-    for (const channel of bound._numeric) {
-      channel._value = channel._to;
-      channel._velocity = 0;
-    }
-    if (bound._css !== undefined) {
-      bound._css._css = cssAt(bound._css, 1);
-      // Поколение покоя целиком: финальный css без live-производной (#196) —
-      // симметрия с занулением _velocity числовых каналов выше.
-      bound._css._dpdt = 0;
-    }
+    settleChannels(bound);
     // Терминальная ветвь _compute выходит до обновления _tweenK: реентрантный
     // capture на settle-записи считал бы производную ПРОШЛОГО поколения при
     // финальном значении. Ноль в кэше производной (ключ — текущий _tweenK,
     // который capture и запросит) публикует скорость покоя без второй записи.
+    this._cachedN = 0;
     this._tweenDpdt = 0;
     this._write();
     // Реентрантный successor внутри settle-записи уже потребил финальное
     // поколение и терминализировал unit: старый owner молча уступает (#196).
-    if (this._done) return;
+    if (!this._o) return;
     this._writeBack();
     this._finish(true);
   }
 
   private _writeBack(): void {
     const o = this._o!;
-    const record = o._record;
-    const bound = o._bound;
-    // Supersede во время host-write фиксирует применяемое поколение (#196),
-    // а не rendered-снапшот прошлого кадра.
-    const writing = this._writing;
-    for (const channel of bound._numeric) {
-      record._numeric.set(channel._key, {
-        _value: writing ? channel._value : channel._renderedValue,
-        _velocity: 0,
-      });
-    }
-    // css без writing-ветки: у css-группы один канал, поэтому successor
-    // (live-capture либо его собственный writeBack) всегда перекрывает эту
-    // запись до любого чтения rec._cssValue — ветка была бы ненаблюдаемой
-    // (эквивалентный мутант) и не оправдывает байтов под size-гейтом.
-    if (bound._css !== undefined) record._cssValue = bound._css._renderedCss;
+    // При вытеснении из setter уже видно применяемое поколение (#196).
+    storeChannels(o._record, o._bound, !this._writing);
   }
 
   private _finish(natural: boolean): void {
-    if (this._done) return;
-    this._done = true;
-    const o = this._o!;
+    const o = this._o;
+    if (!o) return;
+    // Отзываем управление до потенциально реентрантной отписки от host.
+    this._o = undefined;
     o._batch._remove(this, this._paused);
     if (o._record._owner === this) o._record._owner = undefined;
-    const done = o._onDone;
-    this._o = undefined;
-    done(natural);
+    o._onDone(natural);
   }
 }

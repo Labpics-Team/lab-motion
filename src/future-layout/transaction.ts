@@ -30,7 +30,7 @@
  */
 
 import type { SpringParams } from '../spring.js';
-import { tryCompileSurfaceArtifact, type SurfaceExecutionArtifact } from './artifact.js';
+import { compileValidatedSurface, type SurfaceExecutionArtifact } from './artifact.js';
 import type { SurfaceGeneration } from './coordinator.js';
 import { createSurfaceObserver, type SurfaceFrameView, type SurfaceObserverClock } from './observer.js';
 
@@ -135,9 +135,6 @@ export interface SurfaceSeams extends SurfaceObserverClock {
 /** Допуск сертификации базы B: group-бокс равен committed ширине. */
 const MODEL_CERT_TOLERANCE_PX = 0.5;
 
-const thenable = (value: unknown): value is PromiseLike<void> =>
-  value !== null && typeof value === 'object' && typeof (value as { then?: unknown }).then === 'function';
-
 /** 5 генерируемых CSS-анимаций псевдодерева (постоянное число effects):
  * group — внешний scale G(t)=W(t)/B; old/new — counter-scale R_j и opacity
  * crossfade. transform-origin: left top: граница растёт от левого края,
@@ -174,7 +171,7 @@ export function startSurfaceTransition(
 ): SurfaceControls {
   let state: SurfaceState = 'capturing-old';
   let tier: SurfaceTier = 'future-layout-snap';
-  let canceled = false;
+  let ended = false;
   let cssInjected = false;
   let vt: SurfaceViewTransitionLike | undefined;
 
@@ -186,14 +183,12 @@ export function startSurfaceTransition(
   const finished = new Promise<void>((resolve) => { finishDone = resolve; });
   let observer: ReturnType<typeof createSurfaceObserver> | undefined;
   let inputCleanup: (() => void) | undefined;
-  const generation = seams.generation;
+  const { generation, host, commitBarrier, readPseudoModel } = seams;
   const vtName = generation?.viewTransitionName ?? 'lm-surface';
-  // Superseded читается после каждого await: getter мутируется coordinator'ом
-  // асинхронно, поэтому проверка — вызов, а не закэшированное значение.
-  const isSuperseded = (): boolean => generation !== undefined && generation.superseded;
 
   const finalize = (terminal: SurfaceState): void => {
-    if (state === 'released' || state === 'canceled' || state === 'failed') return;
+    if (ended) return;
+    ended = true;
     state = terminal;
     observer?.stop();
     inputCleanup?.();
@@ -204,13 +199,10 @@ export function startSurfaceTransition(
     // Host-facing шаги изолированы: оторванный style element (re-render
     // фреймворка) не должен срывать generation release и резолвы обещаний.
     if (cssInjected) {
-      cssInjected = false;
-      try { seams.host?.removeCss?.(); } catch { /* host уже отсоединён */ }
+      try { host?.removeCss?.(); } catch { /* host уже отсоединён */ }
     }
-    if (vt !== undefined) {
-      try { vt.skipTransition?.(); } catch { /* transition уже завершён */ }
-      vt = undefined;
-    }
+    try { vt?.skipTransition?.(); } catch { /* transition уже завершён */ }
+    vt = undefined;
     // Имя снимается только если цель всё ещё носит НАШЕ имя: при supersede
     // на той же цели новая generation уже назначила собственное имя.
     if (target.style.getPropertyValue('view-transition-name') === generation?.viewTransitionName) {
@@ -218,10 +210,8 @@ export function startSurfaceTransition(
     }
     // Terminal authority coordinator'а: опубликованная generation — finish,
     // неопубликованная (snap/skip) — skip; cleanup ровно один раз.
-    if (generation !== undefined && !generation.released) {
-      if (generation.published) generation.finish();
-      else generation.skip();
-    }
+    if (generation?.published) generation.finish();
+    else generation?.skip();
     // Терминальный путь не оставляет висящих awaiter'ов: на happy path оба
     // уже зарезолвлены, на failed/canceled это no-op-страховка контракта.
     readyDone();
@@ -229,28 +219,19 @@ export function startSurfaceTransition(
     finishDone();
   };
 
-  const snap = (): void => {
-    readyDone();
-    commitDone();
-    finalize('released');
-  };
+  const release = (): void => finalize('released');
 
-  const captureWidth = (): number =>
-    target.getBoundingClientRect !== undefined ? target.getBoundingClientRect().width : toWidth;
+  const captureWidth = (): void => { target.getBoundingClientRect?.(); };
 
   // capture old ДО commit: animate() не обещает синхронный конечный DOM.
   captureWidth();
   // Scroll anchor: позиция фиксируется ДО commit, корректируется в barrier.
-  const scroll0 = options.scrollAnchor !== 'none' && seams.getScroll !== undefined
-    ? seams.getScroll()
-    : undefined;
-
-  const barrier = seams.commitBarrier ?? (() => Promise.resolve());
+  const scroll0 = options.scrollAnchor === 'none' ? undefined : seams.getScroll?.();
 
   // Единственный commit конечного layout (либо FutureLayoutTransaction).
   // Canceled-гард: cancel ДО исполнения update callback не коммитит DOM.
   const applyCommit = (): void | Promise<void> => {
-    if (canceled) return;
+    if (ended) return;
     const result = options.commit !== undefined
       ? options.commit()
       : target.style.setProperty('width', `${toWidth}px`);
@@ -262,158 +243,69 @@ export function startSurfaceTransition(
   // Commit уходит в microtask: старый визуальный state захвачен до него, а
   // барьер продолжается ДО резолва committed, чтобы наблюдатель committed
   // видел уже начавшийся capture-new/running, а не застрявший committing.
-  void Promise.resolve().then(() => {
-    if (canceled) return;
+  void Promise.resolve().then(async () => {
+    if (ended) return;
     state = 'committing';
     // UA-анимации псевдодерева отключаются ДО startViewTransition: браузер
     // не успевает запустить собственный transition поверх Lab Motion.
-    if (generation !== undefined && seams.host?.injectCss !== undefined) {
-      seams.host.injectCss(generation.generatedCss);
+    if (generation && host?.injectCss) {
+      host.injectCss(generation.generatedCss);
       cssInjected = true;
     }
-    // VT capability — эксперимент: синхронный throw host не оставляет
-    // partial owner; commit применяется напрямую (final DOM определён),
-    // snapshot-плоскостей нет → транзакция продолжается как snap.
-    const host = seams.host;
-    if (host?.startViewTransition !== undefined) {
-      try {
-        const started = host.startViewTransition(applyCommit);
-        vt = started !== null && typeof started === 'object'
-          ? started as SurfaceViewTransitionLike
-          : undefined;
-      } catch {
-        vt = undefined;
-      }
-      // Skip (cancel/supersede) может случиться до прикрепления terminal-
-      // цепи: ранний catch гасит unhandled rejection, не влияя на цепи ниже.
-      if (vt !== undefined && thenable(vt.finished)) {
-        (vt.finished as Promise<void>).catch(() => {});
-      }
+    try {
+      const started = host?.startViewTransition?.(applyCommit);
+      if (started && typeof started === 'object') vt = started as SurfaceViewTransitionLike;
+    } catch { /* нет VT — коммитим напрямую */ }
+    // Skip может отклонить finished до готовности снимков.
+    const completion = vt?.finished;
+    const terminal = typeof completion?.then === 'function' ? Promise.resolve(completion).catch(() => {}) : undefined;
+    await (vt ? vt.ready : applyCommit());
+    if (ended || generation?.superseded) return release();
+    await commitBarrier?.();
+    if (ended || generation?.superseded) return release();
+    if (scroll0 !== undefined) seams.scrollTo?.(scroll0);
+    state = 'capturing-new';
+    captureWidth();
+
+    // Без снимков нет движения: не компилируем ни пружину, ни обратную кривую.
+    if (options.reducedMotion || !vt || !readPseudoModel) return release();
+    const artifact = compileValidatedSurface(options.spring, fromWidth, toWidth, options.initialVelocity);
+    if (!artifact) return release();
+    const model = readPseudoModel(vtName);
+    if (!model || !Number.isFinite(model.groupWidth)
+      || Math.abs(model.groupWidth - toWidth) > MODEL_CERT_TOLERANCE_PX) return release();
+
+    tier = 'future-layout-native';
+    host?.injectCss?.(effectsCss(vtName, artifact, model.placement));
+    if (ended || generation?.superseded) return release();
+    generation?.onSupersede(release);
+    state = 'running';
+    readyDone();
+    commitDone();
+
+    const policy = options.inputPolicy;
+    if (policy !== 'block') inputCleanup = seams.onInputIntent?.(policy === 'cancel' ? cancel : release);
+    if (options.onFrame) {
+      observer = createSurfaceObserver(artifact, options.onFrame);
+      observer.start(seams);
     }
-    // Без VT update callback исполняется здесь же (вне barrier ничего не
-    // удерживает старый кадр — commit обязателен на всех путях).
-    if (vt === undefined) applyCommit();
 
-    // VT ready резолвится после update callback + snapshot capture: это
-    // честный барьер «commit применён, псевдодерево готово».
-    const readyGate: Promise<void> = vt !== undefined && thenable(vt.ready)
-      ? vt.ready
-      : Promise.resolve();
-    return readyGate.then(() => {
-      if (isSuperseded()) return finalize('released');
-      return barrier();
-    }).then(() => {
-      if (canceled) return;
-      if (isSuperseded()) return finalize('released');
-      // Scroll correction выполняется внутри commit barrier.
-      if (scroll0 !== undefined && seams.scrollTo !== undefined) {
-        seams.scrollTo(scroll0);
-      }
-      // verify target still valid + capture new
-      state = 'capturing-new';
-      captureWidth();
-
-      if (options.reducedMotion === true) {
-        // Reduced character switch: мгновенное раскрытие committed DOM.
-        return snap();
-      }
-
-      const artifact = tryCompileSurfaceArtifact(
-        options.spring,
-        fromWidth,
-        toWidth,
-        undefined,
-        undefined,
-        options.initialVelocity,
-      );
-      // Позитивность/бюджет недоказуемы: snap без Infinity/NaN в CSS.
-      if (artifact === undefined) return snap();
-
-      // Сопряжённая геометрия существует только в pseudo-tree VT: без VT
-      // snapshot-плоскостей нет — честный snap вместо имитации.
-      if (vt === undefined || seams.readPseudoModel === undefined) return snap();
-
-      // Сертификация pseudo-модели (host-fit база B = committed ширина):
-      // недоказанная модель → fail-closed snap.
-      const model = seams.readPseudoModel(vtName);
-      if (
-        model === undefined
-        || !Number.isFinite(model.groupWidth)
-        || Math.abs(model.groupWidth - toWidth) > MODEL_CERT_TOLERANCE_PX
-      ) {
-        return snap();
-      }
-
-      tier = 'future-layout-native';
-      // Generated CSS (5 effects) инжектится после сертификации модели:
-      // CSS-анимации псевдодерева продлевают transition до своего финала.
-      seams.host?.injectCss?.(effectsCss(
-        vtName,
-        artifact,
-        model.placement,
-      ));
-
-      // Stale ready не запускает effects: supersede между инжектом и стартом
-      // гасит визуальное представление этой транзакции.
-      if (isSuperseded()) return finalize('released');
-
-      // Supersede останавливает active representation: снимаются effects и
-      // observer, committed DOM раскрывается skipTransition.
-      generation?.onSupersede(() => finalize('released'));
-
-      readyDone();
-      state = 'running';
-      commitDone();
-
-      // Input policy: первый значимый intent раскрывает committed DOM.
-      // 'block' не подписывается; cleanup выполняется в finalize.
-      const policy = options.inputPolicy ?? 'finish';
-      if (policy !== 'block' && seams.onInputIntent !== undefined) {
-        inputCleanup = seams.onInputIntent(() => {
-          if (policy === 'cancel') cancel();
-          else finalize('released');
-        });
-      }
-
-      if (options.onFrame !== undefined) {
-        observer = createSurfaceObserver(artifact, options.onFrame);
-        observer.start(seams);
-      }
-
-      // Terminal authority: transition завершается, когда все CSS-анимации
-      // псевдодерева закончились (vt.finished). Без observer rAF в active
-      // phase нет вовсе; reject (skip) поглощается — finalize идемпотентен.
-      const terminal = vt?.finished;
-      if (thenable(terminal)) {
-        terminal.then(
-          () => finalize('released'),
-          () => finalize('released'),
-        );
-      } else {
-        // Fallback для host без finished-контракта: duration-граница.
-        const guard = setTimeout(() => finalize('released'), artifact.durationMs + 250);
-        // Unref-совместимость не требуется: guard живёт не дольше run.
-        void guard;
-      }
-    });
+    // Без observer ни одного rAF: ждём конца CSS-анимаций в псевдодереве.
+    if (terminal) void terminal.then(release);
+    else setTimeout(release, artifact.durationMs + 250);
   }).catch(() => {
     // Host-сбой (update callback бросил, barrier упал): commit может быть не
     // применён — применяем его напрямую, чтобы final DOM был определён, и
     // терминализируем как failed без partial owner.
     try {
-      if (target.style.getPropertyValue('width') !== `${toWidth}px` && !canceled) {
+      if (target.style.getPropertyValue('width') !== `${toWidth}px` && !ended) {
         if (options.commit === undefined) target.style.setProperty('width', `${toWidth}px`);
       }
     } catch { /* цель уничтожена: final DOM недоопределим, фиксируем failed */ }
     finalize('failed');
   });
 
-  const cancel = (): void => {
-    if (canceled) return;
-    canceled = true;
-    // Commit конечного состояния не откатывается: раскрываем committed DOM.
-    finalize('canceled');
-  };
+  const cancel = (): void => finalize('canceled');
 
   return {
     committed,

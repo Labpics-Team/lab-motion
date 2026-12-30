@@ -147,10 +147,10 @@
 | `LM135` | animateWaapi target | Цель не поддерживает WAAPI | Проверить supportsWaapi или выбрать живой путь | active |
 | `LM136` | animate mode | Одновременно заданы spring и tween | Выбрать один режим движения | active |
 | `LM137` | animate duration | Некорректная длительность tween | Передать положительную конечную длительность | active |
-| `LM138` | animate ease | Ease не является функцией | Передать функцию прогресса | active |
+| `LM138` | animate ease | Некорректный easing | Передать функцию прогресса или по одной функции на каждый сегмент | active |
 | `LM139` | animate schedule | Некорректная delay или stagger | Передать конечное значение не меньше нуля | active |
 | `LM140` | animate property | Передан whole transform | Использовать transform-шортхенды | active |
-| `LM141` | animate pair | Некорректная пара from и to | Передать массив ровно из двух значений | active |
+| `LM141` | animate keyframes | Неверное число кадров или смещения | Передать не меньше двух кадров; при `times` или массиве `ease` задать одинаковое число кадров всем свойствам. `times` идут от 0 до 1 без убывания | active |
 | `LM142` | animate numeric | Некорректное числовое значение | Передать конечное число | active |
 | `LM143` | animate CSS type | Неподдерживаемый тип CSS-значения | Передать строку или число | active |
 | `LM144` | animate CSS syntax | CSS-значение не разобрано | Передать поддерживаемое значение или цвет | active |

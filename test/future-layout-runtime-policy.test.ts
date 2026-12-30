@@ -296,6 +296,24 @@ describe('view transition host', () => {
     await controls.finished;
   });
 
+  it('без VT асинхронный commit завершается до барьера и раскрытия DOM', async () => {
+    const fake = fakeEl({ width: '240px' }, true);
+    const log: string[] = [];
+    let allowCommit!: () => void;
+    const pending = new Promise<void>(resolve => { allowCommit = resolve; });
+    const controls = begin(fake, makeClock(), {
+      options: { async commit() { await pending; log.push('commit'); } },
+      seams: { async commitBarrier() { log.push('barrier'); } },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(log).toEqual([]);
+    allowCommit();
+    await controls.finished;
+    expect(log).toEqual(['commit', 'barrier']);
+    expect(controls.state).toBe('released');
+  });
+
   it('startViewTransition отсутствует: транзакция полноценна без VT (snap)', async () => {
     const fake = fakeEl({ width: '240px' }, true);
     const clock = makeClock();

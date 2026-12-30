@@ -86,6 +86,23 @@ function runPickup(opts: {
   };
 }
 
+it.each([
+  { times: [0, .5, .5, 1], at: 500, x: 80, velocity: -120 },
+  { times: [0, 0, .5, 1], at: 0, x: 10, velocity: 0 },
+])('N-track → spring: скорость правого сегмента или покой на нулевом интервале $at', async ({ times, at, x, velocity }) => {
+  const f = fakeEl(), clock = makeClock();
+  const first = animate(f.el, { x: [10, 40, 80, 20] }, { times, ease: linear, duration: 1000, requestFrame: clock.requestFrame });
+  first.seek(at);
+  expect(translateXSeries(f.writes).at(-1)).toBe(x);
+  const second = animate(f.el, { x: 100 }, { spring: SPRING, requestFrame: clock.requestFrame });
+  await first.finished;
+  first.seek(1000);
+  clock.step(0); clock.step(16);
+  expect(impliedPickupVelocity(SPRING, x, 100, translateXSeries(f.writes).at(-1)!, .016)).toBeCloseTo(velocity, 6);
+  second.cancel();
+  await second.finished;
+});
+
 // ─── Класс Б: characterization разрыва — пин потребительского контракта ──────
 
 describe('animate tween→spring: подхват скорости (Класс Б, пин #93 срез 3)', () => {

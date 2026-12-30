@@ -41,9 +41,8 @@ export function createSurfaceObserver(
   onFrame: SurfaceOnFrame,
 ): SurfaceObserver {
   let stopped = false;
-  let started = false;
-  let anchored = false;
-  let t0 = 0;
+  let clock: SurfaceObserverClock | undefined;
+  let t0: number | undefined;
   let prevWidth = artifact.fromWidth;
   // Единственные аллокации observer'а — scratch сэмпла и borrowed view.
   const scratch = { value: 0, velocity: 0 };
@@ -55,15 +54,12 @@ export function createSurfaceObserver(
     delta: 0,
   };
 
-  const deliver = (ts: number, clock: SurfaceObserverClock): void => {
+  const deliver = (ts = 0): void => {
     if (stopped) return;
     // Origin — первый ДОСТАВЛЕННЫЙ timestamp, не snapshot route-времени:
     // effects стартуют после commit/VT-ready/barrier, и якорь на pre-commit
     // мгновение сдвигал бы elapsed-math на латентность commit'а.
-    if (!anchored) {
-      anchored = true;
-      t0 = ts;
-    }
+    t0 ??= ts;
     const time = ts - t0;
     sampleSerializedSpringIntoUnchecked(artifact.samples, artifact.durationMs, time, 0, scratch);
     const range = artifact.toWidth - artifact.fromWidth;
@@ -79,24 +75,21 @@ export function createSurfaceObserver(
     } catch {
       // Исключение пользовательского callback не отменяет визуальный transition.
     }
-    if (time < artifact.durationMs) {
-      clock.requestFrame((next) => deliver(next ?? 0, clock));
-    } else {
-      stopped = true;
-    }
+    if (!stopped && time < artifact.durationMs) clock!.requestFrame(deliver);
+    else stopped = true;
   };
 
   return {
-    start(clock: SurfaceObserverClock): void {
-      if (started || stopped) return;
-      started = true;
-      clock.requestFrame((ts) => deliver(ts ?? 0, clock));
+    start(source: SurfaceObserverClock): void {
+      if (clock || stopped) return;
+      clock = source;
+      source.requestFrame(deliver);
     },
     stop(): void {
       stopped = true;
     },
     get running(): boolean {
-      return started && !stopped;
+      return !!clock && !stopped;
     },
   };
 }
