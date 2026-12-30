@@ -40,7 +40,15 @@ describe('граница motion-пакета и UI-компонентов', () =
       expect(files.some(entry => entry.name === 'index.d.ts')).toBe(true);
       for (const entry of files) {
         const file = join(entry.parentPath, entry.name);
-        expect(readFileSync(file, 'utf8').match(retired), file).toBeNull();
+        // Инструкции по миграции перечисляют старые имена. Проверяем код и типы,
+        // а в манифесте — весь API, кроме исходного имени в таблице переходов.
+        if (entry.name === 'api-manifest.json') {
+          const manifest = JSON.parse(readFileSync(file, 'utf8'));
+          for (const row of manifest.migrations) delete row.from;
+          expect(JSON.stringify(manifest).match(retired), file).toBeNull();
+        } else if (!entry.name.endsWith('.txt')) {
+          expect(readFileSync(file, 'utf8').match(retired), file).toBeNull();
+        }
       }
       for (const esm of [true, false]) {
         const load = (name: string): string => esm ? `await import('${name}')` : `require('${name}')`;
