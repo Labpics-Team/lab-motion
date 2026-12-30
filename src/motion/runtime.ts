@@ -339,7 +339,9 @@ class Surface {
     effect?.cancel();
   }
   _attach(track: Track, previous?: Track): void {
-    this._tracks = previous ? this._tracks.map(current => current === previous ? track : current) : [...this._tracks, track];
+    const tracks = this._tracks.slice();
+    tracks[previous ? tracks.indexOf(previous) : tracks.length] = track;
+    this._tracks = tracks;
     if (previous) this._end(previous, false);
   }
   _end(track: Track, natural: boolean, failure?: { _error: unknown }): void {
@@ -374,6 +376,8 @@ class Surface {
         track._live = true;
         track._stamp = batchTime;
       }
+      // Не строим точки для целей, отменённых до первого вывода.
+      if (!track._reduced && !track._live) path._segments.forEach(materialize);
       const spring = this._transforms && first._timing._spring;
       if (track._elapsed >= path._duration || !track._live && !(spring && path._identity)) write = true;
       else if (track._live && spring) promote = true;
@@ -393,7 +397,7 @@ class Surface {
     this._promoteAfterPaint = 0;
     try {
       const active = this._tracks;
-      if (this._native || !active.some(moving)) { this._engine._idle(this); return; }
+      if (this._native || !active.some(moving)) return this._engine._idle(this);
       // После явной фазы сосед может ещё не нарисовать свой кадр. До этого его время не сравниваем.
       if (paintedSince !== undefined && active.some(track => track._stamp < paintedSince)) this._promoteAfterPaint = 1;
       const first = active[0]!, seg = first._program._segments[0]!;
@@ -402,7 +406,7 @@ class Surface {
       const ready = !this._promoteAfterPaint && nativeProperties.includes(key) && first._rate > 0 &&
         typeof element.animate === 'function' && active.every(t => !t._paused && t._rate === first._rate &&
           t._elapsed === first._elapsed && t._stamp === first._stamp && t._program._segments[0]!._at === delay);
-      if (!ready) { this._engine._wake(this); return; }
+      if (!ready) return this._engine._wake(this);
       let duration = seg._end - delay;
       let easing = !first._live && nativeEase(first._program);
       let frames: Keyframe[] | undefined;
@@ -413,13 +417,13 @@ class Surface {
           frames = turn(active, this._nextTransforms!);
           duration = Math.max(duration, active.at(-1)!._program._duration);
         }
-        if (!frames) { this._engine._wake(this); return; }
+        if (!frames) return this._engine._wake(this);
         easing = 'linear';
       }
       this._lock(true);
       if (!this._engine._host.supports(easing)) {
         this._lock(false);
-        this._engine._wake(this); return;
+        return this._engine._wake(this);
       }
       const effect = this._native = element.animate(frames ?? [{ [key]: this._text(1) }, { [key]: this._text(2) }],
         { delay, duration, easing, fill: 'both' });
@@ -673,13 +677,11 @@ export class Runtime {
         let live = false;
         if (!draft._reduced && path._identity && existing?._program._identity) {
           if (!existing._reduced && same(path._identity, existing._program._identity)) { run._own(existing); continue; }
-          // A running spring, or a goal replaced within two frames, is live input:
-          // restarting a browser effect per request costs more than writing the pose.
-          // Keep authored and explicitly controlled timelines on their original path.
-          live = liveInput && !existing._origin && moving(existing) &&
-            (!!path._segments[0]!._timing._spring || existing._live || !!group._native && existing._elapsed < 34);
+          // Несколько целей до первого вывода — один старт, а не перехват.
+          // После начала движения не перезапускаем эффект на каждом событии.
+          live = liveInput && !existing._origin && moving(existing) && (existing._live ||
+            !this._dirty.has(group) && (!!path._segments[0]!._timing._spring || !!group._native && existing._elapsed < 34));
         }
-        if (!draft._reduced && !live) for (const segment of path._segments) materialize(segment);
         if (group._busy) failMotion('Повторный вход');
         if (group._token) {
           // Прямой animate уже прочитал нативную фазу при подготовке первой оси.

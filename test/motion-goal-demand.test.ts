@@ -151,6 +151,28 @@ for (const native of [false, true]) it(`a stream keeps the visible pose and mome
   } finally { run.stop(); }
 });
 
+it.each([true, false])('builds only the published spring in a burst, authored=%s', async authored => {
+  const h = harness(true);
+  Object.defineProperty(h.element, 'ownerDocument', { value: {} });
+  const before = work.builds;
+  const damping = authored ? 25 : 24;
+  const runs = Array.from({ length: 40 }, (_, i) =>
+    h.runtime.animate(h.element, { x: authored ? [0, 120 + i] : 120 + i }, { spring: { mass: 1, stiffness: 211.5 + i, damping } }));
+  expect(work.builds).toBe(before);
+  await Promise.resolve();
+  expect(work.builds - before).toBe(1);
+  expect(h.effects).toHaveLength(1);
+  expect(h.effects[0]!.keys[1]!.transform).toContain('159px');
+  const last = runs.pop()!;
+  expect((await Promise.all(runs.map(run => run.finished))).every(r => r.status === 'stopped')).toBe(true);
+  h.effects[0]!.currentTime = 16;
+  last.pause();
+  expect(h.x()).toBeGreaterThan(0);
+  last.finish();
+  expect(h.x()).toBe(159);
+  expect(await last.finished).toEqual({ status: 'finished' });
+});
+
 it('accepted sequence prepares all needed stop buffers before any playback frame', async () => {
   const h = harness();
   const first = { spring: { mass: 1, stiffness: 181.317, damping: 26 } };

@@ -64,7 +64,8 @@ export function physics(input: MotionSpring | undefined): SpringParams {
   let result: SpringParams;
   if (mass !== undefined || stiffness !== undefined || damping !== undefined) {
     if (response !== undefined || bounce !== undefined) failMotion('spring: mass/stiffness/damping или response/bounce');
-    result = { mass: number(mass, 'mass', Number.MIN_VALUE), stiffness: number(stiffness, 'stiffness', Number.MIN_VALUE), damping: number(damping, 'damping', Number.MIN_VALUE) };
+    // validateSpringForFrameLoop проверяет этот снимок, в том числе тип каждого поля.
+    result = { mass, stiffness, damping } as SpringParams;
   } else {
     const period = number(response === undefined ? 320 : response, 'response', Number.MIN_VALUE);
     const b = number(bounce === undefined ? 0 : bounce, 'bounce', 0);

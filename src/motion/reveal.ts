@@ -19,12 +19,12 @@ let easing: string | undefined;
 export function reveal(target: MotionTarget, { y = 12, stagger = 0 }: RevealOptions = {}): Reveal {
   const list = new Set(typeof target === 'string' ? document.querySelectorAll(target)
     : 'animate' in target ? [target] : Array.from(target));
-  if (![y, stagger, stagger * (list.size - 1)].every(Number.isFinite) || stagger < 0 || ![...list].every(el => el?.nodeType === 1 && el.animate))
-    throw new TypeError('reveal');
+  if (![y, stagger, stagger * (list.size - 1)].every(Number.isFinite) || stagger < 0) throw new TypeError('reveal');
+  for (const el of list) if (el?.nodeType !== 1 || !el.animate) throw new TypeError('reveal');
   function dispose(): void { for (const el of list) active.get(el)?.(); }
   dispose();
   const finished = new Promise<MotionResult>(resolve => {
-    if (!list.size || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!list.size || matchMedia('(prefers-reduced-motion)').matches) {
       list.clear();
       return resolve(FINISHED);
     }

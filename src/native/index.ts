@@ -51,7 +51,7 @@ export function animate(
   options: NativeOptions = {},
 ): NativeControls {
   if (typeof target === 'string') target = document.querySelectorAll(target);
-  const { ...frame }: Record<string, string | number | undefined> = props;
+  const frame: Record<string, string | number | undefined> = { ...props };
   if (frame.rotate != null) frame.rotate += 'deg';
 
   let { duration, ease: easing = 'ease' } = options;
@@ -72,8 +72,8 @@ export function animate(
     // Браузер разбирает linear() один раз. Шаблон недоступен даже генератору
     // целей, который меняет уже запущенные эффекты между yield.
     const effect = new KeyframeEffect(template ??= new KeyframeEffect(null, frame, timing));
-    if (delay !== 0) effect.updateTiming({ delay });
     effect.target = element;
+    if (delay !== 0) effect.updateTiming({ delay });
     const animation = new Animation(effect);
     animation.play();
     return animation;

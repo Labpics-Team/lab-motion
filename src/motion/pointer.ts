@@ -52,7 +52,8 @@ export function bindPointer(handle: HTMLElement, gesture: PointerGesture): Point
     const id = first.pointerId;
     handle.setPointerCapture(id);
     const hold = new AbortController();
-    const options = { signal: hold.signal, capture: true };
+    const { signal } = hold;
+    const options = { signal, capture: true };
     let last = first;
     function release(): void {
       interrupt = undefined;
@@ -81,12 +82,12 @@ export function bindPointer(handle: HTMLElement, gesture: PointerGesture): Point
         }
         if (!up || last.clientX !== p.x || last.clientY !== p.y) gesture.pointerMove(p);
         last = event;
-        if (up && !hold.signal.aborted) {
+        if (up && !signal.aborted) {
           release();
           gesture.pointerUp(p, doc.defaultView);
         }
       } catch (error) {
-        if (!hold.signal.aborted) cancel();
+        if (!signal.aborted) cancel();
         throw error;
       }
     }
@@ -96,7 +97,7 @@ export function bindPointer(handle: HTMLElement, gesture: PointerGesture): Point
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const) {
       doc.addEventListener(type, follow, options);
     }
-    doc.defaultView?.addEventListener('blur', cancel, { signal: hold.signal });
+    doc.defaultView?.addEventListener('blur', cancel, { signal });
     handle.addEventListener('dragstart', e => e.preventDefault(), options);
     follow(first);
   }

@@ -29,7 +29,7 @@ export function springLinear({
   stiffness: k = 170, damping: c = 26, mass: m = 1,
 }: Partial<NativeSpring> = {}): Curve {
   if (![k, c, m].every(n => n > 0 && Number.isFinite(n))) {
-    throw RangeError('spring: finite numbers > 0');
+    throw RangeError('spring: finite > 0');
   }
   const w = Math.sqrt(k / m);
   // Сначала нормализуем ОДУ по mass: `2*m` само переполняется при конечных
