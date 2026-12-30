@@ -31,6 +31,26 @@ for (const [x, y] of [[20, 180], [-400, 0], [0, -190], [120, -30]] as const)
     expect(await run.finished).toEqual({ status: 'finished' });
   });
 
+for (const options of [{ spring }, { duration: 500, ease: 'linear' }] as const) {
+  it(`native poses keep the exact endpoints and only encode active transforms (${JSON.stringify(options)})`, async () => {
+    for (const initial of ['none', 'skewX(15deg)']) {
+      const h = scene();
+      h.values.set('transform', initial);
+      // Reconstructing the second pose as from + (to - from) would lose this endpoint.
+      const run = h.runtime.animate(h.element, { x: [240, 1e-15], y: [20, 30] }, options);
+      await Promise.resolve();
+      try {
+        const [from, to] = h.effects[0]!.keys;
+        expect(to!.transform).toContain('translate(1e-15px,30px)');
+        for (const key of [from, to]) {
+          if (initial === 'none') expect(key!.transform).toMatch(/^translate\([^)]+\)$/);
+          else expect(key!.transform).toContain('skew(15deg,0deg)');
+        }
+      } finally { run.finish(); }
+    }
+  });
+}
+
 for (const promoted of [false, true]) it(`a throw can scrub back after the short axis has settled, promoted=${promoted}`, async () => {
   const h = scene();
   h.go(50, 50); await Promise.resolve();

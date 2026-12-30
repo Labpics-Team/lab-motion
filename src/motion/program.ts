@@ -165,12 +165,19 @@ export function nativeEase(path: Program): string | undefined {
   if (flight) return curve(flight);
 }
 
-export function turn(tracks: readonly { _program: Program }[], state?: Record<string, number>):
-    [Flight, string, PropertyIndexedKeyframes?] | undefined {
-  let longest = tracks[0]!._program._segments[0]!, delta = 0, speed = 0, straight = true;
-  for (const { _program: path } of tracks) {
-    const seg = path._segments[0]!;
-    if (seg._timing._spring !== longest._timing._spring) return;
+/** One set of transform functions for the whole effect, including zero-angle poses. */
+export function nativeFrames(tracks: readonly { _program: Program; _segment: Segment; _live: boolean }[], state?: Record<string, number>):
+    [PropertyIndexedKeyframes, string, Flight?] | undefined {
+  let longest = tracks[0]!._segment, delta = 0, speed = 0, straight = true;
+  const { _spring: spring, _cssEase: ease } = longest._timing;
+  let xy = state && translation(state);
+  for (const { _program: path, _segment: seg, _live } of tracks) {
+    xy &&= path._key === 'x' || path._key === 'y';
+    if (seg._timing._spring !== spring) return;
+    if (!spring) {
+      if (_live || !ease || seg._timing._cssEase !== ease || seg._end !== longest._end) return;
+      continue;
+    }
     if (seg._end > longest._end) longest = seg;
     const d = seg._to[0]! - seg._from[0]!, v = seg._velocity[0] ?? 0;
     // После умножения двух координат на общий прогресс определитель
@@ -178,29 +185,39 @@ export function turn(tracks: readonly { _program: Program }[], state?: Record<st
     if (delta || speed) straight &&= Math.abs(d * speed - delta * v) <= 8 * Number.EPSILON * Math.abs(delta * v);
     else { delta = d; speed = v; }
   }
-  const flight = materialize(longest);
-  if (!flight) return;
-  if (straight && !speed) return [flight, curve(flight)];
-  const w = Math.sqrt(flight._spring.stiffness / flight._spring.mass);
-  if (straight && delta && Math.abs(delta) >= Math.abs(speed) / w) return [flight, curve(flight, speed / delta)];
-  if (!state) return;
-  // У всех поз один список функций, даже если угол на одном из узлов нулевой.
-  const xy = !straight && translation(state) && tracks.every(t => t._program._key === 'x' || t._program._key === 'y');
-  function pose(p: number, q: number): string {
-    for (const { _program: path } of tracks) {
-      const seg = path._segments[0]!, from = seg._from[0]!;
-      state![path._key] = from + (seg._to[0]! - from) * p + (seg._velocity[0] ?? 0) * q;
+  function pose(p: number, q?: number): string {
+    for (const { _program, _segment: seg } of tracks) {
+      const from = seg._from[0]!, to = seg._to[0]!;
+      // Endpoints are already exact. Don't subtract and add a large origin again.
+      state![_program._key] = q === undefined ? p ? to : from : from + (to - from) * p + (seg._velocity[0] ?? 0) * q;
     }
     return transform(state!, xy);
   }
-  // При коротком остатке берём за ось сам импульс. linear() может
-  // вернуться к нулю — точка отпускания тогда совпадает с целью.
-  if (straight) return [flight, curve(flight, w, delta / (speed / w)), { transform: [pose(0, 0), pose(0, 1 / w)] }];
-  // Браузер читает один словарь на траекторию, а не по словарю на точку.
+  const flight = spring && materialize(longest);
+  if (spring && !flight) return;
+  if (!flight || straight) {
+    // При коротком остатке берём за ось сам импульс. linear() может
+    // вернуться к нулю — точка отпускания тогда совпадает с целью.
+    let impulse: number | undefined, distance = 1;
+    if (spring && speed) {
+      const w = Math.sqrt(spring.stiffness / spring.mass);
+      if (delta && Math.abs(delta) >= Math.abs(speed) / w) speed /= delta;
+      else {
+        if (!state) return;
+        impulse = 1 / w;
+        distance = delta / (speed / w);
+        speed = w;
+      }
+    }
+    const frames = state ? { transform: [pose(0), pose(impulse ? 0 : 1, impulse)] } : { opacity: [longest._from[0]!, longest._to[0]!] };
+    return [frames, flight ? curve(flight, speed, distance) : ease!, flight];
+  }
   const points = flight._points, values = new Array<string>(points.length / 3);
   const offset = flight._offsets ??= Array.from(values, (_, i) => points[3 * i]! / flight._duration);
-  for (let i = 0; i < values.length; i++) values[i] = pose(points[3 * i + 1]!, points[3 * i + 2]!);
-  return [flight, 'linear', { offset, transform: values }];
+  values[0] = pose(0);
+  for (let i = 1; i < values.length - 1; i++) values[i] = pose(points[3 * i + 1]!, points[3 * i + 2]!);
+  values[values.length - 1] = pose(1);
+  return [{ offset, transform: values }, 'linear', flight];
 }
 
 export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1, flight?: Flight,

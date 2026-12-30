@@ -26,8 +26,10 @@ export function harness(native = false) {
   const element = { style: {
     setProperty(key: string, value: string) { values.set(key, value); writes.push([key, value]); },
     getPropertyValue(key: string) { return values.get(key) ?? ''; },
-  }, ...(native ? { animate(input: Keyframe[] | { transform: string[]; offset?: number[] }, timing: KeyframeAnimationOptions) {
-    const keys = Array.isArray(input) ? input : input.transform.map((transform, i) => ({ transform, offset: input.offset?.[i] ?? i }));
+  }, ...(native ? { animate(input: Keyframe[] | { transform?: string[]; opacity?: number[]; offset?: number[] }, timing: KeyframeAnimationOptions) {
+    const keys = Array.isArray(input) ? input : (input.transform ?? input.opacity!).map((value, i) => ({
+      [input.transform ? 'transform' : 'opacity']: value, offset: input.offset?.[i] ?? i,
+    }));
     let finish!: () => void; let completed = false, paused = false;
     let time: number | null = 0;
     const completion = () => new Promise<void>(resolve => { finish = resolve; });

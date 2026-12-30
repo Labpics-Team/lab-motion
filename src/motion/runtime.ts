@@ -2,7 +2,7 @@ import { tryParseUnit } from '../value/units.js';
 import { attemptAll, rethrow } from './attempt-all.js';
 import { frame, type FrameLoop } from '../frame/index.js';
 import { FINISHED, STOPPED, MAX_CHANNELS, failMotion, number, properties, timing, authoredTiming, isVariable, type PropertyInput, type Timing } from './model.js';
-import { TRANSFORMS, isTransform, format, point, program, sample, themeColor, transform, translation, zeroVelocity, nativeEase, turn, type Point, type Program, type Segment, type Flight } from './program.js';
+import { TRANSFORMS, isTransform, format, point, program, sample, themeColor, transform, translation, zeroVelocity, nativeFrames, type Point, type Program, type Segment, type Flight } from './program.js';
 import type { MotionOptions, MotionProperties, MotionResult, MotionScalar, MotionTarget, Playback, PlaybackState } from './types.js';
 
 export interface RuntimeHost {
@@ -119,10 +119,6 @@ interface Track extends Draft {
   _flight?: Flight;
   /** Короткая ось остаётся перематываемой на общей шкале transform. */
   _duration: number;
-}
-
-function coordinates(track: Track, at: 0 | 1 | 2): readonly number[] {
-  return at === 0 ? track._value : at === 1 ? track._program._segments[0]!._from : track._program._segments[0]!._to;
 }
 
 function moving(track: Track): boolean { return !track._paused && track._rate !== 0; }
@@ -335,13 +331,12 @@ class Surface {
     track._segment = sample(track._program, track._elapsed, track._value, track._velocity,
       track._paused ? 0 : rate, track._flight, track);
   }
-  private _text(at: 0 | 1 | 2 = 0, intermediate?: boolean, freeze?: boolean): string {
+  private _text(intermediate?: boolean, freeze?: boolean): string {
     const state = this._nextTransforms;
     if (state) {
-      for (const track of this._tracks) state[track._program._key] = coordinates(track, at)[0]!;
-      // У нативной пары одинаковый список функций даже на нулевом угле.
+      for (const track of this._tracks) state[track._program._key] = track._value[0]!;
       // При управлении нужна точность полной формы (см. seek(1 мс)).
-      const xy = !at && translation(state);
+      const xy = translation(state);
       return xy && !state.x && !state.y ? 'none' : transform(state, xy && intermediate);
     }
     const track = this._tracks[0]!, segment = track._segment;
@@ -351,7 +346,7 @@ class Surface {
       const text = themeColor(segment, track._value, track._p);
       if (text) return text;
     }
-    return format(this._key, coordinates(track, at), segment._unit);
+    return format(this._key, track._value, segment._unit);
   }
   _render(intermediate?: boolean, freeze?: boolean): void {
     if (!this._tracks.length) return;
@@ -360,7 +355,7 @@ class Surface {
     if (effect) this._native = this._token = undefined;
     try {
       const style = (this._element as HTMLElement).style;
-      style.setProperty(this._key, this._text(0, intermediate, freeze));
+      style.setProperty(this._key, this._text(intermediate, freeze));
       if (this._nextTransforms) {
         if (!intermediate) this._written = this._inline();
         // Утверждаем только принятую браузером позу.
@@ -450,15 +445,10 @@ class Surface {
           t._program._segments.length === 1 && t._program._segments[0]!._at === delay);
       if (!ready || key === 'opacity' && !(Math.min(seg._from[0]!, seg._to[0]!) >= 0 && Math.max(seg._from[0]!, seg._to[0]!) <= 1))
         return this._engine._wake(this);
-      let duration = seg._end - delay, easing = seg._timing._cssEase, frames: PropertyIndexedKeyframes | undefined, flight: Flight | undefined;
-      if (seg._timing._spring) {
-        if (!element.ownerDocument && active.some(t => t._live)) return this._engine._wake(this);
-        const plan = turn(active, this._nextTransforms);
-        if (!plan) return this._engine._wake(this);
-        [flight, easing, frames] = plan;
-        duration = flight._duration;
-      } else if (!easing || !active.every(t => !t._live && t._program._segments[0]!._end === seg._end &&
-        nativeEase(t._program) === easing)) return this._engine._wake(this);
+      if (!element.ownerDocument && active.some(t => t._live)) return this._engine._wake(this);
+      const plan = nativeFrames(active, this._nextTransforms);
+      if (!plan) return this._engine._wake(this);
+      const [frames, easing, flight] = plan, duration = flight?._duration ?? seg._end - delay;
       this._lock(true);
       if (!this._engine._host.supports(easing)) {
         this._lock(false);
@@ -466,8 +456,7 @@ class Surface {
       }
       // Удерживаем позу до конца сцены без JS-кадров. seek назад по-прежнему видит весь шаг.
       const endDelay = Math.max(0, first._duration - delay - duration);
-      const effect = this._native = element.animate(frames ?? [{ [key]: this._text(1) }, { [key]: this._text(2) }],
-        { delay, duration, endDelay, easing, fill: 'both' });
+      const effect = this._native = element.animate(frames, { delay, duration, endDelay, easing, fill: 'both' });
       this._written = this._inline();
       this._watch(effect);
       for (const track of active) {
