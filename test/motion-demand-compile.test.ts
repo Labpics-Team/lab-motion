@@ -8,8 +8,8 @@ const work = vi.hoisted(() => ({ builds: 0 }));
 vi.mock('../src/compositor/segmenter.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/compositor/segmenter.js')>();
   return { ...actual,
-    tryBuildSpringNodes(...args: Parameters<typeof actual.tryBuildSpringNodes>) {
-      const result = actual.tryBuildSpringNodes(...args);
+    buildRestingSpringNodesWithHorizon(...args: Parameters<typeof actual.buildRestingSpringNodesWithHorizon>) {
+      const result = actual.buildRestingSpringNodesWithHorizon(...args);
       if (result?.[0]) work.builds++;
       return result;
     },

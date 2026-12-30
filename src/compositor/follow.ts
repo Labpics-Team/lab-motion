@@ -2,7 +2,7 @@ import { MotionParamError } from '../errors.js';
 import type { MotionValue } from '../motion-value.js';
 import type { MotionResult } from '../internal/types.js';
 import { createInputVelocityTracker, DEFAULT_VELOCITY_WINDOW_S, type InputVelocityTracker } from '../internal/velocity-tracker.js';
-import { CompositorSpring, type CompositorSpringOptions } from './core.js';
+import { CompositorSpring, validateFinite, type CompositorSpringOptions } from './core.js';
 
 /** Число — секунды, у PointerEvent и других событий timeStamp в миллисекундах. */
 type InputTime = number | { readonly timeStamp: number };
@@ -25,31 +25,29 @@ export function createCompositorFollow(options: CompositorSpringOptions): Compos
 }
 
 class InputSpring extends CompositorSpring implements CompositorFollow {
-  private _following: {
+  declare private _following: {
     tracker: InputVelocityTracker;
     t: number;
     at: number;
     origin: number;
     velocity: number;
     finished?: Promise<MotionResult>;
-    release?: (result: MotionResult | PromiseLike<MotionResult>) => void;
+    _release?: (result: MotionResult | PromiseLike<MotionResult>) => void;
   } | undefined;
 
   override get finished(): Promise<MotionResult> {
     const input = this._following;
     if (!input) return super.finished;
     // Подписка во время жеста продолжается через его отпускание до покоя.
-    return input.finished ??= new Promise(resolve => { input.release = resolve; });
+    return input.finished ??= new Promise(resolve => { input._release = resolve; });
   }
 
   beginFollow(time: InputTime): number {
-    if (!this._now || this._cleaning) return this._from;
+    if (this._blocked()) return this._from;
     const t = this._seconds(time);
     if (!this._apply) throw new MotionParamError('LM182');
     const generation = ++this._epoch;
-    const previous = this._from;
-    const following = this._following;
-    const mv = this._mv;
+    const { _from: previous, _following: following, _mv: mv } = this;
     let value = previous;
     let velocity = following ? this._inputVelocity() : mv?.velocity ?? 0;
     if (this._host && !mv && !following) {
@@ -75,28 +73,28 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     } catch (error) {
       if (this._epoch === generation) {
         this._from = previous;
-        this._following.release?.({ status: 'stopped' });
+        this._following._release?.({ status: 'stopped' });
         this._following = following;
         this._mv = mv;
       } else mv?.destroy();
       throw error;
     }
-    following?.release?.({ status: 'stopped' });
+    following?._release?.({ status: 'stopped' });
     mv?.destroy();
     return this._from;
   }
 
   follow(value: number, time: InputTime): void {
-    if (!this._now || this._cleaning) return;
-    this._validateValue(value);
+    if (this._blocked()) return;
+    validateFinite(value);
     this._trackInput(value, time);
     this._epoch++;
     this._writeInput(value);
   }
 
   settle(target: number, time: InputTime): void {
-    if (!this._now || this._cleaning) return;
-    this._validateValue(target);
+    if (this._blocked()) return;
+    validateFinite(target);
     this._trackInput(this._from, time);
     // Legacy seconds may have an arbitrary origin. Event timestamps share the frame clock.
     this.retarget(target, typeof time === 'number' ? undefined : this._following!.t * 1000);
@@ -110,15 +108,15 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
   override retarget(target: number, time?: number): void {
     const input = this._following;
     if (!input) return super.retarget(target);
-    if (!this._now || this._cleaning) return;
-    this._validateValue(target);
+    if (this._blocked()) return;
+    validateFinite(target);
     if (this._tier === 3) {
       this._following = undefined;
       super.retarget(target);
     } else {
       this._retargetFrom(this._from, this._inputVelocity(), target, ++this._epoch, undefined, time);
     }
-    if (this._following !== input) input.release?.(super.finished);
+    if (this._following !== input) input._release?.(super.finished);
   }
 
   override handoffToCompositor(target = this._to): void {
@@ -128,8 +126,8 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
 
   override handoffToLive(target?: number): MotionValue {
     const input = this._following;
-    if (!input || !this._now || this._cleaning) return super.handoffToLive(target);
-    if (target !== undefined) this._validateValue(target);
+    if (!input || this._blocked()) return super.handoffToLive(target);
+    if (target !== undefined) validateFinite(target);
     const generation = ++this._epoch;
     const to = target ?? this._to;
     const mv = this._startLive(
@@ -138,7 +136,7 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
       to,
       generation,
     );
-    if (this._following !== input) input.release?.(mv.finished);
+    if (this._following !== input) input._release?.(mv.finished);
     return mv;
   }
 
@@ -153,7 +151,7 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
   }
 
   private _endInput(stopped: boolean): void {
-    if (stopped) this._following?.release?.({ status: 'stopped' });
+    if (stopped) this._following?._release?.({ status: 'stopped' });
     this._following = undefined;
   }
 
@@ -163,10 +161,6 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     // Reentrant follow сохраняет input-owner; settle/handoff заменяют его.
     // Подавленный до apply кадр не выдаёт право снять native donor.
     if (written && this._following === input) this._releaseHost();
-  }
-
-  private _validateValue(value: number): void {
-    if (!Number.isFinite(value)) throw new MotionParamError('LM009');
   }
 
   private _seconds(time: InputTime): number {
@@ -179,8 +173,8 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
 
   private _trackInput(value: number, time: InputTime): void {
     const t = this._seconds(time);
-    if (!this._following) throw new MotionParamError('LM184');
     const input = this._following;
+    if (!input) throw new MotionParamError('LM184');
     input.t = t;
     input.tracker.push(value - input.origin, t - input.at);
   }

@@ -80,17 +80,15 @@ export function sampleSerializedSpringIntoUnchecked(
   }
 
   const percent = activeMs / durationMs * 100;
-  const count = samples.length / 2;
-  let lo = 1;
-  let hi = count - 1;
+  let right = 2;
+  let hi = samples.length - 2;
   // upper_bound(percent): равный stop остаётся слева, поэтому slope берётся
   // справа. Stops строго возрастают по контракту сериализатора.
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (samples[mid * 2]! <= percent) lo = mid + 1;
+  while (right < hi) {
+    const mid = ((right + hi) >>> 1) & ~1;
+    if (samples[mid]! <= percent) right = mid + 2;
     else hi = mid;
   }
-  const right = lo * 2;
   const x0 = samples[right - 2]!;
   const p0 = samples[right - 1]!;
   const gap = samples[right]! - x0;

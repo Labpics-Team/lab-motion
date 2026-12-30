@@ -2,7 +2,7 @@ import { tryParseUnit } from '../value/units.js';
 import { attemptAll, rethrow } from './attempt-all.js';
 import { frame, type FrameLoop } from '../frame/index.js';
 import { FINISHED, STOPPED, MAX_CHANNELS, failMotion, number, properties, timing, authoredTiming, isVariable, type PropertyInput, type Timing } from './model.js';
-import { TRANSFORMS, isTransform, format, point, program, sample, transform, zeroVelocity, nativeEase, materialize, type Point, type Program, type Segment } from './program.js';
+import { TRANSFORMS, isTransform, format, point, program, sample, transform, zeroVelocity, nativeEase, materialize, turn, type Point, type Program, type Segment } from './program.js';
 import type { MotionOptions, MotionProperties, MotionResult, MotionScalar, MotionTarget, Playback, PlaybackState } from './types.js';
 
 export interface RuntimeHost {
@@ -114,6 +114,7 @@ interface Track extends Draft {
   _rate: number;
   _paused: boolean;
   _live: boolean;
+  _flight?: Float64Array;
 }
 
 function coordinates(track: Track, at: 0 | 1 | 2): readonly number[] {
@@ -250,7 +251,7 @@ class Surface {
   private _nextTransforms: Record<string, number> | undefined;
   _busy = false;
   _native: Animation | undefined;
-  private _promoteAfterPaint = false;
+  private _promoteAfterPaint = 0;
   private _written: string | undefined;
   _token: Promise<Animation> | undefined;
   constructor(readonly _engine: Runtime, readonly _element: Element, readonly _key: string) {}
@@ -301,7 +302,7 @@ class Surface {
   }
   _sample(track: Track, rate: number = this._native?.playbackRate ?? track._rate): void {
     track._unit = sample(track._program, track._elapsed, track._value, track._velocity,
-      track._paused ? 0 : rate, track._live);
+      track._paused ? 0 : rate, track._live, track._flight);
   }
   _ended(track: Track): boolean {
     return track._rate < 0 ? track._elapsed <= 0 : track._elapsed >= track._program._duration;
@@ -391,33 +392,47 @@ class Surface {
     if (this._native || this._tracks.some(t => t._elapsed >= t._program._duration ||
         !t._live && !(this._key === 'transform' && t._program._identity && t._program._segments[0]!._timing._spring))) this._render();
     for (const track of this._tracks) if (track._elapsed >= track._program._duration) this._end(track, true);
-    this._reconcile();
+    // За один кадр ввод может прийти как до, так и после отрисовки.
+    // Откладываем дорогой поворот, пока цель не переживёт целый кадр.
+    if (this._element.ownerDocument && this._key === 'transform' && this._tracks.some(t => t._live && t._program._segments[0]!._timing._spring)) {
+      this._promoteAfterPaint = 2;
+      this._engine._wake(this);
+    } else this._reconcile();
   }
   _reconcile(paintedSince?: number): void {
-    this._promoteAfterPaint = false;
+    this._promoteAfterPaint = 0;
     try {
       const active = this._tracks;
       if (this._native || !active.some(moving)) { this._engine._idle(this); return; }
       // После явной фазы сосед может ещё не нарисовать свой кадр. До этого его время не сравниваем.
-      this._promoteAfterPaint = paintedSince !== undefined && active.some(track => track._stamp < paintedSince);
+      if (paintedSince !== undefined && active.some(track => track._stamp < paintedSince)) this._promoteAfterPaint = 1;
       const first = active[0]!, seg = first._program._segments[0]!;
-      const _nativeEase = !this._promoteAfterPaint && nativeProperties.includes(this._key) &&
-        first._rate > 0 && typeof this._element.animate === 'function' && !first._live
-        ? nativeEase(first._program) : undefined;
-      const canNative = _nativeEase !== undefined && active.every(track => !track._paused && (track === first ||
-        track._rate === first._rate && track._elapsed === first._elapsed && track._stamp === first._stamp &&
-        track._program._duration === first._program._duration && track._program._segments[0]!._at === seg._at &&
-        !track._live && nativeEase(track._program) === _nativeEase));
-      if (!canNative) { this._engine._wake(this); return; }
+      const element = this._element, key = this._key;
+      const delay = seg._at;
+      const ready = !this._promoteAfterPaint && nativeProperties.includes(key) && first._rate > 0 &&
+        typeof element.animate === 'function' && active.every(t => !t._paused && t._rate === first._rate &&
+          t._elapsed === first._elapsed && t._stamp === first._stamp && t._program._segments[0]!._at === delay);
+      if (!ready) { this._engine._wake(this); return; }
+      let duration = seg._end - delay;
+      let easing = !first._live && nativeEase(first._program);
+      let frames: Keyframe[] | undefined;
+      if (!easing || !active.every(t => !t._live && t._program._duration === first._program._duration && nativeEase(t._program) === easing)) {
+        if (element.ownerDocument && !delay && seg._timing._spring &&
+          active.every(t => t._owner === first._owner && t._program._identity && t._program._segments[0]!._timing === seg._timing &&
+            (t._program._key === 'x' || t._program._key === 'y'))) {
+          frames = turn(active, this._nextTransforms!);
+          duration = Math.max(duration, active.at(-1)!._program._duration);
+        }
+        if (!frames) { this._engine._wake(this); return; }
+        easing = 'linear';
+      }
       this._lock(true);
-      if (!this._engine._host.supports(_nativeEase)) {
+      if (!this._engine._host.supports(easing)) {
         this._lock(false);
         this._engine._wake(this); return;
       }
-      const element = this._element, key = this._key;
-      const delay = seg._at, duration = seg._end - delay;
-      this._native = element.animate([{ [key]: this._text(1) }, { [key]: this._text(2) }],
-        { delay, duration, easing: _nativeEase, fill: 'both' });
+      this._native = element.animate(frames ?? [{ [key]: this._text(1) }, { [key]: this._text(2) }],
+        { delay, duration, easing, fill: 'both' });
       const effect = this._native;
       this._written = this._inline();
       this._watch();
@@ -521,7 +536,7 @@ class Surface {
       for (const track of this._tracks) if (moving(track) && this._ended(track)) this._end(track, true);
       if (!this._promoteAfterPaint && !this._tracks.some(moving)) this._engine._idle(this);
     } catch (error) { this._fail(error); return now; }
-    if (this._promoteAfterPaint) try { this._reconcile(); }
+    if (this._promoteAfterPaint && !--this._promoteAfterPaint) try { this._reconcile(); }
     catch { /* Reconcile уже отклонил своих владельцев; остальные поверхности продолжают кадр. */ }
     return now;
   }

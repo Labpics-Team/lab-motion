@@ -131,11 +131,10 @@ export function __resetDetectionCache(): void {
 
 /** Активно ли предпочтение reduce (guard: нет matchMedia или бросок → false). */
 export function prefersReduced(matchMedia: MatchMediaLike | undefined): boolean {
-  if (typeof matchMedia !== 'function') return false;
   try {
     // Window.matchMedia — host-метод с receiver-проверкой в части движков.
     // call убирает bind-замыкание из каждого animate-вызова.
-    return matchMedia.call(globalThis, '(prefers-reduced-motion: reduce)').matches === true;
+    return typeof matchMedia === 'function' && matchMedia.call(globalThis, '(prefers-reduced-motion: reduce)').matches === true;
   } catch {
     return false;
   }

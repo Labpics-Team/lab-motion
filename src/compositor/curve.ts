@@ -79,30 +79,24 @@ function emitArtifact(
   samples: SpringSerializedSamples,
   tolerance: number,
   durationMs: number,
+  frequency: number,
+  v0: number,
 ): SpringExecutionArtifactTuple {
-  // На округление оставляем 1/8 допуска, поровну на время и положение.
-  // округление progress ≤tol/16 и сдвиг времени ≤tol/16. Для кусочно-
-  // линейной функции с максимальным наклоном L
-  // time-rounding эквивалентен монотонной перепараметризации и даёт ошибку
-  // ≤L·max|Δpercent|. Запас 2 / gap разделяет соседние точки.
-  let precision = 1000;
-  for (let i = 2; i < samples.length; i += 2) {
-    const gap = samples[i]! - samples[i - 2]!;
-    const slope = Math.abs((samples[i + 1]! - samples[i - 1]!) / gap);
-    precision = Math.max(precision, 8 * slope / tolerance, 2 / gap);
+  // Энергия убывает: даже максимальная скорость не превысит hypot(ω, v₀).
+  // Поэтому не нужен проход по хордам перед сериализацией. Сетка 0.001%
+  // мельче минимального интервала 50/4096%, концы и касательная точны.
+  const precision = 8 / tolerance;
+  const slope = Math.hypot(frequency, v0) * durationMs / 100000;
+  const progressDigits = Math.max(4, Math.ceil(Math.log10(precision)));
+  const percentDigits = Math.max(3, Math.ceil(Math.log10(precision * slope)));
+  // Первую касательную передаём без округления.
+  let out = `linear(0 0%, ${samples[3]} ${samples[2]}%`;
+  for (let i = 4; i < samples.length - 2; i += 2) {
+    const percent = samples[i] = roundStop(samples[i]!, percentDigits);
+    const progress = samples[i + 1] = roundStop(samples[i + 1]!, progressDigits);
+    out += `, ${progress} ${percent}%`;
   }
-  const progressDigits = Math.max(4, Math.ceil(Math.log10(8 / tolerance)));
-  const percentDigits = Math.ceil(Math.log10(precision));
-  let out = 'linear(';
-  for (let i = 0; i < samples.length; i += 2) {
-    // Первая касательная задаёт скорость броска: сохраняем оба числа точно.
-    if (i !== 2) {
-      samples[i] = roundStop(samples[i]!, percentDigits);
-      samples[i + 1] = roundStop(samples[i + 1]!, progressDigits);
-    }
-    out += (i ? ', ' : '') + samples[i + 1] + ' ' + samples[i] + '%';
-  }
-  return [out + ')', samples, durationMs];
+  return [out + ', 1 100%)', samples, durationMs];
 }
 
 /**
@@ -124,51 +118,20 @@ export function compileSpringExecutionArtifactTupleUnchecked(
   return artifact ?? failSpringCurveBudget();
 }
 
-/**
- * Cache hit returns the exact artifact. On a safe miss, defer requests only
- * the canonical horizon; immediate compilation materializes and caches stops.
- * Over-cap returns before sampling.
- */
-/** Validated cold request, never inserted into the artifact cache. */
-export type SpringExecutionRequest = readonly [easing: undefined, normalizedVelocity: number, durationMs: number, tolerance: number];
-export function tryCompileSpringExecutionArtifactTupleUnchecked(
-  spring: SpringParams, v0: number, tolerance: number,
-  cache?: SpringLinearCache<SpringExecutionArtifactTuple>, defer?: false,
-): SpringExecutionArtifactTuple | undefined;
-export function tryCompileSpringExecutionArtifactTupleUnchecked(
-  spring: SpringParams, v0: number, tolerance: number,
-  cache: SpringLinearCache<SpringExecutionArtifactTuple> | undefined, defer: true,
-): SpringExecutionArtifactTuple | SpringExecutionRequest | undefined;
+/** На промахе проверяем бюджет до выборки первого узла. */
 export function tryCompileSpringExecutionArtifactTupleUnchecked(
   spring: SpringParams,
   v0: number,
   tolerance: number,
   cache: SpringLinearCache<SpringExecutionArtifactTuple> = sharedCache,
-  defer?: boolean,
-): SpringExecutionArtifactTuple | SpringExecutionRequest | undefined {
+): SpringExecutionArtifactTuple | undefined {
   const { mass, stiffness, damping } = spring;
-  const hit = /* @__INLINE__ */ lookupSpringLinearCache(
-    cache,
-    mass,
-    stiffness,
-    damping,
-    v0,
-    tolerance,
-  );
+  const hit = /* @__INLINE__ */ lookupSpringLinearCache(cache, mass, stiffness, damping, v0, tolerance);
   if (hit) return hit;
-  const build = tryBuildSpringNodes(spring, v0, tolerance, defer);
+  const build = tryBuildSpringNodes(spring, v0, tolerance);
   if (!build) return;
-  if (defer) return [undefined, v0, build[1] * 1000, tolerance];
-  const artifact = emitArtifact(build[0]!, tolerance, build[1] * 1000);
-  /* @__INLINE__ */ storeSpringLinearCache(
-    cache,
-    mass,
-    stiffness,
-    damping,
-    v0,
-    tolerance,
-    artifact,
-  );
+  const artifact = emitArtifact(build[0], tolerance, build[1] * 1000, Math.sqrt(stiffness / mass), v0);
+  /* @__INLINE__ */ storeSpringLinearCache(cache, mass, stiffness, damping, v0, tolerance, artifact);
   return artifact;
 }
 
@@ -208,7 +171,7 @@ export function compileRestingSpringExecutionArtifactTupleUnchecked(
     ) return entry[4];
   }
   const build = buildRestingSpringNodesWithHorizon(spring, tolerance);
-  const artifact = emitArtifact(build[0], tolerance, build[1] * 1000);
+  const artifact = emitArtifact(build[0], tolerance, build[1] * 1000, Math.sqrt(stiffness / mass), 0);
   restingCache.push([mass, stiffness, damping, tolerance, artifact]);
   if (restingCache.length > RESTING_CACHE_CAPACITY) restingCache.shift();
   return artifact;

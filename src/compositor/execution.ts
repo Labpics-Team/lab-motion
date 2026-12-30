@@ -51,16 +51,14 @@ export function springKeyframes(
   samples: SpringSerializedSamples,
   explicit: boolean,
 ): Record<string, string | number>[] {
-  const count = explicit ? samples.length / 2 : 2;
-  const frames = new Array<Record<string, string | number>>(count);
-  const last = count - 1;
-  for (let i = 0; i <= last; i++) {
-    const index = i === last ? samples.length - 2 : i * 2;
-    const value = springValue(samples[index + 1]!, from, to);
-    frames[i] = {
-      offset: samples[index]! / 100,
+  const frames: Record<string, string | number>[] = [];
+  const step = explicit ? 2 : samples.length - 2;
+  for (let i = 0; i < samples.length; i += step) {
+    const value = springValue(samples[i + 1]!, from, to);
+    frames.push({
+      offset: samples[i]! / 100,
       [property]: format == null ? value : format(value),
-    };
+    });
   }
   return frames;
 }

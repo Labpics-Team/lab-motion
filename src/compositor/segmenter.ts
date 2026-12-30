@@ -2,7 +2,7 @@ import { MotionParamError } from '../errors.js';
 import { CONVERGENCE_THRESHOLD } from '../internal/constants.js';
 import { solveSpring } from '../internal/solver.js';
 import {
-  settleTimeUpperBound,
+  settleTimeAtRestUpperBound,
   type SpringParams,
 } from '../spring.js';
 
@@ -28,19 +28,27 @@ function springCompileHorizon(
   v0: number,
   tolerance: number,
 ): number {
-  return extendHorizon(params, tolerance, settleTimeUpperBound(params, v0));
-}
-
-/** Добавка на хвост с учётом точности CSS. */
-export function extendHorizon(params: SpringParams, tolerance: number, settle: number): number {
+  // После выноса e⁻ʳᵗ вклад скорости ограничен |v₀−r|·min(t, 1/d),
+  // где d — частота колебаний или половина расстояния между корнями.
   const omega2 = params.stiffness / params.mass;
   const alpha = params.damping / params.mass / 2;
   const delta = omega2 - alpha * alpha;
-  const rate = delta >= 0 ? alpha : omega2 / (alpha + Math.sqrt(-delta));
-  return settle + Math.max(0, Math.log(CONVERGENCE_THRESHOLD * 16 / tolerance)) / rate;
+  const d = Math.sqrt(Math.abs(delta));
+  const rate = delta >= 0 ? alpha : omega2 / (alpha + d);
+  if (v0) {
+    // t·exp(-rt/16) ≤ 16/(er) < 6/r. С оставшейся экспонентой 15r/16
+    // эта оценка конечна даже при совпадении корней, когда d = 0.
+    const amplitude = 1 + Math.abs(v0 - rate) * Math.min(1 / d, 6 / rate);
+    return Math.log(4 * amplitude / tolerance) / (15 / 16 * rate);
+  }
+  return settleTimeAtRestUpperBound(params) + Math.max(0, Math.log(CONVERGENCE_THRESHOLD * 16 / tolerance)) / rate;
 }
 
-function requiredGridSize(
+export function restingHorizon(params: SpringParams, tolerance: number): number {
+  return springCompileHorizon(params, 0, tolerance);
+}
+
+export function requiredGridSize(
   params: SpringParams,
   settle: number,
   tolerance: number,
@@ -106,26 +114,12 @@ export function buildSpringNodesWithHorizon(
   return [nodes, settle];
 }
 
-/** При расчёте только длительности узлы не нужны. */
 export function tryBuildSpringNodes(
   params: SpringParams, v0: number, tolerance: number,
-): [nodes: Float64Array, horizon: number] | undefined;
-export function tryBuildSpringNodes(
-  params: SpringParams, v0: number, tolerance: number, terminal?: boolean,
-): [nodes: Float64Array | undefined, horizon: number] | undefined;
-export function tryBuildSpringNodes(
-  params: SpringParams,
-  v0: number,
-  tolerance: number,
-  terminal?: boolean,
-): [nodes: Float64Array | undefined, horizon: number] | undefined {
+): [nodes: Float64Array, horizon: number] | undefined {
   const settle = springCompileHorizon(params, v0, tolerance);
   const intervals = requiredGridSize(params, settle, tolerance, v0);
-  if (!(intervals <= BASE_GRID_MAX)) return undefined;
-  return [
-    terminal ? undefined : buildSpringNodesAtHorizon(params, v0, tolerance, settle, intervals),
-    settle,
-  ];
+  if (intervals <= BASE_GRID_MAX) return [buildSpringNodesAtHorizon(params, v0, tolerance, settle, intervals), settle];
 }
 
 /** Пружина из покоя использует тот же горизонт. */
@@ -133,7 +127,7 @@ export function buildRestingSpringNodesWithHorizon(
   params: SpringParams,
   tolerance: number,
 ): [nodes: Float64Array, horizon: number] {
-  const settle = springCompileHorizon(params, 0, tolerance);
+  const settle = restingHorizon(params, tolerance);
   return [
     buildSpringNodesAtHorizon(
       params,
@@ -147,8 +141,8 @@ export function buildRestingSpringNodesWithHorizon(
 }
 
 // Работает как в секундах, так и на [0,1] при соответствующих w, c, v.
-export function springStep(w: number, c: number, x: number, v: number, tolerance: number): number {
-  const a = w * w * (1 - x) - c * v;
+export function springStep(w: number, c: number, x: number, v: number, tolerance: number, target = 1): number {
+  const a = w * w * (target - x) - c * v;
   const bound = Math.min(Math.hypot(w * v, a), Math.hypot(a, w * v + c / w * a));
   return 2 * Math.sqrt(tolerance / bound);
 }
@@ -170,7 +164,7 @@ function buildSpringNodesAtHorizon(
 
   // Первая хорда передаёт исходную скорость даже при смене направления.
   // Повторяем перевод процентов в долю времени, который сделает браузер.
-  const anchor = .5 / intervals * 100;
+  const anchor = 50 / intervals;
   const samples = [0, 0, anchor, v0 * (anchor / 100 * T)];
   const point = { value: 0, velocity: 0 };
   for (let t = 1 / intervals; t < 1;) {

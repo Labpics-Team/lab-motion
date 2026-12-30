@@ -7,8 +7,8 @@ const work = vi.hoisted(() => ({ builds: 0 }));
 vi.mock('../src/compositor/segmenter.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/compositor/segmenter.js')>();
   return { ...actual,
-    tryBuildSpringNodes(...args: Parameters<typeof actual.tryBuildSpringNodes>) {
-      const result = actual.tryBuildSpringNodes(...args);
+    buildRestingSpringNodesWithHorizon(...args: Parameters<typeof actual.buildRestingSpringNodesWithHorizon>) {
+      const result = actual.buildRestingSpringNodesWithHorizon(...args);
       if (result?.[0]) work.builds++;
       return result;
     },
@@ -51,8 +51,10 @@ it('a prepared same-goal fallback materializes if another goal intervenes', asyn
     expect([...run._tracks()][0]).not.toBe(captured);
     const seg = [...run._tracks()][0]!._program._segments[0]!;
     expect(seg._from).toEqual([from]); expect(seg._velocity).toEqual([v]);
-    expect(seg._artifact?.[1]).toBeInstanceOf(Float64Array);
-    expect(work.builds - beforeAccept).toBe(1);
+    // После перехвата есть скорость. Программа сэмплирует её напрямую, без CSS-кривой.
+    expect(work.builds).toBe(beforeAccept);
+    run.seek(.001);
+    expect((h.x() - from) * 1e6).toBeCloseTo(v, 0);
     expect(await successor.finished).toEqual({ status: 'stopped' });
     run.finish(); expect(await run.finished).toEqual({ status: 'finished' });
     expect(h.x()).toBe(320);
@@ -78,7 +80,9 @@ it('moving same-goal adoption never constructs discarded cold spring curves', as
     expect(await prior.finished).toEqual({ status: 'stopped' });
     expect(next.duration).toBe(prior.duration);
     const changed = h.runtime.animate(targets.map(t => t.element), { width: 850 }, options);
-    expect(work.builds).toBeGreaterThan(before);
+    expect(work.builds).toBe(before);
+    changed.seek(16);
+    expect(targets.every((t, i) => parseFloat(t.values.get('width')!) > parseFloat(snapshots[i]!))).toBe(true);
     changed.finish(); expect(await changed.finished).toEqual({ status: 'finished' });
   } finally { prior.stop(); next.stop(); }
 });
@@ -155,7 +159,7 @@ it('accepted sequence prepares all needed stop buffers before any playback frame
   const run = h.runtime.sequence([[h.element, { x: 100 }, first], [h.element, { x: 200 }, second]]) as Run;
   try {
     const path = [...run._tracks()][0]!._program;
-    expect(path._segments.every(s => s._artifact?.[1] instanceof Float64Array)).toBe(true);
+    expect(path._segments.every(s => Array.isArray(s._artifact) && s._artifact[1] instanceof Float64Array)).toBe(true);
     expect(work.builds - before).toBe(2);
     run.seek(path._segments[1]!._at + 20);
     expect(work.builds - before).toBe(2);

@@ -1,9 +1,33 @@
 import { solveSpring } from '../internal/solver.js';
-import { physics } from '../motion/model.js';
+import { MotionError } from '../motion/model.js';
+import { DEFAULT_SPRING } from '../internal/motion-defaults.js';
+import { resolveSpring } from '../internal/resolve-spring.js';
+import { MotionParamError } from '../errors.js';
 import type { MotionSpring } from '../internal/types.js';
-import { settleTimeAtRestUpperBound } from '../spring.js';
 import { DEFAULT_TOLERANCE } from './curve.js';
-import { baseGridSize, extendHorizon, springStep } from './segmenter.js';
+import { baseGridSize, restingHorizon, springStep } from './segmenter.js';
+
+const fields: readonly (keyof MotionSpring)[] = ['mass', 'stiffness', 'damping', 'response', 'bounce'];
+
+// В отличие от живого контроллера CSS читает физические коэффициенты один раз.
+function cssSpring(input: MotionSpring = DEFAULT_SPRING) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new MotionError('spring: expected object');
+  for (const key of Object.keys(input)) if (!fields.includes(key as keyof MotionSpring))
+    throw new MotionError(`spring: unknown ${key}`);
+  const params: Record<string, number> = {};
+  for (const key of fields) {
+    const value = input[key];
+    if (value !== undefined) params[key] = value;
+  }
+  if (params.damping === 0) throw new MotionError('damping > 0');
+  try { return resolveSpring(params); }
+  catch (error) {
+    // Ошибка преобразования допустимого периода (переполнение k, c) остаётся ошибкой физики.
+    if (error instanceof MotionParamError && error.code !== 'LM091' &&
+        (params.mass !== undefined || error.code !== 'LM089')) throw new MotionError(error.message);
+    throw error;
+  }
+}
 
 /**
  * Длительность и кривая для CSS transition: `transform ${springCSS({ response: 420, bounce: .2 })}`.
@@ -11,14 +35,13 @@ import { baseGridSize, extendHorizon, springStep } from './segmenter.js';
  * Вместо response и bounce можно передать mass, stiffness и damping.
  */
 export function springCSS(input?: MotionSpring): string {
-  const params = physics(input);
+  const params = cssSpring(input);
   const w = Math.sqrt(params.stiffness / params.mass), c = params.damping / params.mass;
   const tolerance = DEFAULT_TOLERANCE;
-  const horizon = extendHorizon(params, tolerance, settleTimeAtRestUpperBound(params));
+  const horizon = restingHorizon(params, tolerance);
   const intervals = baseGridSize(params, horizon, tolerance);
-  // Энергия убывает даже при перелёте. Обрезаем хвост лишь там, откуда
-  // любой следующий отскок останется в пределах половины допуска.
   const sample = { value: 0, velocity: 0 };
+  // Энергия убывает даже при перелёте. Любой следующий отскок укладывается в допуск.
   let lo = 0, hi = horizon;
   for (let i = 0; i < 16; i++) {
     const t = (lo + hi) / 2;

@@ -1,7 +1,7 @@
 import { tryParseValue } from '../value/parse.js';
-import { settleTimeUpperBound } from '../spring.js';
 import { sampleSpringBasisUnchecked, type MutableSpringBasis } from '../internal/solver.js';
-import { tryCompileSpringExecutionArtifactTupleUnchecked, type SpringExecutionArtifactTuple, type SpringExecutionRequest } from '../compositor/curve.js';
+import { compileRestingSpringExecutionArtifactTupleUnchecked, type SpringExecutionArtifactTuple } from '../compositor/curve.js';
+import { springStep, BASE_GRID_MAX, restingHorizon, requiredGridSize } from '../compositor/segmenter.js';
 import { sampleSerializedSpringIntoUnchecked } from '../compositor/sample.js';
 import { failMotion, number, type Timing } from './model.js';
 import type { MotionScalar } from './types.js';
@@ -43,7 +43,8 @@ export interface Segment {
   readonly _to: readonly number[];
   readonly _velocity: readonly number[];
   readonly _timing: Timing;
-  _artifact: SpringExecutionArtifactTuple | SpringExecutionRequest | undefined;
+  /** До первого воспроизведения храним только допуск кривой из покоя. */
+  _artifact: SpringExecutionArtifactTuple | number | undefined;
 }
 export interface Program {
   readonly _key: string;
@@ -56,25 +57,25 @@ export interface Program {
 function segment(from: Point, to: Point, velocity: readonly number[], timing: Timing, at: number, duration: number): Segment {
   if (from._unit !== to._unit || from._coordinates.length !== to._coordinates.length)
     failMotion('Разные единицы from/to');
-  let normalized: number | undefined;
+  const spring = timing._spring;
   let extent = 1, speed = 0;
   for (let i = 0; i < from._coordinates.length; i++) {
-    const distance = to._coordinates[i]! - from._coordinates[i]!;
-    number(distance, 'from/to');
-    const v = velocity[i] ?? 0;
-    extent = Math.max(extent, Math.abs(distance));
-    speed = Math.max(speed, Math.abs(v));
-    if (distance === 0) { if (v !== 0) normalized = NaN; }
-    else if (normalized === undefined) normalized = v / distance;
-    else if (normalized !== v / distance) normalized = NaN;
+    const distance = number(to._coordinates[i]! - from._coordinates[i]!, 'from/to');
+    if (spring) {
+      extent = Math.max(extent, Math.abs(distance));
+      speed = Math.max(speed, Math.abs(velocity[i] ?? 0));
+    }
   }
-  let artifact: SpringExecutionArtifactTuple | SpringExecutionRequest | undefined;
+  let artifact: number | undefined;
   let length = duration;
-  if (timing._spring) {
-    // Share stops for neighboring distances. Round the extent up, never the physics or endpoints.
-    const tolerance = 0.001 / Math.ceil(extent / 50);
-    if (Number.isFinite(normalized ?? 0)) artifact = tryCompileSpringExecutionArtifactTupleUnchecked(timing._spring, normalized ?? 0, tolerance, undefined, true);
-    length = artifact?.[2] ?? settleTimeUpperBound(timing._spring, speed / extent) * 1000;
+  if (spring) {
+    // Масштаб импульса v/ω измеряется в тех же единицах, что и путь.
+    // Учитываем обе компоненты даже когда цель совпала с текущей позой.
+    const amplitude = extent + speed / Math.sqrt(spring.stiffness / spring.mass);
+    const tolerance = .001 / Math.ceil(amplitude / 50);
+    const seconds = restingHorizon(spring, tolerance);
+    if (!speed && requiredGridSize(spring, seconds, tolerance, 0) <= BASE_GRID_MAX) artifact = tolerance;
+    length = seconds * 1000;
   }
   const end = at + length;
   if (!Number.isFinite(end) || length < 0 || length > 0 && end === at) failMotion('Непредставимая длительность');
@@ -114,8 +115,8 @@ export function nativeEase(path: Program): string | undefined {
 // The first consumer resolves a validated request; terminal samples never do.
 export function materialize(seg: Segment): SpringExecutionArtifactTuple | undefined {
   const artifact = seg._artifact;
-  return artifact && artifact[0] === undefined
-    ? seg._artifact = tryCompileSpringExecutionArtifactTupleUnchecked(seg._timing._spring!, artifact[1], artifact[3])
+  return typeof artifact === 'number'
+    ? seg._artifact = compileRestingSpringExecutionArtifactTupleUnchecked(seg._timing._spring!, artifact)
     : artifact;
 }
 
@@ -124,7 +125,46 @@ export const zeroVelocity: readonly number[] = [];
 
 const basis: MutableSpringBasis = { _value: 0, _valueV0: 0, _velocity: 0, _velocityV0: 0 };
 const springSample = { value: 0, velocity: 0 };
-export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1, direct = false): string {
+
+// У двух осей один закон, но разные начальные скорости. Шаг ограничиваем
+// худшей из двух энергий в пикселях, не деля скорость на остаток пути.
+export interface Flight {
+  _program: Program;
+  _flight?: Float64Array;
+}
+export function turn(tracks: readonly Flight[], state: Record<string, number>): Keyframe[] | undefined {
+  const a = tracks[0]!._program;
+  const spring = a._segments[0]!._timing._spring!;
+  const w = Math.sqrt(spring.stiffness / spring.mass), c = spring.damping / spring.mass;
+  const duration = Math.max(a._duration, tracks.at(-1)!._program._duration) / 1000;
+  const frames: Keyframe[] = [], points = tracks.map(() => [] as number[]);
+  for (let t = 0; ; ) {
+    const offset = t / duration;
+    if (!(offset <= 1) || frames.length >= BASE_GRID_MAX) return;
+    sampleSpringBasisUnchecked(spring, t, basis);
+    let step = duration - t;
+    for (let i = 0; i < tracks.length; i++) {
+      const path = tracks[i]!._program, seg = path._segments[0]!;
+      const x = seg._from[0]!, goal = seg._to[0]!, v = seg._velocity[0] ?? 0;
+      const pos = x + (goal - x) * basis._value + v * basis._valueV0;
+      const speed = (goal - x) * basis._velocity + v * basis._velocityV0;
+      const done = t >= path._duration / 1000;
+      if (done && !(Math.abs(pos - goal) <= .01)) return;
+      if (!done) step = Math.min(step, path._duration / 1000 - t, springStep(w, c, pos, speed, .04, goal));
+      const coordinate = state[path._key] = done ? goal : frames.length === 1 ? x + v * t : pos;
+      if (t <= path._duration / 1000) points[i]!.push(done ? 100 : t * 100000 / path._duration, coordinate);
+    }
+    frames.push({ offset, transform: transform(state) });
+    if (t === duration) break;
+    if (!t) step /= 4;
+    if (!(t + step > t)) return;
+    t = Math.min(duration, t + step);
+  }
+  for (let i = 0; i < tracks.length; i++) tracks[i]!._flight = new Float64Array(points[i]!);
+  return frames;
+}
+
+export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1, direct = false, flight?: Float64Array): string {
   const _segments = program._segments;
   // Terminal time selects the final segment through the same endpoint path.
   let end = _segments.length, at = time >= program._duration ? end - 1 : 0;
@@ -137,6 +177,12 @@ export function sample(program: Program, time: number, value: number[], velocity
   const _elapsed = Math.max(0, time - segment._at), duration = segment._end - segment._at;
   if (time >= segment._end) {
     for (let i = 0; i < segment._to.length; i++) { value[i] = segment._to[i]!; velocity[i] = 0; }
+    return segment._unit;
+  }
+  if (flight && _elapsed) {
+    sampleSerializedSpringIntoUnchecked(flight, duration, _elapsed, 0, springSample);
+    value[0] = springSample.value;
+    velocity[0] = springSample.velocity * rate;
     return segment._unit;
   }
   let p = _elapsed ? Math.min(1, _elapsed / duration) : 0, dp = 0;

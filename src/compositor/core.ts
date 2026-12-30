@@ -22,8 +22,6 @@ import {
   clearSpringLinearCache,
   createSpringLinearCacheState,
   type SpringLinearCache,
-  springLinearCacheCapacity,
-  springLinearCacheSize,
 } from './cache.js';
 import {
   compileSpringExecutionArtifactTupleUnchecked,
@@ -99,9 +97,7 @@ function compileLinear(
 ): string {
   const spring = resolveSpring(input);
   const v0 = options?.v0 ?? 0;
-  if (!Number.isFinite(v0)) {
-    throw new MotionParamError('LM008');
-  }
+  if (!Number.isFinite(v0)) throw new MotionParamError('LM008');
   const tolerance = validateTolerance(options?.tolerance ?? DEFAULT_TOLERANCE);
   return compileSpringExecutionArtifactTupleUnchecked(spring, v0, tolerance, cache)[0];
 }
@@ -130,12 +126,8 @@ export function createSpringLinearCache(capacity: number = DEFAULT_CACHE_CAPACIT
     clear(): void {
       clearSpringLinearCache(cache);
     },
-    get size(): number {
-      return springLinearCacheSize(cache);
-    },
-    get capacity(): number {
-      return springLinearCacheCapacity(cache);
-    },
+    get size(): number { return cache._map.size; },
+    get capacity(): number { return cache._capacity; },
   };
 }
 
@@ -182,7 +174,7 @@ export interface CompositorPlanOptions {
   readonly format?: (v: number) => string | number;
 }
 
-function validateFinite(value: number): number {
+export function validateFinite(value: number): number {
   if (!Number.isFinite(value)) throw new MotionParamError('LM009');
   return value;
 }
@@ -205,7 +197,7 @@ export function compileSpringPlan(options: CompositorPlanOptions): CompositorPla
 export function compilePlan(options: CompositorPlanOptions, maxValueError?: number): CompositorPlan {
   const spring = resolveSpring(options.spring);
   const property = validateProperty(options.property);
-  if (property === 'offset' || property === 'easing' || property === 'composite') {
+  if (/^(offset|easing|composite)$/.test(property)) {
     throw new MotionParamError('LM011');
   }
   const from = validateFinite(options.from);
@@ -214,12 +206,12 @@ export function compilePlan(options: CompositorPlanOptions, maxValueError?: numb
   let tolerance = validateTolerance(options.tolerance ?? DEFAULT_TOLERANCE);
   if (maxValueError !== undefined) {
     if (!Number.isFinite(maxValueError) || maxValueError <= 0) throw new MotionParamError('LM172');
-    const span = Math.abs(to - from);
-    if (span) tolerance = Math.min(tolerance, maxValueError / span);
+    tolerance = Math.min(tolerance, maxValueError / Math.abs(to - from));
   }
 
   const { fill, composite, format } = options;
-  const [easing, samples, duration] = compileSpringExecutionArtifactTupleUnchecked(spring, v0, tolerance);
+  const artifact = compileSpringExecutionArtifactTupleUnchecked(spring, v0, tolerance);
+  const samples = artifact[1];
   const explicit = requiresExplicitSpringKeyframes();
   const keyframes = springKeyframes(property, from, to, format, samples, explicit);
   const nodes: SpringNode[] = [];
@@ -227,13 +219,16 @@ export function compilePlan(options: CompositorPlanOptions, maxValueError?: numb
     nodes.push({ percent: samples[i]!, progress: samples[i + 1]! });
   return {
     keyframes,
-    easing: explicit ? 'linear' : easing,
-    duration,
-    iterations: 1,
-    fill: fill ?? 'both',
-    composite: composite ?? 'replace',
+    ...springTiming(artifact, explicit, fill, composite),
     nodes,
   };
+}
+
+function springTiming(artifact: SpringExecutionArtifactTuple, explicit: boolean,
+  fill?: CompositorPlan['fill'], composite?: CompositorPlan['composite'],
+): Omit<CompositorPlan, 'keyframes' | 'nodes'> & { delay?: number } {
+  return { duration: artifact[2], easing: explicit ? 'linear' : artifact[0], iterations: 1,
+    fill: fill ?? 'both', composite: composite ?? 'replace' };
 }
 
 // ─── readCompositorSpring (O(1) аналитический reference/diagnostics) ─────────
@@ -393,8 +388,8 @@ export class CompositorSpring {
   declare private _spring: SpringParams;
   declare private readonly _property: string;
   declare private readonly _tolerance: number;
-  declare private readonly _fill: 'none' | 'forwards' | 'backwards' | 'both';
-  declare private readonly _composite: 'replace' | 'add' | 'accumulate';
+  declare private readonly _fill: CompositorSpringOptions['fill'];
+  declare private readonly _composite: CompositorSpringOptions['composite'];
   declare private _format: ((v: number) => string | number) | undefined;
   declare private _target: WaapiAnimatable | undefined;
   /** @internal */
@@ -428,13 +423,17 @@ export class CompositorSpring {
   /** @internal Host cleanup блокирует мутации, пока current-owner continuation не выдаст capability. */
   declare protected _cleaning?: true;
 
+  /** @internal После destroy и внутри очистки недоверенного эффекта ввод закрыт. */
+  protected _blocked(): boolean { return !this._now || !!this._cleaning; }
+
   /** @internal Запись кадра нужна только при ручном вводе и на живом пути. */
   protected _onLiveFrame(v: number): boolean {
-    const epoch = this._epoch;
     this._from = v;
-    const value = this._apply && this._format!(v);
-    if (this._epoch !== epoch || !this._apply) return false;
-    this._apply(value!);
+    if (!this._apply) return false;
+    const epoch = this._epoch;
+    const value = this._format!(v);
+    if (this._epoch !== epoch) return false;
+    this._apply(value);
     return true;
   }
 
@@ -445,12 +444,10 @@ export class CompositorSpring {
     this._to = validateFinite(opts.to);
     this._tolerance = validateTolerance(opts.tolerance ?? DEFAULT_TOLERANCE);
     const delay = opts.delay ?? 0;
-    if (!Number.isFinite(delay) || delay < 0) {
-      throw new MotionParamError('LM013');
-    }
+    if (!Number.isFinite(delay) || delay < 0) throw new MotionParamError('LM013');
 
-    this._fill = opts.fill ?? 'both';
-    this._composite = opts.composite ?? 'replace';
+    this._fill = opts.fill;
+    this._composite = opts.composite;
     this._format = opts.format ?? Number;
     this._target = opts.target;
     this._apply = opts.apply;
@@ -535,7 +532,7 @@ export class CompositorSpring {
    * reduce перекрывает всё (единый снап во всём пакете, ноль дрифта).
    */
   start(): void {
-    if (!this._now || this._cleaning) return;
+    if (this._blocked()) return;
     const generation = ++this._epoch;
     if (this._usesCompositor() && this._tryNative(this._from, this._to, this._v0Norm, generation, this._delay)) return;
 
@@ -582,7 +579,7 @@ export class CompositorSpring {
   }
 
   private _retarget(newTarget: number, mv?: MotionValue): void {
-    if (!this._now || this._cleaning) return;
+    if (this._blocked()) return;
     validateFinite(newTarget);
     const generation = ++this._epoch;
 
@@ -654,7 +651,7 @@ export class CompositorSpring {
     // зомби-rAF на уничтоженном элементе — утечка). Возвращаем инертное значение
     // (сконструировано и сразу destroy'нуто → цикл не стартует), сохраняя контракт
     // «всегда возвращает MotionValue». Зеркалит destroyed-инвариант start/retarget.
-    if (!this._now || this._cleaning) {
+    if (this._blocked()) {
       return this._inertValue();
     }
     const generation = ++this._epoch;
@@ -690,7 +687,7 @@ export class CompositorSpring {
    * значения. Пауза с сохранением позы — контракт handoffToLive(), не stop().
    */
   stop(): void {
-    if (!this._now || this._cleaning) return;
+    if (this._blocked()) return;
     this._epoch++;
     // Сначала инвалидируем уже выданные кадры, затем зовём недоверенный host cleanup.
     this._mv?.stop();
@@ -810,13 +807,7 @@ export class CompositorSpring {
     const now = this._now!();
     if (!this._current(generation, revision)) return true;
     const donor = this._host;
-    const timing: KeyframeAnimationOptions = {
-      duration: artifact[2],
-      easing: explicit ? 'linear' : artifact[0],
-      iterations: 1,
-      fill: this._fill,
-      composite: this._composite,
-    };
+    const timing = springTiming(artifact, explicit, this._fill, this._composite);
     // Только первичный старт несёт задержку. Перехват начинает движение сразу.
     if (delayMs > 0) timing.delay = delayMs;
     const host = this._target!.animate(frames, timing) as CompositorAnimation ?? {};

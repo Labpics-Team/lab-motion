@@ -55,7 +55,7 @@ export const DEFAULT_CACHE_CAPACITY = 256;
 export interface SpringLinearCache<T = string> {
   readonly _capacity: number;
   readonly _map: Map<number, CacheNode<T>>;
-  _head: CacheNode<T> | undefined;
+  _head?: CacheNode<T> | undefined;
 }
 
 export function createSpringLinearCacheState<T = string>(capacity: number): SpringLinearCache<T> {
@@ -65,7 +65,7 @@ export function createSpringLinearCacheState<T = string>(capacity: number): Spri
   const parsed = typeof capacity === 'number' && capacity > 0 && capacity % 1 === 0
     ? capacity
     : DEFAULT_CACHE_CAPACITY;
-  return { _capacity: parsed, _map: new Map(), _head: undefined };
+  return { _capacity: parsed, _map: new Map() };
 }
 
 /** Кольцо: перед головой всегда самый старый узел. */
@@ -95,14 +95,12 @@ export function lookupSpringLinearCache<T>(
   d: number,
   e: number,
 ): T | undefined {
-  const hash = hash5(a, b, c, d, e);
-  const node = cache._map.get(hash);
+  const node = cache._map.get(hash5(a, b, c, d, e));
   // Сверка исходных чисел отсекает коллизию хеша (промах, не чужой план).
   if (node && node.a === a && node.b === b && node.c === c && node.d === d && node.e === e) {
     touch(cache, node);
     return node._value;
   }
-  return undefined;
 }
 
 /**
