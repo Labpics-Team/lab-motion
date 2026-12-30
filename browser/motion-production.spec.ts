@@ -311,6 +311,67 @@ test('sequence: авторские массивы, относительное п
   expect(result.outcome).toEqual({ status: 'finished' }); expect(result.remaining).toBe(0);
 });
 
+test('sequence: 100 overlapping steps retain their own ends on the same native clock', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { sequence } = await import('/browser/.artifacts/motion-root.js');
+    const nodes = Array.from({ length: 100 }, () => document.body.appendChild(document.createElement('div')));
+    const steps = nodes.map((el, i) => [el, { x: [0, 100] }, { at: `start+=${i}`, duration: 200 + i, ease: 'linear' }] as const);
+    const raf = window.requestAnimationFrame;
+    let requests = 0;
+    window.requestAnimationFrame = cb => { requests++; return raf.call(window, cb); };
+    const run = sequence(['start', ...steps]);
+    try {
+      await Promise.resolve();
+      const active = document.getAnimations().length;
+      const errors: number[] = [];
+      const check = (time: number) => errors.push(Math.max(...nodes.map((el, i) =>
+        Math.abs(new DOMMatrixReadOnly(getComputedStyle(el).transform).m41 -
+          100 * Math.max(0, Math.min(1, (time - i) / (200 + i)))))));
+      for (const time of [350, 75, 300, 0]) {
+        run.seek(time);
+        check(time);
+        run.pause();
+        check(time);
+        run.play();
+      }
+      return { active, errors, requests, result: await run.finished, remaining: document.getAnimations().length };
+    } finally { window.requestAnimationFrame = raf; run.stop(); for (const node of nodes) node.remove(); }
+  });
+  expect(result).toMatchObject({ active: 100, requests: 0, result: { status: 'finished' }, remaining: 0 });
+  expect(Math.max(...result.errors)).toBeLessThan(.1);
+});
+
+test('sequence: the same clock drives native motion and layout on different elements', async ({ page }) => {
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(60_000);
+  const scene = await page.evaluateHandle(async () => {
+    const { scope, playhead } = await import('/browser/.artifacts/motion-root.js');
+    const root = document.body.appendChild(document.createElement('section'));
+    const card = root.appendChild(document.createElement('div'));
+    const bar = root.appendChild(document.createElement('div'));
+    const area = scope(root, { duration: 1000, ease: 'linear' });
+    const run = playhead(area.sequence([
+      [card, { x: [0, 100] }], 'ready',
+      [bar, { width: [10, 110] }, { at: 'ready-=900' }],
+    ]));
+    await Promise.resolve();
+    const effect = card.getAnimations()[0]!;
+    effect.pause(); await effect.ready; effect.currentTime = 520;
+    return { root, area, run, pose: () => [run.time, new DOMMatrixReadOnly(getComputedStyle(card).transform).m41,
+      Number.parseFloat(getComputedStyle(bar).width)] };
+  });
+  await page.clock.runFor(32);
+  const result = await scene.evaluate(async ({ root, area, run, pose }) => {
+    const moving = pose();
+    run.pause(); const held = pose();
+    run.seek(50); const before = pose();
+    run.play(); area.dispose();
+    return { moving, held, before, status: await run.finished, remaining: root.getAnimations({ subtree: true }).length };
+  });
+  expect(result).toEqual({ moving: [520, 52, 52], held: [520, 52, 52], before: [50, 5, 10],
+    status: { status: 'stopped' }, remaining: 0 });
+});
+
 test('layout: изменение приложения выполняется один раз и служебные эффекты уходят', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { layout } = await import('/browser/.artifacts/motion-root.js');

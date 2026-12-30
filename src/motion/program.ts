@@ -48,8 +48,8 @@ export interface Program {
   readonly _key: string;
   readonly _segments: readonly Segment[];
   readonly _duration: number;
-  /** To-only identity, undefined for authored, null for composed timelines. */
-  readonly _identity: readonly unknown[] | undefined | null;
+  /** Only a single implicit goal can adopt an existing trajectory. */
+  readonly _identity: readonly unknown[] | undefined;
 }
 
 function segment(from: Point, to: Point, velocity: readonly number[], timing: Timing, at: number, duration: number): Segment {
@@ -103,7 +103,7 @@ export function program(key: string, from: Point, values: readonly MotionScalar[
 }
 
 export function nativeEase(path: Program): string | undefined {
-  if (path._identity === null || path._segments.length !== 1) return;
+  if (path._segments.length !== 1) return;
   const first = path._segments[0]!;
   if (first._unit === 'color') return;
   if (path._key === 'opacity' && !(Math.min(first._from[0]!, first._to[0]!) >= 0 && Math.max(first._from[0]!, first._to[0]!) <= 1)) return;

@@ -16,6 +16,7 @@
 
 import { MotionParamError } from '../errors.js';
 import { clampFinite } from '../internal/finite.js';
+import { resolvePosition } from '../internal/position.js';
 
 // ─── Внутренние константы ────────────────────────────────────────────────────
 
@@ -237,13 +238,8 @@ function buildSegments(configs: readonly SegmentConfig[], labels: ReadonlyMap<st
     // Позиционирование с поддержкой строк (label, < > += -= )
     let startTime: number;
     if (cfg.at !== undefined) {
-      if (typeof cfg.at === 'string') {
-        startTime = resolvePosition(cfg.at, labels, prevEndTime, prevStartTime);
-      } else if (!Number.isFinite(cfg.at) || cfg.at < 0) {
-        throw new MotionParamError('LM105');
-      } else {
-        startTime = cfg.at;
-      }
+      startTime = resolvePosition(cfg.at, labels, prevEndTime, prevStartTime);
+      if (!Number.isFinite(startTime) || startTime < 0) throw new MotionParamError('LM105');
     } else {
       const offset = cfg.offset ?? 0;
       if (!Number.isFinite(offset) || offset < 0) {
@@ -275,22 +271,6 @@ function buildSegments(configs: readonly SegmentConfig[], labels: ReadonlyMap<st
   }
 
   return result;
-}
-
-function resolvePosition(p: string, l: ReadonlyMap<string, number>, e: number, s: number): number {
-  const t = p.trim();
-  if (l.has(t)) return l.get(t)!;
-  if (t === '<') return s;
-  if (t === '>') return e;
-  if (t[0] === '+') { const d = +t.slice(2); return e + (Number.isFinite(d) ? d : 0); }
-  if (t[0] === '-') { const d = +t.slice(2); return e - (Number.isFinite(d) ? d : 0); }
-  const m = t.match(/^([A-Za-z0-9_-]+)([+-]=)(.+)$/);
-  if (m) {
-    const b = l.has(m[1]!) ? l.get(m[1]!)! : 0;
-    const d = +m[3]!; const delta = Number.isFinite(d) ? d : 0;
-    return m[2] === '+=' ? b + delta : b - delta;
-  }
-  return 0;
 }
 
 /** Линейное easing (идентичность) — эталонное значение по умолчанию. */
@@ -361,9 +341,9 @@ export function createTimeline(opts: TimelineOptions | ExternalTimelineOptions):
   const _labels = new Map<string, number>();
   if (initialLabelsRaw) {
     for (const [k, v] of Object.entries(initialLabelsRaw)) {
-      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
-        _labels.set(k, v);
-      }
+      const time = resolvePosition(v, _labels, 0, 0);
+      if (!Number.isFinite(time) || time < 0) throw new MotionParamError('LM105');
+      _labels.set(k, time);
     }
   }
 
@@ -429,7 +409,8 @@ export function createTimeline(opts: TimelineOptions | ExternalTimelineOptions):
     } else if (typeof at === 'number') {
       t = Number.isFinite(at) ? Math.max(0, at) : _vt;
     } else if (typeof at === 'string') {
-      t = _labels.has(at) ? _labels.get(at)! : _vt;
+      t = resolvePosition(at, _labels, _vt, _vt);
+      if (!Number.isFinite(t) || t < 0) return;
     } else {
       t = _vt;
     }

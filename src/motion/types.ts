@@ -48,5 +48,6 @@ export interface MotionPlayback extends Playback {
   reverse(): void;
 }
 export interface Disposable { dispose(): void }
-export type SequenceStep = readonly [MotionTarget, MotionProperties, (MotionOptions & { readonly at?: number | '<' | '>' })?];
+/** Строка отмечает конец уже собранной сцены; at задаёт миллисекунды, метку или относительную позицию. */
+export type SequenceStep = string | readonly [MotionTarget, MotionProperties, (MotionOptions & { readonly at?: number | string })?];
 export type SequenceOptions = Omit<MotionCommon, 'times' | 'stagger'>;

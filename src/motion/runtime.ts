@@ -129,6 +129,8 @@ function done(track: Track): boolean { return moving(track) && ended(track); }
 
 export class Run implements Playback {
   readonly _groups: Set<Surface> = new Set();
+  // A native channel can supply the phase of the entire run, even across elements.
+  declare _clock?: Track;
   *_tracks(): IterableIterator<Track> {
     for (const group of this._groups) for (const track of group._tracks)
       if (track._owner === this) yield track;
@@ -187,6 +189,7 @@ export class Run implements Playback {
   }
   _settle(track: Track, natural: boolean, failure?: { _error: unknown }): void {
     this._capture?.(track);
+    if (track === this._clock) this._clock = undefined;
     const group = track._group;
     if (!group._tracks.some(current => current._owner === this)) this._groups.delete(group);
     this._natural &&= natural;
@@ -276,7 +279,11 @@ class Surface {
   // Native currentTime уже находится на исходной шкале Program.
   _position(track: Track, now: number, local: CSSNumberish | null | undefined): number {
     if (track._paused || (this._native ? !this._token : !track._rate)) return track._elapsed;
-    if (!this._native && this._engine._host === defaultHost && track._owner!._groups.size > 1) local = this._engine._phaseTime(track);
+    if (!this._native && this._engine._host === defaultHost) {
+      const clock = track._owner!._clock;
+      if (clock?._phase === track._phase && clock._origin === track._origin && clock._rate === track._rate)
+        local = clock._group._native?.currentTime;
+    }
     const time = Number.isFinite(local) ? local as number : this._native ? track._elapsed
       : track._elapsed + Math.max(0, now - track._stamp) * track._rate;
     return Math.min(track._program._duration, Math.max(0, time));
@@ -410,7 +417,8 @@ class Surface {
       let duration = seg._end - delay;
       let easing = !first._live && nativeEase(first._program);
       let frames: Keyframe[] | undefined;
-      if (!easing || !active.every(t => !t._live && t._program._duration === first._program._duration && nativeEase(t._program) === easing)) {
+      if (!easing || !active.every(t => !t._live && t._program._duration === first._program._duration &&
+        t._program._segments[0]!._end === seg._end && nativeEase(t._program) === easing)) {
         if (element.ownerDocument && !delay && seg._timing._spring &&
           active.every(t => t._owner === first._owner && t._program._identity && t._program._segments[0]!._timing === seg._timing &&
             (t._program._key === 'x' || t._program._key === 'y'))) {
@@ -425,10 +433,13 @@ class Surface {
         this._lock(false);
         return this._engine._wake(this);
       }
+      // Удерживаем позу до конца сцены без JS-кадров. seek назад по-прежнему видит весь шаг.
+      const endDelay = frames ? 0 : first._program._duration - seg._end;
       const effect = this._native = element.animate(frames ?? [{ [key]: this._text(1) }, { [key]: this._text(2) }],
-        { delay, duration, easing, fill: 'both' });
+        { delay, duration, endDelay, easing, fill: 'both' });
       this._written = this._inline();
       this._watch(effect);
+      for (const track of active) track._owner!._clock = track;
       // Новый effect ещё не передан потребителю; сначала скорость, затем точная поза.
       if (first._rate !== 1) effect.playbackRate = first._rate;
       if (first._elapsed) effect.currentTime = first._elapsed;
@@ -554,15 +565,6 @@ export class Runtime {
     return this._batchTime ?? (this._host === defaultHost && this._frameTime === globalThis.document?.timeline?.currentTime
       ? this._frameTime : undefined);
   }
-  _phaseTime(track: Track): CSSNumberish | null | undefined {
-    const groups = this._surfaces.get(track._group._element)!;
-    for (const key of nativeProperties) {
-      const source = groups[key];
-      if (source?._native) for (const other of source._tracks)
-        if (other._owner === track._owner && other._phase === track._phase &&
-            other._origin === track._origin && other._rate === track._rate) return source._native.currentTime;
-    }
-  }
   _after(action: () => void): void {
     if (this._pending.push(action) === 1) queueMicrotask(() => this._flush());
   }
@@ -663,8 +665,8 @@ export class Runtime {
     }
     return result;
   }
-  _execute(drafts: readonly Draft[], total?: number, liveInput = false): Playback {
-    const run = new Run(total ?? 0);
+  _execute(drafts: readonly Draft[], liveInput = false): Playback {
+    const run = new Run(0);
     const phase = {}, touched = new Set<Surface>();
     let now = this._inputTime();
     try {
@@ -713,8 +715,8 @@ export class Runtime {
         }
         for (const group of touched) {
           this._dirty.add(group);
-          // Reserve before a subsequent input callback, not in the microtask.
-          if (this._dirty.size === FRAME_BATCH) this._wake(group);
+          // Only live input can consume the reserved frame before the next event.
+          if (liveInput && this._dirty.size === FRAME_BATCH) this._wake(group);
         }
       } else {
         for (const group of touched) { this._dirty.delete(group); group._publish(); }
@@ -726,7 +728,7 @@ export class Runtime {
   animate(target: MotionTarget, props: MotionProperties, options?: MotionOptions): Playback {
     const input = properties(props);
     const clock = timing(options);
-    return this._execute(this._draft(target, input, clock), 0, true);
+    return this._execute(this._draft(target, input, clock), true);
   }
 }
 
