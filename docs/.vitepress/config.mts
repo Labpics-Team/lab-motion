@@ -3,18 +3,54 @@ import { dirname, join, sep } from 'node:path';
 import { defineConfig } from 'vitepress';
 
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-const manifest = readFileSync(new URL('../../dist/api-manifest.json', import.meta.url), 'utf8');
-const api = JSON.parse(manifest);
+const files = new Map(['api-manifest.json', 'api-manifest.schema.json', 'llms.txt', 'llms-full.txt']
+  .map(name => [name, readFileSync(new URL(`../../dist/${name}`, import.meta.url), 'utf8')] as const));
+const api = JSON.parse(files.get('api-manifest.json')!);
 if (api.version !== pkg.version || JSON.stringify(Object.keys(api.entries)) !== JSON.stringify(Object.keys(pkg.exports))) {
   throw new Error('API не соответствует package.json. Выполните pnpm build.');
 }
 
-const imports = [`\n[Скачать JSON для ${pkg.version}](./api-manifest.json)`, ''];
+const imports = [`\n[Скачать JSON для ${pkg.version}](./api-manifest.json) · [JSON Schema](./api-manifest.schema.json) · [Подробная справка](./llms-full.txt)`, ''];
 for (const key of Object.keys(api.entries).sort()) {
-  const { runtime, typeOnly, esmGzipBytes } = api.entries[key];
-  imports.push(`### \`${pkg.name + key.slice(1)}\``, '', `**${esmGzipBytes} Б gzip**`, '',
-    `JavaScript: \`${runtime.join('`, `')}\``, '');
+  const { runtime, typeOnly, esmGzipBytes, symbols, examples } = api.entries[key];
+  imports.push(`### \`${pkg.name + key.slice(1)}\``, '', `**${esmGzipBytes} Б gzip**`, '');
+  const links = examples.map(({ href, title }: { href: string; title: string }) => `[${title}](./${href})`);
+  if (links.length) imports.push(links.join(' · '), '');
+  for (const name of runtime) {
+    const { signatures, stability } = symbols[name];
+    const label = stability === 'deprecated' ? '[Устарело](./migration.md): ' : stability === 'experimental' ? 'Эксперимент: ' : '';
+    for (const line of signatures?.map(({ call }: { call: string }) => call) ?? [name]) {
+      imports.push(`- ${label}\`${line}\``);
+    }
+  }
+  imports.push('');
   if (typeOnly.length) imports.push(`Только типы: \`${typeOnly.join('`, `')}\``, '');
+  const options = typeOnly.filter((name: string) => name.endsWith('Options') && symbols[name].members);
+  if (options.length) {
+    imports.push('::: details Параметры и единицы', '');
+    for (const name of options) {
+      const { definition, members } = symbols[name];
+      imports.push(`**${name}**`, '');
+      if (definition) imports.push(`\`${definition}\``, '');
+      for (const { declaration, description } of members) {
+        if (definition && !description) continue;
+        const hint = description ? ` — ${mdText(description)}` : '';
+        imports.push(`- \`${declaration}\`${hint}`);
+      }
+      imports.push('');
+    }
+    imports.push(':::', '');
+  }
+}
+
+// Treat prose from declarations as text, not Vue templates or Markdown links.
+function mdText(text: string) {
+  return text.replace(/\s+/g, ' ').replace(/[&<>`*_[\]{}\\]/g, c => `&#${c.charCodeAt(0)};`);
+}
+
+const chooser = ['| Задача | Что импортировать | Откуда | gzip после сборки |', '| --- | --- | --- | ---: |'];
+for (const { key, name, title, href, importGzipBytes } of api.tasks) {
+  chooser.push(`| [${title}](./${href}) | \`${name}\` | \`${pkg.name + key.slice(1)}\` | ${importGzipBytes} Б |`);
 }
 
 const publishedPages = new Set<string>(pkg.files
@@ -32,9 +68,12 @@ export default defineConfig({
       name: 'motion-api-manifest',
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
-          if (req.url?.split('?')[0] !== `${server.config.base}api-manifest.json`) return next();
-          res.setHeader('Content-Type', 'application/json');
-          res.end(manifest);
+          const url = req.url?.split('?')[0];
+          if (!url?.startsWith(server.config.base)) return next();
+          const name = url.slice(server.config.base.length);
+          if (!files.has(name)) return next();
+          res.setHeader('Content-Type', name.endsWith('.json') ? 'application/json' : 'text/plain; charset=utf-8');
+          res.end(files.get(name));
         });
       },
     }],
@@ -44,26 +83,22 @@ export default defineConfig({
       // The same rendered headings feed the static page and VitePress local search.
       md.core.ruler.before('block', 'api-imports', state => {
         if (state.env.relativePath === 'api.md') state.src += '\n' + imports.join('\n');
+        if (state.env.relativePath === 'index.md') {
+          state.src += `\n## Какой импорт выбрать\n\n${chooser.join('\n')}\n\n[Все входы и расчёт веса](./api.md#imports)\n`;
+        }
       });
     },
   },
   buildEnd({ srcDir, outDir }) {
     // Keep relative Markdown links usable under any deployment base.
-    writeFileSync(join(outDir, 'api-manifest.json'), manifest);
-    const index = [`# ${pkg.name} ${pkg.version}`, '', `> ${pkg.description}`, '',
-      `- [Импорты, типы, вес и токены: ${Object.keys(api.entries).length} входов](api-manifest.json)`,
-      '', '## Документация', ''];
+    for (const [name, source] of files) writeFileSync(join(outDir, name), source);
     for (const page of publishedPages) {
-      const source = readFileSync(join(srcDir, page), 'utf8');
-      const title = source.match(/^# (.+)$/m)?.[1] ?? page;
-      index.push(`- [${title}](${page})`);
       const dest = join(outDir, page);
       mkdirSync(dirname(dest), { recursive: true });
-      writeFileSync(dest, source);
+      writeFileSync(dest, readFileSync(join(srcDir, page)));
     }
-    writeFileSync(join(outDir, 'llms.txt'), index.join('\n') + '\n');
   },
-  srcExclude: readdirSync(new URL('../', import.meta.url), { recursive: true })
+  srcExclude: readdirSync(new URL('../', import.meta.url), { recursive: true, encoding: 'utf8' })
     .map((path) => path.split(sep).join('/'))
     .filter((path) => path.endsWith('.md') && !publishedPages.has(path)),
   themeConfig: {
