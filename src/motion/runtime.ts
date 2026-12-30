@@ -109,7 +109,7 @@ interface Track extends Draft {
   _owner: Run | undefined;
   _elapsed: number;
   _stamp: number;
-  _phase: object;
+  _phase: { _frame?: number };
   _origin: number;
   _rate: number;
   _paused: boolean;
@@ -303,6 +303,9 @@ class Surface {
       const local = this._native?.currentTime;
       for (const track of this._tracks) {
         if (overwrite && !overwrite(track)) continue;
+        // Первый кадр начинает отсчёт с момента ввода по тем же часам.
+        // Виртуальный rAF не обязан разделять время нативных эффектов.
+        if (!track._elapsed && track._phase._frame !== undefined && now === this._engine._inputTime()) track._stamp = track._phase._frame;
         if (!overwrite) track._elapsed = this._position(track, now, local);
         track._stamp = Math.max(track._stamp, now);
         // Advance on the old clock, but sample only the pose and velocity we will publish.
@@ -568,10 +571,9 @@ export class Runtime {
   private _draining = false;
   _operations = 0;
   constructor(readonly _host: RuntimeHost = defaultHost) {}
-  private _inputTime(): number | undefined {
-    // При перехвате текущую позу уже показали в начале кадра, не в конце
-    // обработки события. От той же отметки продолжится и следующий rAF.
-    const time = this._batchTime ?? (this._host === defaultHost ? globalThis.document?.timeline?.currentTime : undefined);
+  private _onTimeline = true;
+  _inputTime(): number | undefined {
+    const time = this._onTimeline && this._host === defaultHost && globalThis.document?.timeline?.currentTime;
     if (typeof time === 'number') return time;
   }
   _after(action: () => void): void {
@@ -595,6 +597,7 @@ export class Runtime {
     };
     try {
       this._offRender = this._host.frame.render(now => {
+        this._onTimeline = now === globalThis.document?.timeline?.currentTime;
         for (const surface of [...this._active]) now = surface._paint(now);
         this._flush();
       }, { onTeardown: teardown });
@@ -637,7 +640,7 @@ export class Runtime {
     const reduced = clock._reduced || (terminal ?? this._host.reduced());
     let author: Timing | undefined;
     const result: Draft[] = [];
-    let now = this._inputTime();
+    let now = this._inputTime() ?? this._batchTime;
     for (let i = 0; i < elements.length; i++) {
       const element = elements[i]!;
       let groups = this._surfaces.get(element);
@@ -674,8 +677,8 @@ export class Runtime {
   }
   _execute(drafts: readonly Draft[], liveInput = false): Playback {
     const run = new Run(0);
-    const phase = {}, touched = new Set<Surface>();
-    let now = this._inputTime();
+    const phase = { _frame: this._inputTime() }, touched = new Set<Surface>();
+    let now = this._batchTime;
     try {
       for (const draft of drafts) {
         now ??= number(this._host.now(), 'clock');
