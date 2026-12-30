@@ -13,11 +13,14 @@ test('три переназначения opacity сохраняют одног�
     };
     try {
       const first = animate(element, { opacity: [0, 1] }, options); runs.push(first);
+      await Promise.resolve();
       const a = effect(); a.pause(); a.currentTime = 200;
       const second = animate(element, { opacity: .8 }, options); runs.push(second);
+      await Promise.resolve();
       const b = effect(); b.pause(); b.currentTime = 250;
       const before = Number(getComputedStyle(element).opacity);
       const third = animate(element, { opacity: .1 }, options); runs.push(third);
+      await Promise.resolve();
       const c = effect(); c.pause(); c.currentTime = 0;
       const after = Number(getComputedStyle(element).opacity);
       if (second.state !== 'stopped') throw new Error('Предыдущий владелец не отозван');
@@ -185,6 +188,7 @@ test('пример подключения из документации запу
     document.body.append(root);
     root.mount = () => { root.dispose = mountMotion(root); };
     root.mount();
+    await Promise.resolve();
     return root.getAnimations({ subtree: true }).length;
   });
   await page.locator('#motion-recipe button').press('Enter');
@@ -199,12 +203,13 @@ test('пример подключения из документации запу
     return { before: x, stopped };
   });
   await page.clock.runFor(80);
-  const after = await page.evaluate(() => {
+  const after = await page.evaluate(async () => {
     const root = document.getElementById('motion-recipe')! as HTMLElement & { dispose(): void; mount(): void };
     const item = root.querySelector('.item')!;
     const x = new DOMMatrixReadOnly(getComputedStyle(item).transform).m41;
     const remaining = root.getAnimations({ subtree: true }).length;
     root.mount();
+    await Promise.resolve();
     const remounted = item.getAnimations().length;
     item.remove(); root.dispose(); root.remove();
     return { x, remaining, remounted, detached: item.getAnimations().length };

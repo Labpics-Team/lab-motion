@@ -55,7 +55,7 @@ export interface ParsedVar {
 // ── Регулярки ─────────────────────────────────────────────────────────────────
 
 // Статическая грамматика: оператор, число, юнит; без import-time RegExp-конструкторов.
-const UNIT_RE = /^(?:([+-])=)?([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)((?:px|%|deg|rem|vh|vw|em|rad|turn|ms|s|fr|))$/i;
+const UNIT_RE = /^(?:([+-])=)?([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|%|deg|rem|vh|vw|em|rad|turn|ms|s|fr|)$/i;
 // ЛИНЕЙНЫЙ (не catastrophic-backtracking) var()-регекс: ровно ОДИН
 // неограниченный квантификатор на fallback-хвост (`[\s\S]*`), захваченный
 // "сырым" (пробелы вокруг триммятся в коде через .trim(), не в самой
@@ -73,26 +73,15 @@ const MAX_PARSE_LENGTH = 4096;
 
 type UnitAST = ParsedUnit | ParsedRelative | ParsedVar;
 
-/**
- * Единый parser-контур. `diagnostic=false` превращает обе ошибки в undefined;
- * константный флаг позволяет tree-shaker полностью удалить публичные строки из
- * графа фасада, не создавая второй реализации грамматики.
- */
-function parseUnitImpl(value: string | number, diagnostic: boolean): UnitAST | undefined {
+/** Фасаду нужна только грамматика. Публичные ошибки остаются в parseUnit. */
+export function tryParseUnit(value: string | number): UnitAST | undefined {
   if (typeof value === 'number') {
     return { kind: 'unit', value: clampFinite(value), unit: '' };
   }
 
   const s = value.trim();
 
-  if (s.length > MAX_PARSE_LENGTH) {
-    if (diagnostic) {
-      throw new RangeError(
-        `@labpics/motion value: CSS-значение слишком длинное (${s.length} символов, максимум ${MAX_PARSE_LENGTH})`,
-      );
-    }
-    return undefined;
-  }
+  if (s.length > MAX_PARSE_LENGTH) return undefined;
 
   // CSS var()
   const varMatch = VAR_RE.exec(s);
@@ -100,7 +89,7 @@ function parseUnitImpl(value: string | number, diagnostic: boolean): UnitAST | u
     return {
       kind: 'var',
       name: varMatch[1],
-      fallback: varMatch[2] !== undefined ? varMatch[2].trim() : undefined,
+      fallback: varMatch[2]?.trim(),
     };
   }
 
@@ -114,15 +103,7 @@ function parseUnitImpl(value: string | number, diagnostic: boolean): UnitAST | u
       : { kind: 'unit', value, unit };
   }
 
-  if (diagnostic) {
-    throw new RangeError(`@labpics/motion value: не удалось распарсить CSS-значение "${value}"`);
-  }
   return undefined;
-}
-
-/** Внутренний no-throw seam для фасадов, которые имеют свою диагностику. */
-export function tryParseUnit(value: string | number): UnitAST | undefined {
-  return parseUnitImpl(value, false);
 }
 
 /**
@@ -137,7 +118,15 @@ export function tryParseUnit(value: string | number): UnitAST | undefined {
  * @throws RangeError если значение не распознаётся
  */
 export function parseUnit(value: string | number): UnitAST {
-  return parseUnitImpl(value, true)!;
+  const parsed = tryParseUnit(value);
+  if (parsed) return parsed;
+  const length = typeof value === 'string' ? value.trim().length : 0;
+  if (length > MAX_PARSE_LENGTH) {
+    throw new RangeError(
+      `@labpics/motion value: CSS-значение слишком длинное (${length} символов, максимум ${MAX_PARSE_LENGTH})`,
+    );
+  }
+  throw new RangeError(`@labpics/motion value: не удалось распарсить CSS-значение "${value}"`);
 }
 
 // ── Интерполяция ──────────────────────────────────────────────────────────────

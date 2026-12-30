@@ -7,13 +7,6 @@ const EPSILON = 1e-7;
 const DERIV_THRESHOLD = 1e-6;
 const TABLE_SIZE = 11;
 
-function endpoint(t: number): number | undefined {
-  if (!Number.isFinite(t)) return Number.isNaN(t) || t < 0 ? 0 : 1;
-  if (t <= 0) return 0;
-  if (t >= 1) return 1;
-  return undefined;
-}
-
 function xAt(t: number, x1: number, x2: number): number {
   return (1 - t) * 3 * (1 - t) * t * x1
     + 3 * (1 - t) * t * t * x2
@@ -37,8 +30,9 @@ export function cubicBezierUnchecked(
   for (let i = 0; i < TABLE_SIZE; i++) table[i] = xAt(i / (TABLE_SIZE - 1), x1, x2);
 
   return (input: number): number => {
-    const edge = endpoint(input);
-    if (edge !== undefined) return edge;
+    if (!Number.isFinite(input)) return Number.isNaN(input) || input < 0 ? 0 : 1;
+    if (input <= 0) return 0;
+    if (input >= 1) return 1;
     let intervalStart = 0;
     let sample = 1;
     const last = TABLE_SIZE - 1;
@@ -62,15 +56,12 @@ export function cubicBezierUnchecked(
     } else {
       let lo = intervalStart;
       let hi = intervalStart + 1 / last;
+      guess = (lo + hi) / 2;
       for (let i = 0; i < 54; i++) {
-        const mid = (lo + hi) / 2;
-        const delta = xAt(mid, x1, x2) - input;
-        if (Math.abs(delta) < EPSILON) {
-          guess = mid;
-          break;
-        }
-        if (delta < 0) lo = mid;
-        else hi = mid;
+        const delta = xAt(guess, x1, x2) - input;
+        if (Math.abs(delta) < EPSILON) break;
+        if (delta < 0) lo = guess;
+        else hi = guess;
         guess = (lo + hi) / 2;
       }
     }

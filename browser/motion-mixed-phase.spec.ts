@@ -8,6 +8,7 @@ test('Mixed playback paints the native phase from the first frame through seek, 
     el.style.cssText = 'width:40px;height:8px;will-change:transform';
     await frame();
     const run = playhead(animate(el, { x: [0, 4000], width: [40, 4040] }, { duration: 40000, ease: 'linear' }));
+    await Promise.resolve();
     const pose = () => {
       const css = getComputedStyle(el);
       return { time: run.time, x: new DOMMatrixReadOnly(css.transform).m41, width: parseFloat(css.width) - 40 };

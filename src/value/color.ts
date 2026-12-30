@@ -86,30 +86,16 @@ export function parseColor(value: string): ParsedColor | null {
       g: (rgb >>> bits & mask) * scale, b: (rgb & mask) * scale, a: hasAlpha ? (n & mask) / mask : 1 };
   }
 
-  // rgb() / rgba()
-  const rgb = RGB_RE.exec(s);
-  if (rgb) {
-    return { kind: 'color', format: 'rgb',
-      r: clamp255(parseFloat(rgb[1])),
-      g: clamp255(parseFloat(rgb[2])),
-      b: clamp255(parseFloat(rgb[3])),
-      a: rgb[4] !== undefined ? clamp01(parseFloat(rgb[4])) : 1 };
-  }
+  const rgb = s[0] === 'r' || s[0] === 'R';
+  const match = (rgb ? RGB_RE : HSL_RE).exec(s);
+  if (!match) return null;
+  const a = match[4] === undefined ? 1 : clamp01(+match[4]);
+  if (rgb) return { kind: 'color', format: 'rgb',
+    r: clamp255(+match[1]), g: clamp255(+match[2]), b: clamp255(+match[3]), a };
 
-  // hsl() / hsla()
-  const hsl = HSL_RE.exec(s);
-  if (hsl) {
-    const h = parseHue(hsl[1]);
-    const sv = parsePct(hsl[2]);
-    const lv = parsePct(hsl[3]);
-    const av = hsl[4] !== undefined ? clamp01(parseFloat(hsl[4])) : 1;
-    const { r, g, b } = hslToRgb(h, sv, lv);
-    return { kind: 'color', format: 'hsl',
-      r, g, b, a: av,
-      hsl: { h, s: sv, l: lv } };
-  }
-
-  return null;
+  const h = parseHue(match[1]), sv = parsePct(match[2]), lv = parsePct(match[3]);
+  const { r, g, b } = hslToRgb(h, sv, lv);
+  return { kind: 'color', format: 'hsl', r, g, b, a, hsl: { h, s: sv, l: lv } };
 }
 
 // ── Интерполяция ─────────────────────────────────────────────────────────────
@@ -279,7 +265,7 @@ function normalizeHue(h: number): number {
 function parseHue(s: string): number {
   // Знак и >360 валидны по W3C — нормализуем в канон [0, 360), чтобы AST
   // хранил один hue на цвет и интерполяция не делала лишний оборот.
-  return normalizeHue(clampFinite(parseFloat(s)));
+  return normalizeHue(clampFinite(+s));
 }
 
 function parsePct(s: string): number {

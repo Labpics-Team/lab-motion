@@ -7,6 +7,7 @@ test('native speed сохраняет тот же Animation и не создаё
     const request = window.requestAnimationFrame; let frames = 0;
     window.requestAnimationFrame = callback => { frames++; return request.call(window, callback); };
     const run = playhead(animate(el, { x: [0, 100] }, { duration: 1000 }));
+    await Promise.resolve();
     const effect = el.getAnimations()[0]!;
     const control = raw.animate([{ transform: 'translateX(0px)' }, { transform: 'translateX(100px)' }], { duration: 1000, fill: 'both', easing: 'linear' });
     const x = (target: Element) => new DOMMatrixReadOnly(getComputedStyle(target).transform).m41;
@@ -62,7 +63,7 @@ test('новый reverse не принимает поздний finished пре�
   const result = await page.evaluate(async () => {
     const { animate, playhead } = await import('/browser/.artifacts/motion-root.js');
     const el = document.createElement('div'); document.body.append(el);
-    const run = playhead(animate(el, { x: [0, 100] }, { duration: 1000 })); const effect = el.getAnimations()[0]!;
+    const run = playhead(animate(el, { x: [0, 100] }, { duration: 1000 })); await Promise.resolve(); const effect = el.getAnimations()[0]!;
     try {
       effect.finish(); run.reverse(); await Promise.resolve(); const live = run.state;
       run.pause(); run.seek(500);
@@ -80,9 +81,13 @@ test('Reverse continues from the native pose and reaches the start in JS', async
   await page.clock.pauseAt(60_000);
   const runs = await page.evaluateHandle(async () => {
     const { animate, playhead } = await import('/browser/.artifacts/motion-root.js');
-    return [100, 100.00000000000001, .001, 999.999].map(start => {
+    const starts = [100, 100.00000000000001, .001, 999.999].map(start => {
       const el = document.body.appendChild(document.createElement('div'));
       const run = playhead(animate(el, { x: [0, 100] }, { duration: 1000, ease: 'linear' }));
+      return { start, el, run };
+    });
+    await Promise.resolve();
+    return starts.map(({ start, el, run }) => {
       if (el.getAnimations().length !== 1) throw Error('Expected native playback');
       run.seek(start);
       run.reverse();

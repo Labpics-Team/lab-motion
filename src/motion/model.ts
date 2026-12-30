@@ -12,12 +12,16 @@ export const MAX_CHANNELS = 100_000;
 export const FINISHED: MotionResult = /* @__PURE__ */ Object.freeze({ status: 'finished' as const });
 export const STOPPED: MotionResult = /* @__PURE__ */ Object.freeze({ status: 'stopped' as const });
 const linear = (t: number): number => t;
-const EASES: Readonly<Record<string, readonly [number, number, number, number]>> = {
+type Curve = readonly [Timing['_ease'], string];
+function curve(points: readonly number[]): Curve {
+  return [cubicBezierUnchecked(points[0]!, points[1]!, points[2]!, points[3]!), `cubic-bezier(${points})`];
+}
+const EASES: Readonly<Record<string, readonly number[]>> = {
   standard: STANDARD_EASING_COORDS, ease: [.25, .1, .25, 1],
   'ease-in': [.42, 0, 1, 1], 'ease-out': [0, 0, .58, 1], 'ease-in-out': [.42, 0, .58, 1],
 };
-let standard: ((t: number) => number) | undefined;
-let standardCss: string | undefined;
+// Отдельный ключ для неявной кривой: authoredTiming заменяет только её.
+const curves: Record<string, Curve> = /* @__PURE__ */ Object.create(null);
 
 export function number(value: unknown, name: string, minimum: number = -Infinity): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum)
@@ -62,8 +66,8 @@ export function physics(input: MotionSpring | undefined): SpringParams {
     if (response !== undefined || bounce !== undefined) failMotion('spring: mass/stiffness/damping или response/bounce');
     result = { mass: number(mass, 'mass', Number.MIN_VALUE), stiffness: number(stiffness, 'stiffness', Number.MIN_VALUE), damping: number(damping, 'damping', Number.MIN_VALUE) };
   } else {
-    const period = number(response ?? 320, 'response', Number.MIN_VALUE);
-    const b = number(bounce ?? 0, 'bounce', 0);
+    const period = number(response === undefined ? 320 : response, 'response', Number.MIN_VALUE);
+    const b = number(bounce === undefined ? 0 : bounce, 'bounce', 0);
     if (b >= 1) failMotion('bounce < 1');
     result = responseSpring(period, b);
   }
@@ -79,21 +83,18 @@ export function timing(input: MotionOptions | undefined): Timing {
     failMotion('Задайте spring или duration/ease');
   if (reducedMotion !== undefined && reducedMotion !== 'user' && reducedMotion !== 'always')
     failMotion('reducedMotion: user|always');
-  let easeFunction: (p: number) => number = standard ??= cubicBezierUnchecked(...STANDARD_EASING_COORDS);
-  let _cssEase: string | undefined = standardCss ??= `cubic-bezier(${STANDARD_EASING_COORDS.join(',')})`;
-  if (ease !== undefined) {
-    if (typeof ease === 'function') { easeFunction = ease as (p: number) => number; _cssEase = undefined; }
-    else if (ease === 'linear') { easeFunction = linear; _cssEase = 'linear'; }
-    else {
-      const points = typeof ease === 'string' && Object.hasOwn(EASES, ease) ? EASES[ease] : ease;
-      const values = snapshot(points as readonly number[], 'ease', 4);
-      if (values.length !== 4) failMotion('ease: нужны 4 координаты');
-      values.forEach((v, i) => number(v, `ease[${i}]`));
-      if (values[0]! < 0 || values[0]! > 1 || values[2]! < 0 || values[2]! > 1)
-        failMotion('ease: X вне [0,1]');
-      easeFunction = cubicBezierUnchecked(values[0]!, values[1]!, values[2]!, values[3]!);
-      _cssEase = `cubic-bezier(${values.join(',')})`;
-    }
+  let easeFunction: Timing['_ease'], _cssEase: string | undefined;
+  if (ease === 'linear') { easeFunction = linear; _cssEase = ease; }
+  else if (typeof ease === 'function') easeFunction = ease as Timing['_ease'];
+  else if (ease === undefined || typeof ease === 'string' && Object.hasOwn(EASES, ease)) {
+    [easeFunction, _cssEase] = curves[ease ?? ''] ??= curve(EASES[ease ?? 'standard']!);
+  } else {
+    const values = snapshot(ease as readonly number[], 'ease', 4);
+    if (values.length !== 4) failMotion('ease: нужны 4 координаты');
+    values.forEach((v, i) => number(v, `ease[${i}]`));
+    if (values[0]! < 0 || values[0]! > 1 || values[2]! < 0 || values[2]! > 1)
+      failMotion('ease: X вне [0,1]');
+    [easeFunction, _cssEase] = curve(values);
   }
   const stops = times === undefined ? undefined : snapshot(times as readonly number[], 'times', 2);
   if (stops) for (let i = 0; i < stops.length; i++) {
@@ -111,7 +112,7 @@ export function timing(input: MotionOptions | undefined): Timing {
 
 /** Авторская траектория выбирает собственные defaults без повторного чтения опций. */
 export function authoredTiming(clock: Timing): Timing {
-  if (clock._ease !== standard) return clock;
+  if (clock._ease !== curves['']?.[0]) return clock;
   return { ...clock,
     _spring: clock._spring === DEFAULT_SPRING ? undefined : clock._spring,
     _duration: clock._spring === DEFAULT_SPRING ? DEFAULT_DURATION_MS : clock._duration,
@@ -129,7 +130,8 @@ export function properties(input: MotionProperties): PropertyInput[] {
   const source = record(input, 'properties');
   const keys = Object.keys(source);
   if (keys.length > MAX_CHANNELS) failMotion('Лимит свойств');
-  const result: PropertyInput[] = [], declared = new Set<string>();
+  const result: PropertyInput[] = [];
+  const declared = keys.length > 1 ? new Set<string>() : undefined;
   let count = 0;
   for (const key of keys) {
     if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype' || key === 'transform')
@@ -141,15 +143,16 @@ export function properties(input: MotionProperties): PropertyInput[] {
       if (typeof entry !== 'string') number(entry, key);
       literal &&= !isVariable(entry);
     }
-    const name = key.startsWith('--') ? key : key.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
-    const normalized = name === 'scale-x' ? 'scaleX' : name === 'scale-y' ? 'scaleY'
-      : name === 'skew-x' ? 'skewX' : name === 'skew-y' ? 'skewY' : name;
-    const channels = key === 'scale' ? ['scaleX', 'scaleY'] : [normalized];
-    count += values.length * channels.length;
+    const width = key === 'scale' ? 2 : 1;
+    count += values.length * width;
     if (count > MAX_CHANNELS) failMotion('Лимит значений');
-    for (const channel of channels) {
-      if (declared.has(channel)) failMotion(`Свойство ${channel} задано несколько раз`);
-      declared.add(channel);
+    let name = key;
+    if (!key.startsWith('--') && /[A-Z]/.test(key)) name = key.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
+    if (/^(scale|skew)-[xy]$/.test(name)) name = name.slice(0, -2) + name.slice(-1).toUpperCase();
+    for (let i = 0; i < width; i++) {
+      const channel = width === 1 ? name : i ? 'scaleY' : 'scaleX';
+      if (declared?.has(channel)) failMotion(`Свойство ${channel} задано несколько раз`);
+      declared?.add(channel);
       result.push({ _key: channel, _values: values as MotionScalar[], _authored: authored, _literal: literal });
     }
   }

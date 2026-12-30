@@ -9,6 +9,7 @@ for (const spring of [false, true]) test(`единый animate: геометри
     const el = document.createElement('div'); el.style.cssText = 'width:40px;height:20px;transform-origin:0 0;opacity:0'; document.body.append(el);
     const options = spring ? { spring: { mass: 1, stiffness: 170, damping: 26 } } : { duration: 1000, ease: 'linear' as const };
     const c = animate(el, { x: [0, 200], rotate: [0, 720], opacity: [0, 1] }, options);
+    await Promise.resolve();
     const initial = el.getAnimations().length;
     const samples: Array<{ fraction: number; x: number; held: number; resumed: number }> = [];
     const x = () => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41;
@@ -76,9 +77,11 @@ test('перехват одной оси сохраняет другую; ста
     const { animate } = await import('/browser/.artifacts/motion-root.js');
     const el = document.createElement('div'); el.style.cssText = 'width:30px;height:30px'; document.body.append(el);
     const first = animate(el, { x: [0, 100], opacity: [0, 1] }, { duration: 1000, ease: 'linear' });
+    await Promise.resolve();
     for (const effect of el.getAnimations()) { effect.pause(); effect.currentTime = 300; }
     const opacity = el.getAnimations().find(effect => (effect.effect as KeyframeEffect).getKeyframes()[0]!.opacity !== undefined)!;
     const second = animate(el, { x: 200 }, { duration: 1000, ease: 'linear' });
+    await Promise.resolve();
     for (const effect of el.getAnimations()) effect.pause();
     const atStart = new DOMMatrixReadOnly(getComputedStyle(el).transform).m41;
     first.stop();
@@ -142,6 +145,7 @@ for (const reduce of [false, true]) test(`компонент: список, со
     const v = area.value(0); const scalar = v.animate(100, { duration: 1000 });
     const c = area.animate('.item', { x: [0, 100], opacity: [0, 1] }, { duration: 1000, stagger: 2 });
     root.querySelector('button')!.click();
+    await Promise.resolve();
     const initial = root.getAnimations({ subtree: true }).length;
     area.dispose(); root.querySelector('button')!.click();
     await Promise.all([scalar.finished, c.finished]); await Promise.resolve();

@@ -31,7 +31,7 @@ export function format(key: string, value: readonly number[], unit: string): str
 }
 export function transform(values: Readonly<Record<string, number>>, translationOnly = false): string {
   const translation = `translate(${values.x}px,${values.y}px)`;
-  // A bare translate rounds small offsets in Chromium. Keep the same scale operation as a full pose.
+  // Chromium rounds a lone translation in the computed matrix at tiny offsets.
   return translationOnly ? `${translation} scale(1)` : `${translation} rotate(${values.rotate}deg) skew(${values.skewX}deg,${values.skewY}deg) scale(${values.scaleX},${values.scaleY})`;
 }
 
@@ -71,7 +71,9 @@ function segment(from: Point, to: Point, velocity: readonly number[], timing: Ti
   let artifact: SpringExecutionArtifactTuple | SpringExecutionRequest | undefined;
   let length = duration;
   if (timing._spring) {
-    if (Number.isFinite(normalized ?? 0)) artifact = tryCompileSpringExecutionArtifactTupleUnchecked(timing._spring, normalized ?? 0, Math.min(0.001, 0.05 / extent), undefined, true);
+    // Share stops for neighboring distances. Round the extent up, never the physics or endpoints.
+    const tolerance = 0.001 / Math.ceil(extent / 50);
+    if (Number.isFinite(normalized ?? 0)) artifact = tryCompileSpringExecutionArtifactTupleUnchecked(timing._spring, normalized ?? 0, tolerance, undefined, true);
     length = artifact?.[2] ?? settleTimeUpperBound(timing._spring, speed / extent) * 1000;
   }
   const end = at + length;

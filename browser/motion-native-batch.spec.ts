@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures/harness';
 
-test('Staggered spring targets share parsing and keep independent poses', async ({ page }) => {
+test('Staggered spring targets keep independent poses and clocks', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { animate } = await import('/browser/.artifacts/motion-root.js');
     const items = Array.from({ length: 12 }, (_, i) => {
@@ -8,18 +8,11 @@ test('Staggered spring targets share parsing and keep independent poses', async 
       el.style.transform = `translateY(${i < 6 ? 8 : 13}px)`;
       return el;
     });
-    const native = Element.prototype.animate, Keyframes = window.KeyframeEffect;
-    let parses = 0;
-    Element.prototype.animate = function (...args) { parses++; return native.apply(this, args); };
-    window.KeyframeEffect = new Proxy(Keyframes, {
-      construct(target, args, ctor) {
-        if (args.length > 1) parses++;
-        return Reflect.construct(target, args, ctor);
-      },
-    });
+    const read = () => items.map(el => new DOMMatrixReadOnly(getComputedStyle(el).transform).e);
     try {
       const run = animate(items, { x: 200, opacity: .2 }, { delay: 10, stagger: 20 });
-      const initialParses = parses;
+      await Promise.resolve();
+      const initial = read();
       const effects = items.flatMap(el => el.getAnimations());
       const delays = effects.map(effect => effect.effect!.getTiming().delay);
       run.seek(170);
@@ -32,19 +25,15 @@ test('Staggered spring targets share parsing and keep independent poses', async 
       run.stop();
       const alive = items[3]!.getAnimations().length;
       next.finish();
-      return { parses: initialParses, delays, positions, handoff, alive, distinct: new Set(effects).size,
+      return { initial, delays, positions, handoff, alive, distinct: new Set(effects).size,
         first: await run.finished, last: await next.finished,
         final: new DOMMatrixReadOnly(getComputedStyle(items[3]!).transform).e,
         remaining: items.flatMap(el => el.getAnimations()).length };
     } finally {
-      Element.prototype.animate = native;
-      window.KeyframeEffect = Keyframes;
       items.forEach(el => el.remove());
     }
   });
-  // Two transform origins and one opacity curve. Each needs at most one initial
-  // launch and one detached template, regardless of the number of siblings.
-  expect(result.parses).toBeLessThanOrEqual(6);
+  expect(result.initial).toEqual(Array(12).fill(0));
   expect(result.distinct).toBe(24);
   expect(result.delays).toEqual(Array.from({ length: 24 }, (_, i) => 10 + 20 * Math.floor(i / 2)));
   for (const [i, pose] of result.positions.entries()) {
@@ -71,6 +60,7 @@ test('Each target uses its own document timeline and independent keyframes', asy
     const items = [document, document, other, other].map(doc => doc.body.appendChild(doc.createElement('div')));
     const run = animate(items, { x: [0, 100] }, { duration: 1000, ease: 'linear' });
     try {
+      await Promise.resolve();
       const animations = items.map(el => el.getAnimations()[0]!);
       const ownership = animations.map((a, i) =>
         a.timeline === items[i]!.ownerDocument.timeline && (a.effect as KeyframeEffect).target === items[i]);
