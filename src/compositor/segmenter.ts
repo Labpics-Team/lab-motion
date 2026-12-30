@@ -122,24 +122,6 @@ export function tryBuildSpringNodes(
   if (intervals <= BASE_GRID_MAX) return [buildSpringNodesAtHorizon(params, v0, tolerance, settle, intervals), settle];
 }
 
-/** Пружина из покоя использует тот же горизонт. */
-export function buildRestingSpringNodesWithHorizon(
-  params: SpringParams,
-  tolerance: number,
-): [nodes: Float64Array, horizon: number] {
-  const settle = restingHorizon(params, tolerance);
-  return [
-    buildSpringNodesAtHorizon(
-      params,
-      0,
-      tolerance,
-      settle,
-      baseGridSize(params, settle, tolerance),
-    ),
-    settle,
-  ];
-}
-
 // Работает как в секундах, так и на [0,1] при соответствующих w, c, v.
 export function springStep(w: number, c: number, x: number, v: number, tolerance: number, target = 1): number {
   const a = w * w * (target - x) - c * v;

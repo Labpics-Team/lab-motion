@@ -10,26 +10,30 @@ for (const spring of [false, true]) test(`единый animate: геометри
     const options = spring ? { spring: { mass: 1, stiffness: 170, damping: 26 } } : { duration: 1000, ease: 'linear' as const };
     const c = animate(el, { x: [0, 200], rotate: [0, 720], opacity: [0, 1] }, options);
     await Promise.resolve();
-    const initial = el.getAnimations().length;
-    const samples: Array<{ fraction: number; x: number; held: number; resumed: number }> = [];
+    const initial = el.getAnimations().map(a => (a.effect as KeyframeEffect).getKeyframes().length);
+    const samples: Array<{ fraction: number; x: number; held: number; resumed: number; cosine: number; sine: number }> = [];
     const x = () => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41;
     try {
       for (const fraction of [.12, .7, .3, .85]) {
         c.seek(c.duration * fraction);
         for (const effect of el.getAnimations()) effect.pause();
-        const before = x(); c.pause(); const held = x(); c.play();
+        const before = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+        c.pause(); const held = x(); c.play();
         for (const effect of el.getAnimations()) effect.pause();
-        samples.push({ fraction, x: before, held, resumed: x() });
+        samples.push({ fraction, x: before.e, cosine: before.a, sine: before.b, held, resumed: x() });
       }
       c.finish(); const outcome = await c.finished;
       const final = { x: x(), opacity: Number(getComputedStyle(el).opacity), effects: el.getAnimations().length };
       return { initial, samples, outcome, final };
     } finally { c.stop(); el.remove(); }
   }, spring);
-  // Разная допустимая точность translation/rotation оставляет их общей JS-группой.
-  expect(result.initial).toBe(spring ? 1 : 2);
+  // Сдвиг и два оборота делят одну кривую; opacity имеет собственную.
+  expect(result.initial).toEqual([2, 2]);
   expect(result.samples[0]!.x).toBeGreaterThan(0);
   for (const row of result.samples) {
+    const angle = row.x / 200 * 4 * Math.PI;
+    expect(row.cosine).toBeCloseTo(Math.cos(angle), 3);
+    expect(row.sine).toBeCloseTo(Math.sin(angle), 3);
     expect(Math.abs(row.x - row.held)).toBeLessThanOrEqual(.25);
     expect(Math.abs(row.x - row.resumed)).toBeLessThanOrEqual(.25);
     if (!spring) expect(row.x).toBeCloseTo(row.fraction * 200, 2);

@@ -1,9 +1,8 @@
 /**
  * Внутренний компилятор spring → CSS linear().
  *
- * Generic-путь хранит artifact в exact-key LRU; узкий native v0=0
- * использует ограниченный список без веса generic Map в своём bundle-графе.
- * Оба пути вызывают один emitter: Chromium исполняет CSS linear()-строку,
+ * Ключ включает физику и начальную скорость без округления.
+ * Chromium исполняет CSS linear()-строку,
  * WebKit строит кадры из тех же numeric stops. Абсолютное квантование ключа
  * запрещено: у малых валидных m/k/c оно меняло физику сильнее tolerance.
  */
@@ -21,7 +20,6 @@ import {
 import { roundStop } from './format.js';
 import {
   failSpringCurveBudget,
-  buildRestingSpringNodesWithHorizon,
   tryBuildSpringNodes,
 } from './segmenter.js';
 
@@ -51,22 +49,6 @@ export type SpringExecutionArtifactTuple = [
 const sharedCache = /* @__INLINE__ */ createSpringLinearCacheState<SpringExecutionArtifactTuple>(
   DEFAULT_CACHE_CAPACITY,
 );
-
-// Малая ёмкость — часть bundle/retention-контракта узкого native subpath;
-// граница и FIFO-вытеснение защищены identity-тестом.
-const RESTING_CACHE_CAPACITY = 8;
-
-type RestingEntry = [
-  mass: number,
-  stiffness: number,
-  damping: number,
-  tolerance: number,
-  artifact: SpringExecutionArtifactTuple,
-];
-
-// Native v0=0 не платит за generic hash-map/cache; линейный hit точен и ничего
-// не аллоцирует.
-const restingCache: RestingEntry[] = [];
 
 export function validateTolerance(tolerance: number): number {
   if (!Number.isFinite(tolerance) || tolerance <= 0 || tolerance >= 1) {
@@ -154,31 +136,6 @@ export function compileSpringExecutionArtifactUnchecked(
   return artifact[3] ??= { easing: artifact[0], samples: artifact[1] };
 }
 
-/** v0=0 artifact без generic velocity-envelope в native-графе. */
-export function compileRestingSpringExecutionArtifactTupleUnchecked(
-  spring: SpringParams,
-  tolerance: number,
-): SpringExecutionArtifactTuple {
-  const { mass, stiffness, damping } = spring;
-  // Обратный поиск даёт горячим новым ключам короткий путь.
-  for (let i = restingCache.length; i--;) {
-    const entry = restingCache[i]!;
-    if (
-      entry[0] === mass
-      && entry[1] === stiffness
-      && entry[2] === damping
-      && entry[3] === tolerance
-    ) return entry[4];
-  }
-  const build = buildRestingSpringNodesWithHorizon(spring, tolerance);
-  const artifact = emitArtifact(build[0], tolerance, build[1] * 1000, Math.sqrt(stiffness / mass), 0);
-  restingCache.push([mass, stiffness, damping, tolerance, artifact]);
-  if (restingCache.length > RESTING_CACHE_CAPACITY) restingCache.shift();
-  return artifact;
-}
-
-/** Герметичный сброс всех execution artifact-кэшей. */
 export function clearSpringExecutionArtifactCacheUnchecked(): void {
   clearSpringLinearCache(sharedCache);
-  restingCache.length = 0;
 }

@@ -21,12 +21,6 @@ vi.mock('../src/compositor/segmenter.js', async (importOriginal) => {
       work.builds++;
       return actual.buildSpringNodesWithHorizon(...args);
     },
-    buildRestingSpringNodesWithHorizon(
-      ...args: Parameters<typeof actual.buildRestingSpringNodesWithHorizon>
-    ) {
-      work.builds++;
-      return actual.buildRestingSpringNodesWithHorizon(...args);
-    },
     tryBuildSpringNodes(...args: Parameters<typeof actual.tryBuildSpringNodes>) {
       work.builds++;
       return actual.tryBuildSpringNodes(...args);
@@ -41,7 +35,6 @@ import {
 } from '../src/compositor/core.js';
 import {
   clearSpringExecutionArtifactCacheUnchecked,
-  compileRestingSpringExecutionArtifactTupleUnchecked,
   compileSpringExecutionArtifactTupleUnchecked,
   compileSpringExecutionArtifactUnchecked,
 } from '../src/compositor/curve.js';
@@ -125,45 +118,7 @@ describe('compositor: unified serialized execution artifact', () => {
     expect(work.builds).toBe(builds);
   });
 
-  it('resting capability сохраняет identity на hit без повторной компиляции', () => {
-    const first = compileRestingSpringExecutionArtifactTupleUnchecked(SPRING, TOLERANCE);
-    const builds = work.builds;
-
-    const second = compileRestingSpringExecutionArtifactTupleUnchecked(SPRING, TOLERANCE);
-
-    expect(second).toBe(first);
-    expect(second[1]).toBe(first[1]);
-    expect(work.builds).toBe(builds);
-  });
-
-  it('resting capability ограничен восемью exact-профилями', () => {
-    const springs = Array.from({ length: 9 }, (_, i) => ({
-      mass: 1 + i / 100,
-      stiffness: 170 + i,
-      damping: 26 + i / 10,
-    }));
-    const resident = springs.slice(0, 8).map((spring) =>
-      compileRestingSpringExecutionArtifactTupleUnchecked(spring, TOLERANCE));
-    const builds = work.builds;
-    for (let i = 0; i < resident.length; i++) {
-      expect(compileRestingSpringExecutionArtifactTupleUnchecked(springs[i]!, TOLERANCE))
-        .toBe(resident[i]);
-    }
-    expect(work.builds).toBe(builds);
-
-    compileRestingSpringExecutionArtifactTupleUnchecked(springs[8]!, TOLERANCE);
-    const buildsAfterEviction = work.builds;
-
-    const recompiled = compileRestingSpringExecutionArtifactTupleUnchecked(
-      springs[0]!,
-      TOLERANCE,
-    );
-
-    expect(recompiled).not.toBe(resident[0]);
-    expect(work.builds).toBe(buildsAfterEviction + 1);
-  });
-
-  it('resting capability бит-в-бит равен generic v0=0 на разных режимах', () => {
+  it('serialized curves from rest match their CSS tokens at every stop', () => {
     let seed = 0x6d2b79f5;
     const random = (): number => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -185,30 +140,17 @@ describe('compositor: unified serialized execution artifact', () => {
         0,
         tolerance,
       );
-      const resting = compileRestingSpringExecutionArtifactTupleUnchecked(
-        spring,
-        tolerance,
-      );
-
-      expect(resting[0]).toBe(generic[0]);
-      expect(resting[2]).toBe(generic[2]);
-      expect(resting[1]).toHaveLength(generic[1].length);
-      for (let i = 0; i < generic[1].length; i++) {
-        expect(resting[1][i]).toBe(generic[1][i]);
-      }
+      expect([...generic[1]]).toEqual(parse(generic[0]));
+      expect(compileSpringExecutionArtifactTupleUnchecked(spring, 0, tolerance)).toBe(generic);
     }
   });
 
-  it('общий reset очищает generic и resting capability-кэши', () => {
-    const generic = compileSpringExecutionArtifactUnchecked(SPRING, 0.25, TOLERANCE);
-    const resting = compileRestingSpringExecutionArtifactTupleUnchecked(SPRING, TOLERANCE);
-
+  it('reset invalidates both resting and moving curves', () => {
+    const compile = (v: number) => compileSpringExecutionArtifactUnchecked(SPRING, v, TOLERANCE);
+    const resting = compile(0), moving = compile(.25);
     clearSpringExecutionArtifactCacheUnchecked();
-
-    expect(compileSpringExecutionArtifactUnchecked(SPRING, 0.25, TOLERANCE))
-      .not.toBe(generic);
-    expect(compileRestingSpringExecutionArtifactTupleUnchecked(SPRING, TOLERANCE))
-      .not.toBe(resting);
+    expect(compile(0)).not.toBe(resting);
+    expect(compile(.25)).not.toBe(moving);
   });
 
   it('public raw diagnostics свежи и их мутация не отравляет artifact', () => {

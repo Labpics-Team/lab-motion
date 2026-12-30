@@ -6,13 +6,10 @@ import { harness } from './fixtures/motion-runtime.js';
 const work = vi.hoisted(() => ({ builds: 0 }));
 vi.mock('../src/compositor/segmenter.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/compositor/segmenter.js')>();
-  return { ...actual,
-    buildRestingSpringNodesWithHorizon(...args: Parameters<typeof actual.buildRestingSpringNodesWithHorizon>) {
-      const result = actual.buildRestingSpringNodesWithHorizon(...args);
-      if (result?.[0]) work.builds++;
-      return result;
-    },
-  };
+  return { ...actual, springStep(...args: Parameters<typeof actual.springStep>) {
+    if (args[2] === 0 && args[3] === 0) work.builds++;
+    return actual.springStep(...args);
+  } };
 });
 
 for (const native of [false, true]) it(`repeating a resolved goal keeps its track and skips all new spring curves, native=${native}`, async () => {
@@ -173,7 +170,7 @@ it.each([true, false])('builds only the published spring in a burst, authored=%s
   expect(await last.finished).toEqual({ status: 'finished' });
 });
 
-it('accepted sequence prepares all needed stop buffers before any playback frame', async () => {
+it('a JS sequence needs no CSS curves at startup or while seeking', async () => {
   const h = harness();
   const first = { spring: { mass: 1, stiffness: 181.317, damping: 26 } };
   const second = { spring: { mass: 1, stiffness: 191.317, damping: 26 } };
@@ -181,10 +178,10 @@ it('accepted sequence prepares all needed stop buffers before any playback frame
   const run = h.runtime.sequence([[h.element, { x: 100 }, first], [h.element, { x: 200 }, second]]) as Run;
   try {
     const path = [...run._tracks()][0]!._program;
-    expect(path._segments.every(s => Array.isArray(s._artifact) && s._artifact[1] instanceof Float64Array)).toBe(true);
-    expect(work.builds - before).toBe(2);
+    expect(work.builds).toBe(before);
     run.seek(path._segments[1]!._at + 20);
-    expect(work.builds - before).toBe(2);
+    expect(h.x()).toBeGreaterThan(100); expect(h.x()).toBeLessThan(200);
+    expect(work.builds).toBe(before);
     run.finish(); expect(await run.finished).toEqual({ status: 'finished' });
   } finally { run.stop(); }
 });

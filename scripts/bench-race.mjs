@@ -7,19 +7,25 @@ import { build } from 'esbuild';
 import { makeRoundRobinOrders } from '../bench/order.mjs';
 import { sha256Bytes } from '../bench/provenance.mjs';
 import { scene, measure, taskTime } from '../bench/race.mjs';
+import { springScene } from '../bench/spring-race.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const rivals = resolve(process.env.RIVALS ?? resolve(root, 'node_modules/.race'));
 const baseline = resolve(process.env.BASELINE ?? resolve(rivals, 'node_modules/@labpics/motion'));
 const counts = (process.argv[2] ?? '1,20,100,500').split(',').map(Number);
 const rounds = Number(process.argv[3] ?? 5);
-const all = ['start', 'start-group', 'reverse', 'reverse-group', 'stream'];
-const scenarios = process.argv[4]?.split(',') ?? all;
+const linear = ['start', 'start-group', 'reverse', 'reverse-group', 'stream'];
+const all = [...linear, 'spring-start', 'spring-reverse', 'spring-turn'];
+const scenarios = process.argv[4]?.split(',') ?? linear;
 if (![...counts, rounds].every(n => Number.isSafeInteger(n) && n > 0) || counts.some(n => n > 1000) ||
     !scenarios.every(s => all.includes(s))) throw new Error(`pnpm bench:race [1,20,100,500] [5] [${all}]`);
-const versions = { lab: JSON.parse(readFileSync(resolve(root, 'package.json'))).version,
-  npm060: '0.6.0', motion: '15.0.3', gsap: '3.15.1', animejs: '5.1.0' };
-const bundles = { waapi: 'var lib = {};', 'waapi-reuse': 'var lib = {};' };
+const withLinear = scenarios.some(s => linear.includes(s));
+const versions = { lab: JSON.parse(readFileSync(resolve(root, 'package.json'))).version };
+const bundles = { waapi: 'var lib = {};' };
+if (withLinear) {
+  Object.assign(versions, { npm060: '0.6.0', motion: '15.0.3', gsap: '3.15.1', animejs: '5.1.0' });
+  bundles['waapi-reuse'] = bundles.waapi;
+}
 for (const [name, version] of Object.entries(versions)) {
   const dir = name === 'lab' ? root : name === 'npm060' ? baseline : resolve(rivals, 'node_modules', name);
   const path = resolve(dir, 'package.json');
@@ -59,14 +65,18 @@ try {
   async function run(input) {
     await page.goto('http://localhost/');
     await page.addScriptTag({ content: bundles[input.name] });
-    if (input.mode === 'poses') return measure(input.scenario, await page.evaluate(scene, input));
+    const trial = input.scenario.startsWith('spring-') ? springScene : scene;
+    if (input.mode === 'poses') {
+      const sample = await page.evaluate(trial, input);
+      return trial === scene ? measure(input.scenario, sample) : sample;
+    }
     const events = [];
     const collect = ({ value }) => { for (const event of value) events.push(event); };
     await cdp.send('Tracing.start', { transferMode: 'ReportEvents', categories: 'toplevel,blink.user_timing' });
     cdp.on('Tracing.dataCollected', collect);
     let sample;
     try {
-      sample = await page.evaluate(scene, input);
+      sample = await page.evaluate(trial, input);
     } finally {
       const done = new Promise(resolve => cdp.once('Tracing.tracingComplete', resolve));
       await cdp.send('Tracing.end');
@@ -78,7 +88,8 @@ try {
     return { ...sample, ...timing, perRequest: timing.total / sample.calls.length };
   }
   for (const count of counts) for (const scenario of scenarios) {
-    const ids = names.filter(n => n !== 'waapi-reuse' || !scenario.startsWith('start'));
+    const spring = scenario.startsWith('spring-');
+    const ids = spring ? ['waapi', 'lab'] : names.filter(n => n !== 'waapi-reuse' || !scenario.startsWith('start'));
     const orders = makeRoundRobinOrders(ids, rounds, 42);
     const rows = Object.fromEntries(ids.map(n => [n, { idle: [], busy: [], poses: [] }]));
     for (const order of orders) for (const mode of ['idle', 'busy', 'poses']) for (const name of order) {
@@ -87,7 +98,8 @@ try {
       rows[name][mode].push(sample);
     }
     report.results.push({ count, scenario, orders, rows });
-    console.log(`\n${scenario} ×${count} (ms)   main/request idle busy | longest idle busy | call idle busy | first finish | active | skew pp | max gap`);
+    console.log(`\n${scenario} ×${count} (ms)   main/request idle busy | longest idle busy | call idle busy |`,
+      spring ? 'effects keys | error px | max gap' : 'first finish | active | skew pp | max gap');
     for (const [name, { idle, busy, poses }] of Object.entries(rows)) {
       const errors = [...new Set([...idle, ...busy, ...poses].flatMap(r => r.errors))];
       const pair = key => [idle, busy].map(runs => median(runs.flatMap(r => r[key])).padStart(7)).join(' ');
@@ -95,7 +107,8 @@ try {
       const sum = key => poses.reduce((n, r) => n + r[key], 0);
       const max = key => Math.max(...poses.map(r => r[key])).toFixed(2).padStart(7);
       console.log(name.padEnd(14), pair('perRequest'), '|', pair('longest'), '|', pair('calls'), '|',
-        med('firstMs'), med('finishMs'), '|', `${sum('useful')}/${sum('frames')}`, '|', max('maxSkew'), '|', max('maxGap'),
+        ...(spring ? [med('effects'), med('keys'), '|', max('worst')] :
+          [med('firstMs'), med('finishMs'), '|', `${sum('useful')}/${sum('frames')}`, '|', max('maxSkew')]), '|', max('maxGap'),
         errors.length ? `INVALID: ${errors.join(', ')}` : '');
       if (errors.length && name === 'lab') process.exitCode = 1;
     }

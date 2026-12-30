@@ -2,7 +2,7 @@ import { tryParseUnit } from '../value/units.js';
 import { attemptAll, rethrow } from './attempt-all.js';
 import { frame, type FrameLoop } from '../frame/index.js';
 import { FINISHED, STOPPED, MAX_CHANNELS, failMotion, number, properties, timing, authoredTiming, isVariable, type PropertyInput, type Timing } from './model.js';
-import { TRANSFORMS, isTransform, format, point, program, sample, transform, zeroVelocity, nativeEase, materialize, turn, type Point, type Program, type Segment } from './program.js';
+import { TRANSFORMS, isTransform, format, point, program, sample, transform, zeroVelocity, nativeEase, turn, type Point, type Program, type Segment, type Flight } from './program.js';
 import type { MotionOptions, MotionProperties, MotionResult, MotionScalar, MotionTarget, Playback, PlaybackState } from './types.js';
 
 export interface RuntimeHost {
@@ -114,7 +114,9 @@ interface Track extends Draft {
   _rate: number;
   _paused: boolean;
   _live: boolean;
-  _flight?: Float64Array;
+  _flight?: Flight;
+  /** Короткая ось остаётся перематываемой на общей шкале transform. */
+  _duration: number;
 }
 
 function coordinates(track: Track, at: 0 | 1 | 2): readonly number[] {
@@ -123,7 +125,7 @@ function coordinates(track: Track, at: 0 | 1 | 2): readonly number[] {
 
 function moving(track: Track): boolean { return !track._paused && track._rate !== 0; }
 function ended(track: Track): boolean {
-  return track._rate < 0 ? track._elapsed <= 0 : track._elapsed >= track._program._duration;
+  return track._rate < 0 ? track._elapsed <= 0 : track._elapsed >= track._duration;
 }
 function done(track: Track): boolean { return moving(track) && ended(track); }
 
@@ -187,7 +189,7 @@ export class Run implements Playback {
     }
   }
   _own(track: Track, reduced = false): void {
-    if (!reduced) this.duration = Math.max(this.duration, track._program._duration);
+    if (!reduced) this.duration = Math.max(this.duration, track._duration);
     // Новый вызов получает управление, сохраняя уже исполняемую траекторию.
     // Старый компонент не может остановить движение, принятое его преемником.
     const previous = track._owner;
@@ -294,7 +296,7 @@ class Surface {
     }
     const time = Number.isFinite(local) ? local as number : this._native ? track._elapsed
       : track._elapsed + Math.max(0, now - track._stamp) * track._rate;
-    return Math.min(track._program._duration, Math.max(0, time));
+    return Math.min(track._duration, Math.max(0, time));
   }
   _sync(now?: number, overwrite?: (track: Track) => boolean, adjust?: (track: Track) => number | undefined): number {
     this._lock(true);
@@ -316,7 +318,7 @@ class Surface {
   }
   _sample(track: Track, rate: number = this._native?.playbackRate ?? track._rate): void {
     track._unit = sample(track._program, track._elapsed, track._value, track._velocity,
-      track._paused ? 0 : rate, track._live, track._flight);
+      track._paused ? 0 : rate, track._flight);
   }
   private _text(at: 0 | 1 | 2 = 0, intermediate?: boolean): string {
     const state = this._nextTransforms;
@@ -359,6 +361,11 @@ class Surface {
   _attach(track: Track, previous?: Track): void {
     const tracks = this._tracks.slice();
     tracks[previous ? tracks.indexOf(previous) : tracks.length] = track;
+    // Фаза общая для одного вызова, а время конца — только для осей этой
+    // карточки. Пауза до первого кадра не должна разъединить их шкалы.
+    if (tracks.length > 1 && !track._reduced) for (const t of tracks) {
+      if (t._phase === track._phase) t._duration = track._duration = Math.max(track._duration, t._duration);
+    }
     this._tracks = tracks;
     if (previous) this._end(previous, false);
   }
@@ -394,15 +401,13 @@ class Surface {
         track._live = true;
         track._stamp = batchTime;
       }
-      // Не строим точки для целей, отменённых до первого вывода.
-      if (!track._reduced && !track._live) path._segments.forEach(materialize);
       const spring = this._transforms && first._timing._spring;
-      if (track._elapsed >= path._duration || !track._live && !(spring && path._identity)) write = true;
+      if (track._elapsed >= track._duration || !track._live && !(spring && path._identity)) write = true;
       else if (track._live && spring) promote = true;
     }
     if (write) {
       this._render();
-      for (const track of this._tracks) if (track._elapsed >= track._program._duration) this._end(track, true);
+      for (const track of this._tracks) if (track._elapsed >= track._duration) this._end(track, true);
     }
     // Ввод бывает и до, и после отрисовки. Строим поворот лишь для цели,
     // пережившей целый кадр.
@@ -423,34 +428,34 @@ class Surface {
       const delay = seg._at;
       const ready = !this._promoteAfterPaint && nativeProperties.includes(key) && first._rate > 0 &&
         typeof element.animate === 'function' && active.every(t => !t._paused && t._rate === first._rate &&
-          t._elapsed === first._elapsed && t._stamp === first._stamp && t._program._segments[0]!._at === delay);
-      if (!ready) return this._engine._wake(this);
-      let duration = seg._end - delay;
-      let easing = !first._live && nativeEase(first._program);
-      let frames: Keyframe[] | undefined;
-      if (!easing || !active.every(t => !t._live && t._program._duration === first._program._duration &&
-        t._program._segments[0]!._end === seg._end && nativeEase(t._program) === easing)) {
-        if (element.ownerDocument && !delay && seg._timing._spring &&
-          active.every(t => t._owner === first._owner && t._program._identity && t._program._segments[0]!._timing === seg._timing &&
-            (t._program._key === 'x' || t._program._key === 'y'))) {
-          frames = turn(active, this._nextTransforms!);
-          duration = Math.max(duration, active.at(-1)!._program._duration);
-        }
-        if (!frames) return this._engine._wake(this);
-        easing = 'linear';
-      }
+          t._elapsed === first._elapsed && t._stamp === first._stamp && t._duration === first._duration &&
+          t._program._segments.length === 1 && t._program._segments[0]!._at === delay);
+      if (!ready || key === 'opacity' && !(Math.min(seg._from[0]!, seg._to[0]!) >= 0 && Math.max(seg._from[0]!, seg._to[0]!) <= 1))
+        return this._engine._wake(this);
+      let duration = seg._end - delay, easing = seg._timing._cssEase, frames: Keyframe[] | undefined, flight: Flight | undefined;
+      if (seg._timing._spring) {
+        if (!element.ownerDocument && active.some(t => t._live)) return this._engine._wake(this);
+        const plan = turn(active, this._nextTransforms);
+        if (!plan) return this._engine._wake(this);
+        [flight, easing, frames] = plan;
+        duration = flight._duration;
+      } else if (!easing || !active.every(t => !t._live && t._program._segments[0]!._end === seg._end &&
+        nativeEase(t._program) === easing)) return this._engine._wake(this);
       this._lock(true);
       if (!this._engine._host.supports(easing)) {
         this._lock(false);
         return this._engine._wake(this);
       }
       // Удерживаем позу до конца сцены без JS-кадров. seek назад по-прежнему видит весь шаг.
-      const endDelay = frames ? 0 : first._program._duration - seg._end;
+      const endDelay = Math.max(0, first._duration - delay - duration);
       const effect = this._native = element.animate(frames ?? [{ [key]: this._text(1) }, { [key]: this._text(2) }],
         { delay, duration, endDelay, easing, fill: 'both' });
       this._written = this._inline();
       this._watch(effect);
-      for (const track of active) track._owner!._clock = track;
+      for (const track of active) {
+        track._flight = flight;
+        track._owner!._clock = track;
+      }
       // Новый effect ещё не передан потребителю; сначала скорость, затем точная поза.
       if (first._rate !== 1) effect.playbackRate = first._rate;
       if (first._elapsed) effect.currentTime = first._elapsed;
@@ -481,7 +486,7 @@ class Surface {
       if (!natural) this._native = this._token = undefined;
       try {
         for (const [track] of completed) {
-          if (natural) track._elapsed = track._program._duration;
+          if (natural) track._elapsed = track._duration;
           this._sample(track);
         }
         if (natural || this._written === this._inline()) this._render();
@@ -505,7 +510,7 @@ class Surface {
         this._lock(true);
         try {
           const first = selected[0]!;
-          if (time < first._program._duration &&
+          if (time < first._duration &&
               effect.playState === 'running' && effect.finished === this._token && effect.playbackRate === first._rate) {
             for (const track of selected) { track._origin = track._elapsed = time; track._phase = phase; }
             if (effect.pending) effect.playbackRate = first._rate;
@@ -524,8 +529,8 @@ class Surface {
         if (typeof action === 'function') {
           if (action(track, whole && track === selected[0] ? effect : undefined)) retained = true;
         } else if (action === 'pause' || action === 'play') track._paused = action === 'pause';
-        else if (seek) track._elapsed = Math.min(time, track._program._duration);
-        else if (finish) track._elapsed = track._program._duration;
+        else if (seek) track._elapsed = Math.min(time, track._duration);
+        else if (finish) track._elapsed = track._duration;
         if (!retained) return track._rate;
       });
       if (retained) return now;
@@ -704,7 +709,8 @@ export class Runtime {
         const track = draft as Track;
         track._live = live;
         track._group = group; track._value = []; track._velocity = [];
-        track._owner = undefined; track._elapsed = draft._reduced ? path._duration : 0;
+        track._owner = undefined; track._duration = path._duration;
+        track._elapsed = draft._reduced ? path._duration : 0;
         track._rate = 1; track._paused = false; track._stamp = now; track._phase = phase; track._origin = 0;
         group._sample(track);
         run._own(track, draft._reduced); group._attach(track, existing);

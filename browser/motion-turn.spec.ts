@@ -1,5 +1,43 @@
 import { expect, test } from './fixtures/harness';
 
+for (const dx of [0, 1e-7, -80]) test(`a straight release keeps moving at the turning point (dx=${dx})`, async ({ page }) => {
+  const result = await page.evaluate(async dx => {
+    const { animate } = await import('/browser/.artifacts/motion-root.js');
+    const el = document.body.appendChild(document.createElement('div'));
+    const read = () => new DOMMatrixReadOnly(getComputedStyle(el).transform);
+    const lead = animate(el, { x: [0, 240], y: [0, -120] }, { duration: 480, ease: 'linear' });
+    await Promise.resolve();
+    const donor = el.getAnimations()[0]!;
+    await donor.ready; donor.pause(); donor.currentTime = 160;
+    const run = animate(el, { x: 80 + dx, y: -40 - dx / 2 }, { spring: { mass: 1, stiffness: 144, damping: 24 } });
+    try {
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      const effect = el.getAnimations()[0]!;
+      await effect.ready; effect.pause();
+      const samples = [0, 1, 10, 50, 80, 100, 200, 600, run.duration].map(t => {
+        effect.currentTime = t;
+        const { e, f } = read();
+        return { t: t / 1000, e, f };
+      });
+      effect.currentTime = 89;
+      const before = read().e;
+      run.pause(); const drift = read().e - before;
+      run.finish();
+      return { count: (effect.effect as KeyframeEffect).getKeyframes().length, samples, drift,
+        remaining: el.getAnimations().length, results: await Promise.all([lead.finished, run.finished]) };
+    } finally { run.stop(); el.remove(); }
+  }, dx);
+  expect(result.count).toBe(2);
+  for (const { t, e, f } of result.samples) {
+    const decay = Math.exp(-12 * t);
+    expect(e).toBeCloseTo(80 + dx * (1 - (1 + 12 * t) * decay) + 500 * t * decay, 1);
+    expect(f).toBeCloseTo(-e / 2, 2);
+  }
+  expect(result.drift).toBeCloseTo(0, 2);
+  expect(result.remaining).toBe(0);
+  expect(result.results.map(x => x.status)).toEqual(['stopped', 'finished']);
+});
+
 for (const dx of [0, 1e-7, -25]) test(`turn keeps sideways speed on the browser timeline (dx=${dx})`, async ({ page }) => {
   const result = await page.evaluate(async dx => {
     const { animate } = await import('/browser/.artifacts/motion-root.js');
