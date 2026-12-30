@@ -28,8 +28,12 @@ export function format(key: string, value: readonly number[], unit: string): str
   const n = key === 'opacity' ? Math.max(0, Math.min(1, value[0]!)) : value[0]!;
   return `${n}${unit}`;
 }
-export function transform(values: Readonly<Record<string, number>>): string {
-  return `translate(${values.x}px,${values.y}px) rotate(${values.rotate}deg) skew(${values.skewX}deg,${values.skewY}deg) scale(${values.scaleX},${values.scaleY})`;
+export function translation(values: Readonly<Record<string, number>>): boolean {
+  return !values.rotate && !values.skewX && !values.skewY && values.scaleX === 1 && values.scaleY === 1;
+}
+export function transform(values: Readonly<Record<string, number>>, xy = false): string {
+  const move = `translate(${values.x}px,${values.y}px)`;
+  return xy ? move : `${move} rotate(${values.rotate}deg) skew(${values.skewX}deg,${values.skewY}deg) scale(${values.scaleX},${values.scaleY})`;
 }
 
 export interface Segment {
@@ -107,6 +111,7 @@ export interface Flight {
   _tolerance: number;
   _duration: number;
   _points: number[];
+  _offsets?: number[];
   _ease?: string;
 }
 const flights: Flight[] = [];
@@ -158,7 +163,7 @@ export function nativeEase(path: Program): string | undefined {
 }
 
 export function turn(tracks: readonly { _program: Program }[], state?: Record<string, number>):
-    [Flight, string, Keyframe[]?] | undefined {
+    [Flight, string, PropertyIndexedKeyframes?] | undefined {
   let longest = tracks[0]!._program._segments[0]!, delta = 0, speed = 0, straight = true;
   for (const { _program: path } of tracks) {
     const seg = path._segments[0]!;
@@ -176,21 +181,23 @@ export function turn(tracks: readonly { _program: Program }[], state?: Record<st
   const w = Math.sqrt(flight._spring.stiffness / flight._spring.mass);
   if (straight && delta && Math.abs(delta) >= Math.abs(speed) / w) return [flight, curve(flight, speed / delta)];
   if (!state) return;
+  // У всех поз один список функций, даже если угол на одном из узлов нулевой.
+  const xy = !straight && translation(state) && tracks.every(t => t._program._key === 'x' || t._program._key === 'y');
   function pose(p: number, q: number): string {
     for (const { _program: path } of tracks) {
       const seg = path._segments[0]!, from = seg._from[0]!;
       state![path._key] = from + (seg._to[0]! - from) * p + (seg._velocity[0] ?? 0) * q;
     }
-    return transform(state!);
+    return transform(state!, xy);
   }
   // При коротком остатке берём за ось сам импульс. linear() может
   // вернуться к нулю — точка отпускания тогда совпадает с целью.
-  if (straight) return [flight, curve(flight, w, delta / (speed / w)),
-    [{ transform: pose(0, 0) }, { transform: pose(0, 1 / w) }]];
-  const frames: Keyframe[] = [], points = flight._points;
-  for (let i = 0; i < points.length; i += 3)
-    frames.push({ offset: points[i]! / flight._duration, transform: pose(points[i + 1]!, points[i + 2]!) });
-  return [flight, 'linear', frames];
+  if (straight) return [flight, curve(flight, w, delta / (speed / w)), { transform: [pose(0, 0), pose(0, 1 / w)] }];
+  // Браузер читает один словарь на траекторию, а не по словарю на точку.
+  const points = flight._points, values = new Array<string>(points.length / 3);
+  const offset = flight._offsets ??= Array.from(values, (_, i) => points[3 * i]! / flight._duration);
+  for (let i = 0; i < values.length; i++) values[i] = pose(points[3 * i + 1]!, points[3 * i + 2]!);
+  return [flight, 'linear', { offset, transform: values }];
 }
 
 export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1, flight?: Flight): string {

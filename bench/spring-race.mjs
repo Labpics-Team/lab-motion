@@ -39,10 +39,10 @@ export async function springScene({ name, scenario, count, mode }) {
     })})`;
     for (let i = 0; i < count; i++) {
       const [x, y] = out[i], [tx, ty] = targets[i];
-      const keys = turning ? Array.from({ length: 193 }, (_, j) => {
+      const keys = { transform: turning ? Array.from({ length: 193 }, (_, j) => {
         const t = duration / 1000 * j / 192;
-        return { transform: j === 192 ? text(tx, ty) : text(at(x * p, x * v, tx, t), at(y * p, y * v, ty, t)) };
-      }) : [{ transform: text(x * p, y * p) }, { transform: text(tx, ty) }];
+        return j === 192 ? text(tx, ty) : text(at(x * p, x * v, tx, t), at(y * p, y * v, ty, t));
+      }) : [text(x * p, y * p), text(tx, ty)] };
       if (active === runs) previous[i]?.cancel();
       const effect = nodes[i].animate(keys, { duration, easing, fill: 'both' });
       effect.startTime = start; active.push(effect);
@@ -57,7 +57,7 @@ export async function springScene({ name, scenario, count, mode }) {
   if (observe) {
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (frames, timing) {
-      effects++; keys += frames.length;
+      effects++; keys += Array.isArray(frames) ? frames.length : frames.transform.length;
       return animate.call(this, frames, timing);
     };
   }

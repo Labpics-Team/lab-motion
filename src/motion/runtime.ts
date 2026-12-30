@@ -2,7 +2,7 @@ import { tryParseUnit } from '../value/units.js';
 import { attemptAll, rethrow } from './attempt-all.js';
 import { frame, type FrameLoop } from '../frame/index.js';
 import { FINISHED, STOPPED, MAX_CHANNELS, failMotion, number, properties, timing, authoredTiming, isVariable, type PropertyInput, type Timing } from './model.js';
-import { TRANSFORMS, isTransform, format, point, program, sample, transform, zeroVelocity, nativeEase, turn, type Point, type Program, type Segment, type Flight } from './program.js';
+import { TRANSFORMS, isTransform, format, point, program, sample, transform, translation, zeroVelocity, nativeEase, turn, type Point, type Program, type Segment, type Flight } from './program.js';
 import type { MotionOptions, MotionProperties, MotionResult, MotionScalar, MotionTarget, Playback, PlaybackState } from './types.js';
 
 export interface RuntimeHost {
@@ -326,11 +326,8 @@ class Surface {
       for (const track of this._tracks) state[track._program._key] = coordinates(track, at)[0]!;
       // У нативной пары одинаковый список функций даже на нулевом угле.
       // При управлении нужна точность полной формы (см. seek(1 мс)).
-      if (!at && !state.rotate && !state.skewX && !state.skewY && state.scaleX === 1 && state.scaleY === 1) {
-        if (!state.x && !state.y) return 'none';
-        if (intermediate) return `translate(${state.x}px,${state.y}px)`;
-      }
-      return transform(state);
+      const xy = !at && translation(state);
+      return xy && !state.x && !state.y ? 'none' : transform(state, xy && intermediate);
     }
     const track = this._tracks[0]!;
     return format(this._key, coordinates(track, at), track._unit);
@@ -432,7 +429,7 @@ class Surface {
           t._program._segments.length === 1 && t._program._segments[0]!._at === delay);
       if (!ready || key === 'opacity' && !(Math.min(seg._from[0]!, seg._to[0]!) >= 0 && Math.max(seg._from[0]!, seg._to[0]!) <= 1))
         return this._engine._wake(this);
-      let duration = seg._end - delay, easing = seg._timing._cssEase, frames: Keyframe[] | undefined, flight: Flight | undefined;
+      let duration = seg._end - delay, easing = seg._timing._cssEase, frames: PropertyIndexedKeyframes | undefined, flight: Flight | undefined;
       if (seg._timing._spring) {
         if (!element.ownerDocument && active.some(t => t._live)) return this._engine._wake(this);
         const plan = turn(active, this._nextTransforms);

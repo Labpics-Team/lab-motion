@@ -38,6 +38,44 @@ for (const dx of [0, 1e-7, -80]) test(`a straight release keeps moving at the tu
   expect(result.results.map(x => x.status)).toEqual(['stopped', 'finished']);
 });
 
+for (const rotated of [false, true]) test(`turn preserves the displayed matrix at every handoff, rotated=${rotated}`, async ({ page }) => {
+  const result = await page.evaluate(async rotated => {
+    const { animate } = await import('/browser/.artifacts/motion-root.js');
+    const el = document.body.appendChild(document.createElement('div'));
+    if (rotated) el.style.transform = 'rotate(25deg) scale(1.3,.8)';
+    const matrix = () => new DOMMatrixReadOnly(getComputedStyle(el).transform).toFloat64Array();
+    const original = matrix();
+    const lead = animate(el, { x: [0, 150], y: [0, 60] }, { duration: 300, ease: 'linear' });
+    await Promise.resolve();
+    const donor = el.getAnimations()[0]!;
+    await donor.ready; donor.pause(); donor.currentTime = 100;
+    const run = animate(el, { x: 0, y: 100 }, { spring: { response: 320 } });
+    for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+    const [effect] = el.getAnimations();
+    await effect!.ready; effect!.pause();
+    let distortion = 0, drift = 0, error = 0;
+    for (const ms of [0, .2, 17, 91.5, 260, 432, 100]) {
+      effect!.currentTime = ms;
+      const m = matrix(), w = 2 * Math.PI / 320, e = Math.exp(-w * ms);
+      const x = (50 * (1 + w * ms) + ms / 2) * e, y = 100 + (-80 * (1 + w * ms) + ms / 5) * e;
+      error = Math.max(error, Math.abs(m[12]! - x), Math.abs(m[13]! - y));
+      for (const i of [0, 1, 4, 5]) distortion = Math.max(distortion, Math.abs(m[i]! - original[i]!));
+    }
+    const before = matrix(), next = animate(el, { x: 30, y: 40 });
+    await Promise.resolve();
+    const after = matrix();
+    before.forEach((v, i) => { drift = Math.max(drift, Math.abs(v - after[i]!)); });
+    next.finish();
+    return { distortion, error, drift, effects: el.getAnimations().length,
+      statuses: (await Promise.all([lead.finished, run.finished, next.finished])).map(r => r.status) };
+  }, rotated);
+  expect(result.error).toBeLessThan(.05);
+  expect(result.drift).toBeLessThan(.005);
+  expect(result.distortion).toBeLessThan(.00001);
+  expect(result.effects).toBe(0);
+  expect(result.statuses).toEqual(['stopped', 'stopped', 'finished']);
+});
+
 for (const dx of [0, 1e-7, -25]) test(`turn keeps sideways speed on the browser timeline (dx=${dx})`, async ({ page }) => {
   const result = await page.evaluate(async dx => {
     const { animate } = await import('/browser/.artifacts/motion-root.js');
