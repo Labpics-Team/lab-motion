@@ -1,5 +1,5 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { sep } from 'node:path';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, sep } from 'node:path';
 import { defineConfig } from 'vitepress';
 
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -13,6 +13,19 @@ export default defineConfig({
   description: 'Пружинные анимации для JavaScript и TypeScript без зависимостей.',
   base: process.env.DOCS_BASE ?? '/',
   lastUpdated: false,
+  buildEnd({ srcDir, outDir }) {
+    // Keep relative Markdown links usable under any deployment base.
+    const index = [`# ${pkg.name} ${pkg.version}`, '', `> ${pkg.description}`, '', '## Документация', ''];
+    for (const page of publishedPages) {
+      const source = readFileSync(join(srcDir, page), 'utf8');
+      const title = source.match(/^# (.+)$/m)?.[1] ?? page;
+      index.push(`- [${title}](${page})`);
+      const dest = join(outDir, page);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, source);
+    }
+    writeFileSync(join(outDir, 'llms.txt'), index.join('\n') + '\n');
+  },
   srcExclude: readdirSync(new URL('../', import.meta.url), { recursive: true })
     .map((path) => path.split(sep).join('/'))
     .filter((path) => path.endsWith('.md') && !publishedPages.has(path)),

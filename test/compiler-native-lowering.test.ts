@@ -112,7 +112,34 @@ describe('compileNativeOpacityArtifact — доверенный артефакт
 
 // ─── C2: позитивное понижение ────────────────────────────────────────────────
 
-describe('позитивный паттерн — единственный, который понижается', () => {
+describe('статические native-вызовы', () => {
+  it.each([
+    undefined, {}, { duration: 0 }, { duration: 240, ease: 'ease-out' },
+    { spring: { stiffness: 220, damping: 19, mass: 1 } },
+  ])('исполняет готовый кадр как native с опциями %j', async options => {
+    const frame = { translate: '120px 0', scale: 1.04, rotate: -8, opacity: '1', filter: 'blur(0px)', '--x': '"</script>\u2028' };
+    const args = JSON.stringify(frame) + (options ? `, ${JSON.stringify(options)}` : '');
+    const output = await applyPlugin(`import { animate } from '@labpics/motion/native';\nexport const play = get => animate(get(), ${args});`);
+    expect(output).toContain('__labMotionNativeCompiled(get(), {f:');
+    expect(output).not.toContain('</script>');
+    const module = output!.split('\n').filter(line => !line.startsWith('import ')).join('\n');
+    const fixture = module.replace('export const play =', 'export default __labMotionNativeCompiled =>');
+    const { default: bind } = await import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(fixture)}`);
+    const play = bind(animateCompiled);
+    const expected: JournalEntry[] = [], actual: JournalEntry[] = [];
+    nativeAnimate([fakeElement(expected), fakeElement(expected)], frame, options);
+    let reads = 0;
+    const controls = play(() => { reads++; return [fakeElement(actual), fakeElement(actual)]; });
+    expect(reads).toBe(1);
+    expect(actual).toEqual(expected);
+    expect(actual[0]!.frame).toBe(actual[1]!.frame);
+    expect(controls).toHaveLength(2);
+    expect(() => play(() => { throw Error('target'); })).toThrow('target');
+  });
+
+  it.each(['{ duration: -1 }', '{ spring: { mass: 0 } }', '{ duration: 1e999 }'])('ошибка статических параметров: %s', async options => {
+    await expect(applyPlugin(`import { animate } from '@labpics/motion/native'; animate(el, { rotate: 2 }, ${options})`)).rejects.toThrow();
+  });
   it('вызов заменяется executor-вызовом; target остаётся байт-в-байт', async () => {
     const output = await applyPlugin(POSITIVE);
     expect(output).toBeDefined();
@@ -173,22 +200,32 @@ const __labMotionNativeCompiled = 1; animate(el, { opacity: 1 });`],
   // в том же модуле ОБЯЗАН понизиться — пин того, что сработал именно guard
   // вызова, а не «ничего не совпало» (false-green класса нулевого матчинга).
   const PER_CALL_CASES: readonly [name: string, call: string][] = [
-    ['третий аргумент', `animate(el, { opacity: 1 }, {});`],
+    ['лишний аргумент', `animate(el, { opacity: 1 }, {}, {});`],
+    ['динамическая опция', `animate(el, { opacity: 1 }, { duration: ms });`],
+    ['неизвестная опция', `animate(el, { opacity: 1 }, { mystery: 10 });`],
+    ['delay', `animate(el, { rotate: -8 }, { delay: 30 });`],
+    ['stagger', `animate(el, { rotate: -8 }, { stagger: 20 });`],
+    ['reducedMotion', `animate(el, { rotate: -8 }, { reducedMotion: false });`],
+    ['смешанные spring и tween', `animate(el, { opacity: 1 }, { duration: 1, spring: {} });`],
+    ['повтор ключа', `animate(el, { opacity: 1, 'opacity': 2 });`],
+    ['прототип', `animate(el, { opacity: 1, __proto__: {} });`],
+    ['спред в пружине', `animate(el, { opacity: 1 }, { spring: { ...preset } });`],
+    ['нестатический второй канал', `animate(el, { opacity: 1, scale: getScale() });`],
     ['один аргумент', `animate(el);`],
     ['spread-аргумент', `animate(...args);`],
     ['spread в props', `animate(el, { ...rest });`],
     ['computed key', `animate(el, { ['opacity']: 1 });`],
-    ['строковый key', `animate(el, { 'opacity': 1 });`],
+    ['вычисляемый key', `animate(el, { [key]: 1 });`],
     ['getter', `animate(el, { get opacity() { return 1; } });`],
-    ['unary minus', `animate(el, { opacity: -0.5 });`],
+    ['unary expression', `animate(el, { rotate: -angle });`],
     ['unary plus', `animate(el, { opacity: +1 });`],
     ['переменная значением', `animate(el, { opacity: level });`],
     ['Infinity идентификатором', `animate(el, { opacity: Infinity });`],
-    ['вторая property', `animate(el, { opacity: 1, scale: 2 });`],
+    ['динамическая вторая property', `animate(el, { opacity: 1, scale: scale });`],
     ['shorthand property', `animate(el, { opacity });`],
     ['optional call', `animate?.(el, { opacity: 1 });`],
     ['метод вместо значения', `animate(el, { opacity() { return 1; } });`],
-    ['строковое значение', `animate(el, { opacity: '1' });`],
+    ['строковый scale', `animate(el, { scale: '1' }, { duration: 10 });`],
     ['скобки вокруг callee', `(animate)(el, { opacity: 1 });`],
     ['sequence в скобках как target', `animate((x, y), { opacity: 1 });`],
     ['комментарий в тривиа-зоне', `animate(/* hostile */ el, { opacity: 1 });`],

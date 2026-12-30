@@ -23,3 +23,5 @@ docs/.vitepress/dist
 docs/.vitepress/cache
 
 /bench/evidence/
+/test/windows/bin/
+/test/windows/obj/

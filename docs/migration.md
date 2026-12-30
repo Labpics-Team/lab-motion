@@ -26,6 +26,45 @@ animate('.card', { x: 100 }, { duration: 300 })
 Если нужен возврат к началу, пока переход активен, вызовите `a.seek(0)`
 перед `a.stop()`.
 
+## С GSAP
+
+В `gsap.to` свойства и настройки лежат в одном объекте. В `animate` вынесите
+время и кривую в третий аргумент. Умножьте секунды на 1000, в том числе для
+`delay` и `stagger`. Если пропустить `duration`, вместо движения по таймеру
+получится пружина.
+
+```js
+// GSAP
+gsap.to('.card', {
+  x: 120, duration: 0.3, delay: 0.1, stagger: 0.05, ease: 'none',
+})
+```
+
+```js
+// Lab Motion
+import { animate } from '@labpics/motion'
+
+const cards = animate('.card', { x: 120 }, {
+  duration: 300, delay: 100, stagger: 50, ease: 'linear',
+})
+```
+
+Первая карточка начнёт движение через 100 мс, вторая — через 150 мс.
+`ease: 'linear'` соответствует `none`, а не стандартной кривой GSAP.
+
+| GSAP | Lab Motion |
+| --- | --- |
+| `gsap.fromTo(el, { y: 20 }, { y: 0, duration: 0.2, ease: 'none' })` | `animate(el, { y: [20, 0] }, { duration: 200, ease: 'linear' })` |
+| `rotation: 90` | `rotate: 90` |
+| `tween.pause(0.15)` | `cards.pause(); cards.seek(150)` |
+| `tween.kill()` | `cards.stop()` оставит карточки на месте |
+| `onComplete` | После `await cards.finished` проверьте, что `status` равен `'finished'` |
+
+Для цепочки `gsap.timeline().to(…).to(…, '<')` передайте шаги в
+[`sequence`](api.md#sequence-steps-options) и укажите `at: '<'` у второго шага.
+Для появления в окне и привязки к прокрутке вместо `ScrollTrigger` выберите
+[рецепт по задаче](recipes.md#появление-в-окне).
+
 ## С Anime.js
 
 | Anime.js | Lab Motion |

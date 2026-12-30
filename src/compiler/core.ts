@@ -1,11 +1,10 @@
 /**
  * compiler/core.ts — parse-независимое ядро build-time lowering (#208).
  *
- * Скоуп ровно один: статический вызов `animate(target, { opacity: N })` из
- * direct named import '@labpics/motion/native' без опций. Всё остальное —
- * консервативный отказ: source остаётся семантически исходным.
+ * Статические native-вызовы: один WAAPI-кадр, готовые duration/easing.
+ * Динамические данные остаются в исходном вызове.
  *
- * Пайплайн артефакта: native SSOT (springLinear) → кандидат MotionProgram V1 →
+ * Оракул стандартной opacity: native SSOT (springLinear) → кандидат MotionProgram V1 →
  * parseMotionProgramV1 (единственный оракул доверия) → проекция обратно в
  * `{ frame, durationMs, cssLinear }` с обязательным bit-exact сверением
  * с исходным native-артефактом. Любое расхождение после доказанного match —
@@ -259,21 +258,22 @@ export function planNativeOpacityLowering(
     if (callee.type !== 'Identifier' || callee.name !== 'animate') return;
     if (node.optional === true) { runtimeCalls++; return; }
     const args = node.arguments as AstNode[];
-    if (args.length !== 2) { runtimeCalls++; return; }
-    const [targetArg, propsArg] = args as [AstNode, AstNode];
+    if (args.length !== 2 && args.length !== 3) { runtimeCalls++; return; }
+    const [targetArg, propsArg, optionsArg] = args as [AstNode, AstNode, AstNode?];
     if (targetArg.type === 'SpreadElement') { runtimeCalls++; return; }
-    const opacity = staticOpacityLiteral(propsArg);
-    if (opacity === undefined) { runtimeCalls++; return; }
     // Побайтная верификация тривиа-зон: ровно `(`, `,`, `)` с пробелами.
     // Скобки вокруг callee/target, комментарии и прочая экзотика — отказ.
     if (
       !/^\s*\(\s*$/.test(code.slice(callee.end, targetArg.start)) ||
       !/^\s*,\s*$/.test(code.slice(targetArg.end, propsArg.start)) ||
-      !/^\s*,?\s*\)$/.test(code.slice(propsArg.end, node.end))
+      (optionsArg && !/^\s*,\s*$/.test(code.slice(propsArg.end, optionsArg.start))) ||
+      !/^\s*,?\s*\)$/.test(code.slice((optionsArg ?? propsArg).end, node.end))
     ) { runtimeCalls++; return; }
+    const literal = staticNativeLiteral(propsArg, optionsArg, artifactLiteral);
+    if (literal === undefined) { runtimeCalls++; return; }
     edits.push(
       { start: callee.start, end: targetArg.start, replacement: `${IMPORT_LOCAL}(` },
-      { start: targetArg.end, end: node.end, replacement: `, ${artifactLiteral(opacity)})` },
+      { start: targetArg.end, end: node.end, replacement: `, ${literal})` },
     );
   });
 
@@ -292,26 +292,35 @@ export function planNativeOpacityLowering(
   };
 }
 
-/** Ровно `{ opacity: <конечный числовой литерал> }`; иначе undefined (отказ). */
-function staticOpacityLiteral(props: AstNode): number | undefined {
-  if (props.type !== 'ObjectExpression') return undefined;
-  const properties = props.properties as AstNode[];
-  if (properties.length !== 1) return undefined;
-  const property = properties[0]!;
-  if (
-    property.type !== 'Property' ||
-    property.kind !== 'init' ||
-    property.method === true ||
-    property.computed === true ||
-    property.shorthand === true
-  ) return undefined;
-  const key = property.key as AstNode;
-  if (key.type !== 'Identifier' || key.name !== 'opacity') return undefined;
-  const value = property.value as AstNode;
-  if (value.type !== 'Literal' || typeof value.value !== 'number' || !Number.isFinite(value.value)) {
-    return undefined;
+/** Только данные. Ни один байт CSS или имени канала не вставляется как исходный JS. */
+function staticNativeLiteral(props: AstNode, options: AstNode | undefined, opacityLiteral: (n: number) => string): string | undefined {
+  const frame = staticValue(props);
+  const timing = options ? staticValue(options) : {};
+  if (!isPlainRecord(frame) || !isPlainRecord(timing)) return undefined;
+  const keys = Object.keys(frame);
+  if (!keys.length || keys.some(key => typeof frame[key] !== 'string' && typeof frame[key] !== 'number')) return undefined;
+  if (Object.keys(timing).some(key => key !== 'spring' && key !== 'duration' && key !== 'ease')) return undefined;
+  const { spring, duration, ease = 'ease' } = timing;
+  if (spring !== undefined && (!isPlainRecord(spring) || Object.keys(spring).some(key =>
+    !['mass', 'stiffness', 'damping'].includes(key) || typeof spring[key] !== 'number'))) return undefined;
+  if (keys.some(key => typeof frame[key] === 'number' && !Number.isFinite(frame[key]))) {
+    throw new Error('lab-motion compiler: non-finite native frame');
   }
-  return value.value;
+  if (typeof frame.rotate === 'number') frame.rotate = `${frame.rotate}deg`;
+  else if (frame.rotate !== undefined) return undefined;
+  if ((frame.scale !== undefined && typeof frame.scale !== 'number') ||
+    (frame.translate !== undefined && typeof frame.translate !== 'string')) return undefined;
+  if (!options && keys.length === 1 && typeof frame.opacity === 'number' && !Object.is(frame.opacity, -0)) {
+    return opacityLiteral(frame.opacity);
+  }
+  if (duration !== undefined && typeof duration !== 'number') return undefined;
+  if (typeof ease !== 'string' || (duration === undefined ? timing.ease !== undefined : spring !== undefined)) return undefined;
+  const [d, e] = duration === undefined ? springLinear(spring) : [duration, ease] as const;
+  if (!Number.isFinite(d) || d < 0) throw new Error('lab-motion compiler: invalid native duration');
+  // JSON.stringify теряет знак -0; JS-литерал сохраняет его и в WebIDL-журнале.
+  const fields = keys.map(key => `${JSON.stringify(key)}:${Object.is(frame[key], -0) ? '-0' : JSON.stringify(frame[key])}`);
+  return `{f:{${fields.join(',')}},d:${Object.is(d, -0) ? '-0' : d},e:${JSON.stringify(e)}}`
+    .replaceAll('<', '\\u003c').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
 }
 
 /** Компактный литерал артефакта для инъекции в код (детерминированный). */
@@ -559,7 +568,7 @@ function staticValue(node: AstNode): unknown {
     return out;
   }
   if (node.type === 'ObjectExpression') {
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> = Object.create(null);
     for (const property of node.properties as AstNode[]) {
       if (
         property.type !== 'Property' || property.kind !== 'init'
@@ -570,7 +579,7 @@ function staticValue(node: AstNode): unknown {
         ? String(key.name)
         : key.type === 'Literal' && typeof key.value === 'string' ? key.value
           : undefined;
-      if (name === undefined) return undefined;
+      if (name === undefined || name === '__proto__' || Object.hasOwn(out, name)) return undefined;
       const value = staticValue(property.value as AstNode);
       if (value === undefined) return undefined;
       out[name] = value;

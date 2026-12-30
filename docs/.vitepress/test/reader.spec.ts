@@ -34,6 +34,46 @@ test('start, read and navigate without runtime failures', async ({ page, baseURL
   expect(failures).toEqual([]);
 });
 
+test('spring settings drive the switch and export usable code', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText(text: string) { document.documentElement.dataset.copied = text; } },
+  }));
+  await page.goto('');
+  const demo = page.locator('.spring-demo');
+  const year = demo.getByRole('button', { name: 'Год' });
+  await year.click();
+  const bar = demo.locator('[aria-hidden]');
+  await expect.poll(async () => Math.abs((await bar.boundingBox())!.x - (await year.boundingBox())!.x)).toBeLessThan(2);
+  await demo.getByRole('slider', { name: /response/ }).press('ArrowRight');
+  await demo.getByRole('slider', { name: /bounce/ }).press('ArrowRight');
+  const copy = demo.getByRole('button', { name: 'Копировать' });
+  await copy.click();
+  await expect(page.locator('html')).toHaveAttribute('data-copied', /response: 430, bounce: 0.25/);
+  await demo.getByRole('button', { name: 'CSS' }).click();
+  await copy.click();
+  const css = await page.locator('html').getAttribute('data-copied');
+  expect(css).toMatch(/^transition: transform [\d.]+ms linear\(.+\);$/);
+  expect(await page.evaluate((text) => {
+    const style = document.createElement('div').style;
+    style.cssText = text!;
+    return style.transitionProperty;
+  }, css)).toBe('transform');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  await page.getByRole('link', { name: 'Перенести анимацию с GSAP' }).click();
+  await expect(page.getByRole('heading', { name: 'С GSAP' })).toBeInViewport();
+});
+
+test('documentation index links to the packaged API and recipes', async ({ request, baseURL }) => {
+  const index = await request.get('llms.txt');
+  const text = await index.text();
+  expect(text).toContain(`${pkg.name} ${pkg.version}`);
+  for (const page of ['api.md', 'recipes.md']) {
+    expect(text).toContain(`](${page})`);
+    const response = await request.get(new URL(page, baseURL).href);
+    expect(await response.text()).toBe(readFileSync(new URL(`../../${page}`, import.meta.url), 'utf8'));
+  }
+});
+
 test('search finds an API and returns to the reader', async ({ page }) => {
   await page.goto('getting-started.html');
   await page.getByRole('button', { name: 'Поиск по документации', exact: true }).click();

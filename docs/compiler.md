@@ -13,14 +13,32 @@ export default { plugins: [motionCompiler()] }
 
 ## Что можно вычислить заранее
 
-В этом примере непрозрачность задана числом прямо в вызове. Других свойств
-и параметров нет, поэтому плагин может подготовить кривую заранее.
+Для `@labpics/motion/native` задайте свойства и параметры прямо в вызове.
+Плагин подготовит кадр и кривую, а браузер при запуске проверит, выбрал ли
+пользователь уменьшенное движение.
 
 <!-- compiler-native-recipe -->
 ```typescript
 import { animate } from '@labpics/motion/native';
 export function play(el) { return animate(el, { opacity: 0.5 }); }
 ```
+
+Несколько свойств попадут в один кадр. Например, чтобы сдвинуть и повернуть карточку:
+
+```ts
+import { animate } from '@labpics/motion/native'
+
+export function enter(card: Element) {
+  return animate(card, {
+    translate: '120px 0', scale: 1.04, rotate: -8, opacity: 1,
+  }, { spring: { mass: 1, stiffness: 220, damping: 19 } })
+}
+```
+
+Вместо пружины можно указать `{ duration: 220, ease: 'ease-out' }`.
+`delay`, `stagger`, явный `reducedMotion`, переменные и spread оставляют вызов
+в приложении без изменений. Большая кривая или много разных пружин могут
+весить больше самого расчёта — сравните итоговую сборку с плагином и без него.
 
 Для [расширения панели](future-layout.md) задайте обе ширины числами.
 Если нужна только анимация, вызовите `animate` отдельной строкой.
