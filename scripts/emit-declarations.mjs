@@ -14,6 +14,7 @@
 import { readdirSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import ts from 'typescript';
+import { emitApiManifest } from './api-manifest.mjs';
 
 const SRC = 'src';
 const OUT = 'dist';
@@ -75,3 +76,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log(`emit-declarations: OK — ${emitted} файлов × (d.ts + d.cts)`);
+await emitApiManifest();

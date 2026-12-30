@@ -95,6 +95,9 @@ vi.mock('react', () => {
       }
       return _refs[i].current;
     },
+    createContext: (value: unknown) => value,
+    useContext: (value: unknown) => value,
+    useSyncExternalStore: (_subscribe: unknown, read: () => boolean) => read(),
     useEffect: enqueueEffect,
     useInsertionEffect: enqueueEffect,
     useCallback: (fn: unknown) => fn,

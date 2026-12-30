@@ -1,5 +1,7 @@
 # API
 
+[Все пути импорта и их вес](#imports) · [Ошибки](errors.md) · [Примеры](recipes.md)
+
 ## `animate(target, properties, options?)`
 
 ```typescript
@@ -126,10 +128,12 @@ const { status } = await list.finished
 ```js
 import { snap } from '@labpics/motion'
 
-const sheet = snap(handle, [
-  [panel, { y: [320, 0] }],
-  [title, { opacity: [0, 1] }],
-])
+export function mountSheet(handle, panel, title) {
+  return snap(handle, [
+    [panel, { y: [320, 0] }],
+    [title, { opacity: [0, 1] }],
+  ])
+}
 ```
 
 Каждая пара задаёт значение в позициях `0` и `1`. Доступны `x` и `y` в пикселях,
@@ -150,6 +154,7 @@ const sheet = snap(handle, [
 | `distance` | По умолчанию `snap` измеряет путь точки захвата. Для неподвижной ручки задайте путь пальца в пикселях, например `-240` для движения вверх |
 | `onChange(stop)` | Обновить состояние при выборе новой цели, например `aria-expanded` |
 
+Сохраните результат: `const sheet = mountSheet(handle, panel, title)`.
 `sheet.to(0)` и `sheet.to(1)` меняют цель из кода.
 `sheet.dispose()` снимает обработчики и возвращает исходные стили.
 
@@ -162,12 +167,15 @@ const sheet = snap(handle, [
 import { bindPointer } from '@labpics/motion'
 import { createDrag } from '@labpics/motion/gestures'
 
-const input = bindPointer(card, createDrag({
-  axis: 'x',
-  onStep(x) { card.style.translate = x + 'px' },
-}))
+export function mountDrag(card) {
+  return bindPointer(card, createDrag({
+    axis: 'x',
+    onStep(x) { card.style.translate = x + 'px' },
+  }))
+}
 ```
 
+Подключите жест: `const input = mountDrag(card)`.
 Отпустите карточку за краем окна и вернитесь к ней. Её можно сразу
 перетащить снова. `input.cancel()` прерывает текущий жест. При удалении
 карточки `input.dispose()` останавливает и инерцию.
@@ -316,3 +324,16 @@ total.animate(120);
 укажите `'x'`, `'y'` или `'both'` явно. Для горизонтальных списков с письмом
 справа налево задайте `direction: 'rtl'`. В сетке стрелки выбирают ближайшую
 карточку в нужной стороне.
+
+## Пути импорта и вес {#imports}
+
+Для обычных переходов начните с `@labpics/motion`. Из него `MotionValue`
+импортируют как тип результата `value()`. В `@labpics/motion/driver` это
+класс, который создают через `new`.
+
+В установленном пакете откройте `node_modules/@labpics/motion/dist/api-manifest.json`.
+В `entries` ключ `.` означает корень, остальные пути заменяют точку на имя пакета.
+`runtime` — имена для JavaScript, `typeOnly` — только для `import type`.
+`esmGzipBytes` — размер входа со статическими импортами, каждый файл сжат
+отдельно (gzip-9). Это не вес отдельной функции после сборки вашего приложения.
+В `tokens` — значения пресетов и CSS-кривые без функций.

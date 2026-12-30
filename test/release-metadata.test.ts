@@ -62,6 +62,7 @@ function metadata() {
       'docs/motion-conformance.md',
       'docs/presence.md',
       'docs/projection.md',
+      'docs/react.md',
       'docs/recipes.md',
       'docs/smart.md',
       'docs/tokens.md',

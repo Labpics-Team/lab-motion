@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import { animate, type Playback } from '../../../src/motion/index';
-import { springCSS } from '../../../src/compositor/css';
+import { animate, type Playback } from '@labpics/motion';
+import { springCSS } from '@labpics/motion/compositor';
 
 const response = ref(420);
 const bounce = ref(0.2);

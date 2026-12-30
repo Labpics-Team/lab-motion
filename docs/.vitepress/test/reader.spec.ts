@@ -67,11 +67,35 @@ test('documentation index links to the packaged API and recipes', async ({ reque
   const index = await request.get('llms.txt');
   const text = await index.text();
   expect(text).toContain(`${pkg.name} ${pkg.version}`);
+  expect(text).toContain('](api-manifest.json)');
   for (const page of ['api.md', 'recipes.md']) {
     expect(text).toContain(`](${page})`);
     const response = await request.get(new URL(page, baseURL).href);
     expect(await response.text()).toBe(readFileSync(new URL(`../../${page}`, import.meta.url), 'utf8'));
   }
+});
+
+test('find a public import and download the matching package index', async ({ page, request }) => {
+  await page.goto('api.html');
+  const main = page.getByRole('main');
+  const download = main.getByRole('link', { name: `Скачать JSON для ${pkg.version}` });
+  const response = await request.get(new URL((await download.getAttribute('href'))!, page.url()).href);
+  expect(await response.text()).toBe(readFileSync(new URL('../../../dist/api-manifest.json', import.meta.url), 'utf8'));
+  const api = await response.json();
+  expect(Object.keys(api.entries).sort()).toEqual(Object.keys(pkg.exports).sort());
+  expect(api.entries['.'].typeOnly).toContain('MotionValue');
+  expect(api.entries['./driver'].runtime).toContain('MotionValue');
+  const headings = main.locator('h3 > code');
+  const names = await headings.allTextContents();
+  expect(names.filter(name => name.startsWith(pkg.name)).sort()).toEqual(
+    Object.keys(pkg.exports).map(key => pkg.name + key.slice(1)).sort(),
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  await page.getByRole('button', { name: 'Поиск по документации', exact: true }).click();
+  const search = page.locator('.VPLocalSearchBox');
+  await search.locator('input').fill('createSpringLinearCache');
+  await search.locator('a[href]').first().click();
+  await expect(headings.filter({ hasText: /^@labpics\/motion\/compositor$/ })).toBeInViewport();
 });
 
 test('search finds an API and returns to the reader', async ({ page }) => {

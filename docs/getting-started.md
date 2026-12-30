@@ -22,14 +22,15 @@ pnpm add @labpics/motion
 import { animate } from '@labpics/motion'
 
 const row = document.querySelector('.period')
-const indicator = row.querySelector('span')
+const indicator = row?.querySelector('span')
+if (!row || !indicator) throw new Error('Добавьте переключатель .period с индикатором')
 for (const button of row.querySelectorAll('button')) {
   button.onclick = () => animate(indicator, {
     x: button.offsetLeft,
     width: button.offsetWidth,
   })
 }
-row.querySelector('button').click()
+row.querySelector('button')?.click()
 ```
 
 Если во время движения изменится только ширина кнопки, передайте новую

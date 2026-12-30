@@ -36,7 +36,7 @@ export function walk(dir) {
       const entry = lstatSync(filename);
       if (entry.isSymbolicLink()) throw new Error('symlink in source tree: ' + filename);
       if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(name)) visit(filename);
+        if (!SKIP_DIRS.has(name) && !filename.endsWith(join('.vitepress', 'cache'))) visit(filename);
       } else if (entry.isFile()) {
         files.push(relative(dir, filename).replaceAll('\\', '/'));
       } else {

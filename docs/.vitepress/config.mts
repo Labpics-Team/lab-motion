@@ -3,6 +3,20 @@ import { dirname, join, sep } from 'node:path';
 import { defineConfig } from 'vitepress';
 
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+const manifest = readFileSync(new URL('../../dist/api-manifest.json', import.meta.url), 'utf8');
+const api = JSON.parse(manifest);
+if (api.version !== pkg.version || JSON.stringify(Object.keys(api.entries)) !== JSON.stringify(Object.keys(pkg.exports))) {
+  throw new Error('API не соответствует package.json. Выполните pnpm build.');
+}
+
+const imports = [`\n[Скачать JSON для ${pkg.version}](./api-manifest.json)`, ''];
+for (const key of Object.keys(api.entries).sort()) {
+  const { runtime, typeOnly, esmGzipBytes } = api.entries[key];
+  imports.push(`### \`${pkg.name + key.slice(1)}\``, '', `**${esmGzipBytes} Б gzip**`, '',
+    `JavaScript: \`${runtime.join('`, `')}\``, '');
+  if (typeOnly.length) imports.push(`Только типы: \`${typeOnly.join('`, `')}\``, '');
+}
+
 const publishedPages = new Set<string>(pkg.files
   .filter((path: string) => path.startsWith('docs/'))
   .map((path: string) => path.slice('docs/'.length)));
@@ -13,9 +27,32 @@ export default defineConfig({
   description: 'Пружинные анимации для JavaScript и TypeScript без зависимостей.',
   base: process.env.DOCS_BASE ?? '/',
   lastUpdated: false,
+  vite: {
+    plugins: [{
+      name: 'motion-api-manifest',
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (req.url?.split('?')[0] !== `${server.config.base}api-manifest.json`) return next();
+          res.setHeader('Content-Type', 'application/json');
+          res.end(manifest);
+        });
+      },
+    }],
+  },
+  markdown: {
+    config(md) {
+      // The same rendered headings feed the static page and VitePress local search.
+      md.core.ruler.before('block', 'api-imports', state => {
+        if (state.env.relativePath === 'api.md') state.src += '\n' + imports.join('\n');
+      });
+    },
+  },
   buildEnd({ srcDir, outDir }) {
     // Keep relative Markdown links usable under any deployment base.
-    const index = [`# ${pkg.name} ${pkg.version}`, '', `> ${pkg.description}`, '', '## Документация', ''];
+    writeFileSync(join(outDir, 'api-manifest.json'), manifest);
+    const index = [`# ${pkg.name} ${pkg.version}`, '', `> ${pkg.description}`, '',
+      `- [Импорты, типы, вес и токены: ${Object.keys(api.entries).length} входов](api-manifest.json)`,
+      '', '## Документация', ''];
     for (const page of publishedPages) {
       const source = readFileSync(join(srcDir, page), 'utf8');
       const title = source.match(/^# (.+)$/m)?.[1] ?? page;
@@ -49,6 +86,7 @@ export default defineConfig({
       ] },
       { text: 'Движение', items: [
         { text: 'Состояние компонента', link: '/bindings' },
+        { text: 'React без рендера на кадр', link: '/react' },
         { text: 'Слои и сортировка', link: '/behaviors' },
         { text: 'Появление и уход', link: '/presence' },
         { text: 'Расположение элементов', link: '/projection' },

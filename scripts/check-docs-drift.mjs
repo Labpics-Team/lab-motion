@@ -159,6 +159,7 @@ export function auditRepo(root = ROOT) {
 const isCLI = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isCLI) {
+  await import('./check-doc-examples.mjs');
   const { errors, inv } = auditRepo(ROOT);
   console.info(
     `check-docs-drift: факт ФС — субпутей ${inv.subpaths.length}, ` +

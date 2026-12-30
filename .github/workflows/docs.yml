@@ -40,6 +40,9 @@ jobs:
         shell: bash
         run: pnpm install --frozen-lockfile
 
+      - name: Build the package used by the examples
+        run: pnpm build
+
       - name: Build documentation
         shell: bash
         run: pnpm docs:build

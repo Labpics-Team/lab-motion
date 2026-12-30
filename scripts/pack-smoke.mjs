@@ -10,6 +10,7 @@
  * включая zero-dependency Web Component binding, обязаны исполняться в ESM и CJS.
  */
 
+import { deepStrictEqual } from 'node:assert';
 import { execFileSync, execSync } from 'node:child_process';
 import {
   existsSync,
@@ -110,15 +111,22 @@ try {
   }
   log(`Node contract: архив ${installedPackage.engines.node}, раннер ${process.versions.node} ✓`);
 
+  const api = JSON.parse(readFileSync(join(installedRoot, 'dist/api-manifest.json'), 'utf8'));
+  deepStrictEqual([api.format, api.name, api.version], [1, installedPackage.name, installedPackage.version]);
+  deepStrictEqual(Object.keys(api.entries).sort(), Object.keys(installedPackage.exports).sort());
   const runnable = Object.keys(installedPackage.exports).filter((key) => !PEER_BINDING_SUBPATHS.has(key));
 
   // 1. Все независимые entries через ESM import.
   const esmProbe = `
+    import { deepStrictEqual } from 'node:assert';
+    const api = ${JSON.stringify(api)};
     const names = ${JSON.stringify(runnable)};
     for (const sub of names) {
       const spec = sub === '.' ? '${pkg.name}' : '${pkg.name}/' + sub.slice(2);
       const module = await import(spec);
       if (Object.keys(module).length === 0) throw new Error('пустой ESM-модуль: ' + spec);
+      deepStrictEqual(Object.keys(module).sort(), api.entries[sub].runtime, spec);
+      if (sub === './tokens') deepStrictEqual(JSON.parse(JSON.stringify(module)), api.tokens);
     }
     const { spring } = await import('${pkg.name}/driver');
     const result = spring({ mass: 1, stiffness: 200, damping: 20 }, 0.1);

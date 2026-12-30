@@ -534,8 +534,10 @@ export function bindInteractionScale(element: HTMLElement) {
 import { snap } from '@labpics/motion'
 
 const panel = document.querySelector('[data-panel]')
-const handle = panel.querySelector('[data-handle]')
-snap(handle, [[panel, { y: [320, 0] }]])
+const handle = panel?.querySelector('[data-handle]')
+if (panel && handle instanceof HTMLElement) {
+  snap(handle, [[panel, { y: [320, 0] }]])
+}
 ```
 
 Для нескольких остановок можно [выбрать цель по скорости броска](#панель-с-несколькими-остановками).

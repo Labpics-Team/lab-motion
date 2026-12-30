@@ -13,10 +13,18 @@ import * as vue from '../src/vue/index.js';
 describe('bindings-api-surface-pin: react', () => {
   it('ровно запиненный набор runtime-экспортов', () => {
     expect(Object.keys(react).sort()).toEqual([
+      'MotionConfig',
+      'useMotionRef',
       'useMotionStyle',
       'useMotionValue',
+      'usePresence',
+      'useProjection',
       'useReducedMotion',
       'useSpring',
+      'useSpringValue',
+      'useStyle',
+      'useTransform',
+      'useVelocity',
     ]);
   });
 

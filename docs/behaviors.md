@@ -103,17 +103,20 @@
 
 ```ts
 import { createParallax } from '@labpics/motion/behaviors'
+import type { MotionValue } from '@labpics/motion/driver'
 
-const plane = createParallax(scene, [[sky, 0.25], [trees, 1]])
-const reduce = matchMedia('(prefers-reduced-motion: reduce)')
-const off = x.onChange(value => plane.move(reduce.matches ? 0 : value)) // x — MotionValue
-const sync = () => plane.move(reduce.matches ? 0 : x.value)
-reduce.addEventListener('change', sync)
-
-// При размонтировании:
-reduce.removeEventListener('change', sync)
-off()
-plane.dispose()
+export function mountScene(scene: HTMLElement, sky: HTMLElement, trees: HTMLElement, x: MotionValue) {
+  const plane = createParallax(scene, [[sky, 0.25], [trees, 1]])
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+  const sync = () => plane.move(reduce.matches ? 0 : x.value)
+  const off = x.onChange(sync)
+  reduce.addEventListener('change', sync)
+  return () => {
+    reduce.removeEventListener('change', sync)
+    off()
+    plane.dispose()
+  }
+}
 ```
 
 Если источник уже учитывает настройку уменьшения движения, достаточно

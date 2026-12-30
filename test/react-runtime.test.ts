@@ -3,7 +3,7 @@
  * test/react-runtime.test.ts — S35: интеграция react-биндинга в РЕАЛЬНОМ рантайме.
  *
  * Прежде react-биндинг проверялся только через MotionValue + инжектированный
- * клок (unit). Здесь — настоящий React 18 (createRoot + act + jsdom): реальные
+ * клок (unit). Здесь — React из devDependencies (createRoot + act + jsdom): реальные
  * хуки useState/useEffect/useRef, реальный ре-рендер по onChange, реальный
  * teardown по unmount. Закрывает класс «хук-склейка сломана в живом React»
  * (правила хуков, реактивность setState, cleanup-эффект), который моки не видят.
@@ -13,8 +13,13 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, useState, StrictMode, type Dispatch, type SetStateAction } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { useSpring, useMotionValue, useMotionStyle, useReducedMotion } from '../src/react/index.js';
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
+import {
+  MotionConfig, useSpring, useMotionValue, useMotionStyle, useReducedMotion,
+  useSpringValue, useTransform, useVelocity, useStyle, usePresence,
+} from '../src/react/index.js';
+import { value } from '../src/motion/index.js';
 import { MotionValue } from '../src/motion-value.js';
 import { fromBounce } from '../src/spring/index.js';
 
@@ -593,6 +598,124 @@ describe('useMotionStyle — effect binding без render на кадр (#104)',
     act(() => clock.drain());
     // Анимация корректна после StrictMode-ремоунта (живой единственный цикл).
     expect(Number((c.querySelector('#box') as HTMLElement).style.opacity)).toBeCloseTo(100, 1);
+  });
+});
+
+describe('React effect bindings', () => {
+  it('drives multiple outputs with one clock and a single system listener across StrictMode replay', () => {
+    const clock = makeClock();
+    const media = makeFakeMedia();
+    let renders = 0;
+    let spring!: MotionValue;
+    function Panel() {
+      renders++;
+      spring = useSpringValue({ from: 0, target: 1 });
+      const shift = useTransform(spring, v => v * 100);
+      const speed = useVelocity(spring);
+      return createElement('section', { ref: useStyle(shift, 'transform', 'translateX({v}px)') },
+        createElement('i', { ref: useStyle(speed, '--speed') }),
+        createElement('b', { ref: useMotionStyle({ target: 0.5 }) }));
+    }
+    const c = mount(createElement(StrictMode, null,
+      createElement(MotionConfig, { requestFrame: clock.requestFrame, matchMedia: media.matchMedia },
+        createElement(MotionConfig, { spring: { response: 420 } }, createElement(Panel)))));
+    const panel = c.querySelector('section')!;
+    const speed = () => Number(c.querySelector('i')!.style.getPropertyValue('--speed'));
+    expect(media.listenerCount()).toBe(1);
+    const initial = renders;
+    for (let i = 0; i < 6; i++) {
+      expect(clock.pending()).toBe(1);
+      act(() => clock.drain(1));
+      expect(speed()).toBe(spring.velocity);
+      expect(speed()).toBeGreaterThan(0);
+      expect(parseFloat(panel.style.transform.slice('translateX('.length))).toBeCloseTo(spring.value * 100, 3);
+      expect(renders).toBe(initial);
+    }
+    act(() => media.set(true));
+    expect(panel.style.transform).toBe('translateX(100px)');
+    expect(speed()).toBe(0);
+    clock.drain();
+    expect(clock.pending()).toBe(0);
+    act(() => mounted.pop()!.root.unmount());
+    expect(media.listenerCount()).toBe(0);
+    c.remove();
+  });
+
+  it('inherits the clock but overrides a forced policy without subscribing to system changes', () => {
+    const clock = makeClock();
+    const media = makeFakeMedia(true);
+    function Item() {
+      return createElement('i', { ref: useMotionStyle({ from: 0, target: 1 }) });
+    }
+    const c = mount(createElement(MotionConfig, {
+      reducedMotion: 'always', requestFrame: clock.requestFrame, matchMedia: media.matchMedia,
+    }, createElement(Item), createElement(MotionConfig, { reducedMotion: 'never' }, createElement(Item))));
+    const [instant, animated] = c.querySelectorAll('i');
+    expect(media.listenerCount()).toBe(0);
+    expect(instant.style.opacity).toBe('1');
+    expect(animated.style.opacity).toBe('0');
+    expect(clock.pending()).toBe(1);
+    clock.drain();
+    expect(animated.style.opacity).toBe('1');
+  });
+
+  it('hydrates server markup before applying the actual preference', async () => {
+    const media = makeFakeMedia(true);
+    function Label() {
+      const reduced = useReducedMotion();
+      return createElement('span', { ref: useMotionStyle({ from: 0, target: 1 }) }, String(reduced));
+    }
+    const tree = createElement(MotionConfig, { matchMedia: media.matchMedia }, createElement(Label));
+    const container = document.createElement('div');
+    container.innerHTML = renderToString(tree);
+    const original = container.firstElementChild;
+    expect(original?.textContent).toBe('false');
+    expect(media.listenerCount()).toBe(0);
+    const onRecoverableError = vi.fn();
+    await act(async () => { mounted.push({ container, root: hydrateRoot(container, tree, { onRecoverableError }) }); });
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    expect(container.firstElementChild).toBe(original);
+    expect(original?.textContent).toBe('true');
+    expect(container.querySelector('span')!.style.opacity).toBe('1');
+  });
+
+  it('retains the same node on interrupted exit and removes it on completion', async () => {
+    const clock = makeClock();
+    let show!: Dispatch<SetStateAction<boolean>>;
+    function Panel() {
+      const [open, set] = useState(true);
+      show = set;
+      const progress = useSpringValue({ target: Number(open), requestFrame: clock.requestFrame });
+      const ref = useStyle(progress);
+      return usePresence(open, progress) ? createElement('div', { ref }) : null;
+    }
+    const c = mount(createElement(StrictMode, null, createElement(Panel)));
+    const first = c.firstChild;
+    act(() => show(false));
+    clock.drain(4);
+    act(() => show(true));
+    await act(async () => clock.drain());
+    expect(c.firstChild).toBe(first);
+    act(() => show(false));
+    expect(c.firstChild).toBe(first);
+    await act(async () => clock.drain());
+    expect(c.firstChild).toBeNull();
+  });
+
+  it('also observes root values without owning their lifetime', () => {
+    const x = value(0.1);
+    function Box() { return createElement('div', { ref: useStyle(x) }); }
+    const c = mount(createElement(Box));
+    const el = c.querySelector('div')!;
+    expect(el.style.opacity).toBe('0.1');
+    x.set(0.5);
+    expect(el.style.opacity).toBe('0.5');
+    act(() => mounted.pop()!.root.unmount());
+    x.set(1);
+    expect(x.get()).toBe(1);
+    expect(el.style.opacity).toBe('0.5');
+    x.dispose();
+    c.remove();
   });
 });
 
