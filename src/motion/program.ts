@@ -177,16 +177,14 @@ export function sample(program: Program, time: number, value: number[], velocity
     return segment._unit;
   }
   let p = _elapsed ? Math.min(1, _elapsed / duration) : 0, dp = 0;
-  const points = _elapsed && (flight ?? (!direct && materialize(segment)?.[1]));
-  if (points) {
-    sampleSerializedSpringIntoUnchecked(points, duration, _elapsed, 0, springSample);
-    p = springSample.value; dp = springSample.velocity;
-    if (flight) {
-      value[0] = p; velocity[0] = dp * rate;
-      return segment._unit;
-    }
-  } else if (_elapsed && segment._timing._spring) {
+  if (_elapsed && segment._timing._spring) {
+    // Наследуем импульс пружины, а не среднюю скорость на хорде CSS.
+    // Координата при этом остаётся той, которую показал браузер.
     sampleSpringBasisUnchecked(segment._timing._spring, _elapsed / 1000, basis);
+    const points = flight ?? (!direct && materialize(segment)?.[1]);
+    if (points) sampleSerializedSpringIntoUnchecked(points, duration, _elapsed, 0, springSample);
+    p = points ? springSample.value : basis._value;
+    dp = basis._velocity;
   } else if (_elapsed && p < 1) {
     if (segment._timing._cssEase === 'linear') dp = 1000 / duration;
     else {
@@ -200,9 +198,9 @@ export function sample(program: Program, time: number, value: number[], velocity
   for (let i = 0; i < segment._from.length; i++) {
     const a = segment._from[i]!, distance = segment._to[i]! - a, v = segment._velocity[i] ?? 0;
     if (!_elapsed) { value[i] = a; velocity[i] = time < segment._at ? 0 : v; }
-    else if (segment._timing._spring && !points) {
-      value[i] = a + distance * basis._value + v * basis._valueV0;
-      velocity[i] = distance * basis._velocity + v * basis._velocityV0;
+    else if (segment._timing._spring) {
+      value[i] = flight ? p : a + distance * p + v * basis._valueV0;
+      velocity[i] = distance * dp + v * basis._velocityV0;
     } else { value[i] = a + distance * p; velocity[i] = distance * dp; }
     if (rate !== 1) velocity[i] = rate === 0 ? 0 : velocity[i]! * rate;
     number(value[i], 'value'); number(velocity[i], 'velocity');

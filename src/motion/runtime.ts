@@ -565,13 +565,14 @@ export class Runtime {
   private readonly _pending: Array<() => void> = [];
   private readonly _dirty = new Set<Surface>();
   private _batchTime?: number;
-  private _frameTime?: number;
   private _draining = false;
   _operations = 0;
   constructor(readonly _host: RuntimeHost = defaultHost) {}
   private _inputTime(): number | undefined {
-    return this._batchTime ?? (this._host === defaultHost && this._frameTime === globalThis.document?.timeline?.currentTime
-      ? this._frameTime : undefined);
+    // При перехвате текущую позу уже показали в начале кадра, не в конце
+    // обработки события. От той же отметки продолжится и следующий rAF.
+    const time = this._batchTime ?? (this._host === defaultHost ? globalThis.document?.timeline?.currentTime : undefined);
+    if (typeof time === 'number') return time;
   }
   _after(action: () => void): void {
     if (this._pending.push(action) === 1) queueMicrotask(() => this._flush());
@@ -594,8 +595,6 @@ export class Runtime {
     };
     try {
       this._offRender = this._host.frame.render(now => {
-        // rAF and the document timeline share a stamp only on a real browser clock.
-        this._frameTime = now;
         for (const surface of [...this._active]) now = surface._paint(now);
         this._flush();
       }, { onTeardown: teardown });

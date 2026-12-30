@@ -35,6 +35,22 @@ for (const before of [true, false]) it(`only the release needs an XY flight, inp
   expect([h.x(), h.y()]).toEqual([140, 180]);
 });
 
+it('a new spring inherits the instantaneous speed even between the browser stops', async () => {
+  const h = scene();
+  const first = h.go(200, 200);
+  await Promise.resolve();
+  h.effects[0]!.currentTime = 71;
+  const second = h.runtime.animate(h.element, { x: -80, y: 40 }, { spring: { response: 500 } });
+  await Promise.resolve();
+  const from = h.x();
+  const speed = 200 * 144 * .071 * Math.exp(-12 * .071);
+  const w = 4 * Math.PI;
+  h.step(16);
+  expect(h.x()).toBeCloseTo(-80 + ((from + 80) * (1 + w * .016) + speed * .016) * Math.exp(-w * .016), 8);
+  expect(await first.finished).toEqual({ status: 'stopped' });
+  second.finish();
+});
+
 it('does not keep rebuilding a rejected flight during software playback', async () => {
   const h = scene();
   h.go(100, 100);
