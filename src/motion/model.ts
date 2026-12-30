@@ -24,9 +24,9 @@ const EASES: Readonly<Record<string, readonly number[]>> = {
 const curves: Record<string, Curve> = /* @__PURE__ */ Object.create(null);
 
 export function number(value: unknown, name: string, minimum: number = -Infinity): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum)
-    failMotion(`${name}: нужно конечное число${minimum === -Infinity ? '' : ` ≥ ${minimum}`}`);
-  return value;
+  if (!Number.isFinite(value) || (value as number) < minimum)
+    failMotion(`${name}: конечное число${minimum === -Infinity ? '' : ` ≥ ${minimum}`}`);
+  return value as number;
 }
 export function record(value: unknown, name: string, keys?: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) failMotion(`${name}: нужен объект`);
@@ -36,7 +36,7 @@ export function record(value: unknown, name: string, keys?: readonly string[]): 
 export function snapshot<T>(input: readonly T[], name: string, minimum = 0): T[] {
   const length = Array.isArray(input) ? input.length : -1;
   if (!Number.isSafeInteger(length) || length < minimum || length > MAX_CHANNELS)
-    failMotion(`${name}: нужен массив длиной ${minimum}…${MAX_CHANNELS}`);
+    failMotion(`${name}: длина массива ${minimum}…${MAX_CHANNELS}`);
   const result: T[] = new Array(length);
   for (let i = 0; i < length; i++) {
     if (!Object.hasOwn(input, i)) failMotion(`${name}: пропущено значение ${i}`);
@@ -79,8 +79,8 @@ export function timing(input: MotionOptions | undefined): Timing {
   const source = input === undefined ? {} : record(input, 'options',
     ['spring', 'duration', 'ease', 'delay', 'stagger', 'times', 'reducedMotion']);
   const { spring, duration, ease, delay, stagger, times, reducedMotion } = source;
-  if (spring !== undefined && (duration !== undefined || ease !== undefined))
-    failMotion('Задайте spring или duration/ease');
+  const tween = duration !== undefined || ease !== undefined;
+  if (spring !== undefined && tween) failMotion('spring или duration/ease');
   if (reducedMotion !== undefined && reducedMotion !== 'user' && reducedMotion !== 'always')
     failMotion('reducedMotion: user|always');
   let easeFunction: Timing['_ease'], _cssEase: string | undefined;
@@ -91,9 +91,10 @@ export function timing(input: MotionOptions | undefined): Timing {
   } else {
     const values = snapshot(ease as readonly number[], 'ease', 4);
     if (values.length !== 4) failMotion('ease: нужны 4 координаты');
-    values.forEach((v, i) => number(v, `ease[${i}]`));
-    if (values[0]! < 0 || values[0]! > 1 || values[2]! < 0 || values[2]! > 1)
-      failMotion('ease: X вне [0,1]');
+    values.forEach((v, i) => {
+      number(v, `ease[${i}]`);
+      if (!(i % 2) && (v < 0 || v > 1)) failMotion('ease: X вне [0,1]');
+    });
     [easeFunction, _cssEase] = curve(values);
   }
   const stops = times === undefined ? undefined : snapshot(times as readonly number[], 'times', 2);
@@ -103,8 +104,8 @@ export function timing(input: MotionOptions | undefined): Timing {
       failMotion('times: рост в [0,1]');
   }
   return {
-    _spring: duration !== undefined || ease !== undefined ? undefined : physics(spring as MotionSpring | undefined),
-    _duration: duration === undefined ? ease !== undefined ? DEFAULT_DURATION_MS : undefined : number(duration, 'duration', 0),
+    _spring: tween ? undefined : physics(spring as MotionSpring | undefined),
+    _duration: tween ? duration === undefined ? DEFAULT_DURATION_MS : number(duration, 'duration', 0) : undefined,
     _ease: easeFunction, _cssEase, _delay: number(delay ?? 0, 'delay', 0), _stagger: number(stagger ?? 0, 'stagger', 0),
     _times: stops, _reduced: reducedMotion === 'always',
   };
@@ -129,12 +130,12 @@ export interface PropertyInput { readonly _key: string; readonly _values: readon
 export function properties(input: MotionProperties): PropertyInput[] {
   const source = record(input, 'properties');
   const keys = Object.keys(source);
-  if (keys.length > MAX_CHANNELS) failMotion('Лимит свойств');
+  if (keys.length > MAX_CHANNELS) failMotion('Лимит значений');
   const result: PropertyInput[] = [];
   const declared = keys.length > 1 ? new Set<string>() : undefined;
   let count = 0;
   for (const key of keys) {
-    if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype' || key === 'transform')
+    if (!key || /^(?:__proto__|constructor|prototype|transform)$/.test(key))
       failMotion(`Недопустимое свойство ${key}`);
     const value = source[key], authored = Array.isArray(value);
     const values = authored ? snapshot(value, key, 2) : [value];

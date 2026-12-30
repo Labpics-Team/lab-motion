@@ -29,10 +29,8 @@ export function format(key: string, value: readonly number[], unit: string): str
   const n = key === 'opacity' ? Math.max(0, Math.min(1, value[0]!)) : value[0]!;
   return `${n}${unit}`;
 }
-export function transform(values: Readonly<Record<string, number>>, translationOnly = false): string {
-  const translation = `translate(${values.x}px,${values.y}px)`;
-  // Chromium rounds a lone translation in the computed matrix at tiny offsets.
-  return translationOnly ? `${translation} scale(1)` : `${translation} rotate(${values.rotate}deg) skew(${values.skewX}deg,${values.skewY}deg) scale(${values.scaleX},${values.scaleY})`;
+export function transform(values: Readonly<Record<string, number>>): string {
+  return `translate(${values.x}px,${values.y}px) rotate(${values.rotate}deg) skew(${values.skewX}deg,${values.skewY}deg) scale(${values.scaleX},${values.scaleY})`;
 }
 
 export interface Segment {
@@ -86,7 +84,7 @@ export function program(key: string, from: Point, values: readonly MotionScalar[
   const start = authored ? 1 : 0, count = values.length - start;
   const times = authored ? timing._times : undefined;
   if (times && times.length !== values.length) failMotion('times: другая длина');
-  if (timing._spring && count > 1) failMotion('keyframes: задайте duration/ease');
+  if (timing._spring && count > 1) failMotion('keyframes: duration/ease');
   const _segments = new Array<Segment>(count);
   const duration = timing._duration ?? 0;
   let current = from;
@@ -100,7 +98,7 @@ export function program(key: string, from: Point, values: readonly MotionScalar[
   }
   const last = _segments.at(-1)!;
   const _identity = authored ? undefined : [from._unit, ...last._to, timing._spring?.mass, timing._spring?.stiffness, timing._spring?.damping,
-    timing._duration, timing._cssEase ?? timing._ease, timing._delay + offset];
+    timing._duration, timing._cssEase ?? timing._ease, last._at];
   return { _key: key, _segments, _duration: last._end, _identity };
 }
 
@@ -166,7 +164,6 @@ export function turn(tracks: readonly Flight[], state: Record<string, number>): 
 
 export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1, direct = false, flight?: Float64Array): string {
   const _segments = program._segments;
-  // Terminal time selects the final segment through the same endpoint path.
   let end = _segments.length, at = time >= program._duration ? end - 1 : 0;
   while (at + 1 < end) {
     const middle = (at + end) >>> 1;
@@ -179,32 +176,33 @@ export function sample(program: Program, time: number, value: number[], velocity
     for (let i = 0; i < segment._to.length; i++) { value[i] = segment._to[i]!; velocity[i] = 0; }
     return segment._unit;
   }
-  if (flight && _elapsed) {
-    sampleSerializedSpringIntoUnchecked(flight, duration, _elapsed, 0, springSample);
-    value[0] = springSample.value;
-    velocity[0] = springSample.velocity * rate;
-    return segment._unit;
-  }
   let p = _elapsed ? Math.min(1, _elapsed / duration) : 0, dp = 0;
-  const artifact = _elapsed && !direct && materialize(segment);
-  if (artifact) {
-    sampleSerializedSpringIntoUnchecked(artifact[1], duration, _elapsed, 0, springSample);
+  const points = _elapsed && (flight ?? (!direct && materialize(segment)?.[1]));
+  if (points) {
+    sampleSerializedSpringIntoUnchecked(points, duration, _elapsed, 0, springSample);
     p = springSample.value; dp = springSample.velocity;
+    if (flight) {
+      value[0] = p; velocity[0] = dp * rate;
+      return segment._unit;
+    }
   } else if (_elapsed && segment._timing._spring) {
     sampleSpringBasisUnchecked(segment._timing._spring, _elapsed / 1000, basis);
-  } else if (_elapsed > 0 && p < 1) {
-    const low = Math.max(0, p - 0.001), high = Math.min(1, p + 0.001);
-    const ease = segment._timing._ease;
-    dp = (ease(high) - ease(low)) * 1000 / ((high - low) * duration);
-    p = ease(p);
+  } else if (_elapsed && p < 1) {
+    if (segment._timing._cssEase === 'linear') dp = 1000 / duration;
+    else {
+      const low = Math.max(0, p - 0.001), high = Math.min(1, p + 0.001);
+      const ease = segment._timing._ease;
+      dp = (ease(high) - ease(low)) * 1000 / ((high - low) * duration);
+      p = ease(p);
+    }
   }
   number(p, 'easing'); number(dp, 'easing');
   for (let i = 0; i < segment._from.length; i++) {
-    const a = segment._from[i]!, distance = segment._to[i]! - a;
-    if (_elapsed === 0) { value[i] = a; velocity[i] = time < segment._at ? 0 : segment._velocity[i] ?? 0; }
-    else if (segment._timing._spring && !artifact) {
-      value[i] = a + distance * basis._value + (segment._velocity[i] ?? 0) * basis._valueV0;
-      velocity[i] = distance * basis._velocity + (segment._velocity[i] ?? 0) * basis._velocityV0;
+    const a = segment._from[i]!, distance = segment._to[i]! - a, v = segment._velocity[i] ?? 0;
+    if (!_elapsed) { value[i] = a; velocity[i] = time < segment._at ? 0 : v; }
+    else if (segment._timing._spring && !points) {
+      value[i] = a + distance * basis._value + v * basis._valueV0;
+      velocity[i] = distance * basis._velocity + v * basis._velocityV0;
     } else { value[i] = a + distance * p; velocity[i] = distance * dp; }
     if (rate !== 1) velocity[i] = rate === 0 ? 0 : velocity[i]! * rate;
     number(value[i], 'value'); number(velocity[i], 'velocity');

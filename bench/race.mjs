@@ -34,7 +34,7 @@ export async function scene({ name, scenario, count, mode }) {
     for (let i = 0; i < count; i++) {
       const keys = { transform: [`translateX(${from * outbound[i]}px)`, `translateX(${xs[i]}px)`] };
       if (!reverse && !stream) {
-        nodes[i].animate(keys, { duration, fill: 'forwards' });
+        nodes[i].animate(keys, { duration, fill: 'forwards' }).startTime = now;
         continue;
       }
       if (name === 'waapi-reuse' && effects[i]) effects[i].effect.setKeyframes(keys);

@@ -38,7 +38,7 @@ export function targets(input: MotionTarget, root?: ParentNode): Element[] {
   const selected = typeof input === 'string'
     ? (root ?? globalThis.document)?.querySelectorAll(input)
     : input;
-  if (!selected || typeof selected !== 'object') failMotion('Нужен элемент или список');
+  if (!selected || typeof selected !== 'object') failMotion('Нужен элемент с CSS style');
   let nodes: Element[];
   if ('style' in selected) nodes = [selected as Element];
   else {
@@ -46,12 +46,12 @@ export function targets(input: MotionTarget, root?: ParentNode): Element[] {
     if (Symbol.iterator in selected) {
       let count = 0;
       for (const item of selected as Iterable<Element>) {
-        if (count++ === MAX_CHANNELS) failMotion('Лимит элементов');
+        if (count++ === MAX_CHANNELS) failMotion('Неверная длина списка');
         result.add(item);
       }
     } else {
       const list = selected as ArrayLike<Element>, length = list.length;
-      if (!Number.isSafeInteger(length) || length < 0 || length > MAX_CHANNELS) failMotion('Неверный список');
+      if (!Number.isSafeInteger(length) || length < 0 || length > MAX_CHANNELS) failMotion('Неверная длина списка');
       for (let i = 0; i < length; i++) result.add(list[i]!);
     }
     nodes = [...result];
@@ -69,10 +69,10 @@ function initialTransforms(style: CSSStyleDeclaration): Record<string, number> {
   if (!text || text === 'none') return values;
   if (globalThis.DOMMatrixReadOnly) {
     const matrix = new DOMMatrixReadOnly(text);
-    if (!matrix.is2D) failMotion('Нужен 2D transform');
+    if (!matrix.is2D) failMotion('transform: только 2D');
     const { a, b, c, d, e, f } = matrix;
     const sx = Math.hypot(a, b), determinant = a * d - b * c;
-    if (sx > 0 && determinant === 0 && (c !== 0 || d !== 0)) failMotion('transform вырожден');
+    if (sx > 0 && determinant === 0 && (c || d)) failMotion('transform вырожден');
     values.x = e; values.y = f;
     values.scaleX = sx;
     values.scaleY = sx ? determinant / sx : Math.hypot(c, d);
@@ -122,6 +122,10 @@ function coordinates(track: Track, at: 0 | 1 | 2): readonly number[] {
 }
 
 function moving(track: Track): boolean { return !track._paused && track._rate !== 0; }
+function ended(track: Track): boolean {
+  return track._rate < 0 ? track._elapsed <= 0 : track._elapsed >= track._program._duration;
+}
+function done(track: Track): boolean { return moving(track) && ended(track); }
 
 export class Run implements Playback {
   readonly _groups: Set<Surface> = new Set();
@@ -149,25 +153,21 @@ export class Run implements Playback {
     return this._finished;
   }
   get state(): PlaybackState {
-    if (this._status === 'running') {
-      for (const track of this._tracks()) if (!track._paused) return 'running';
-      if (this._groups.size) return 'paused';
-    }
-    return this._status;
+    if (this._status !== 'running' || !this._groups.size) return this._status;
+    for (const track of this._tracks()) if (!track._paused) return 'running';
+    return 'paused';
   }
   _fault(error: unknown): void {
-    if (this._failure) return;
-    this._failure = { _error: error }; this._status = 'failed';
+    this._failure ??= { _error: error }; this._status = 'failed';
   }
   _error(error: unknown): void {
     this._fault(error);
     if (this._cleaning) return;
     this._cleaning = true;
-    try {
-      // Each control owns its failure cleanup. A second failure would
-      // revoke a successor accepted during host cancellation.
-      attemptAll(this._groups, group => group._control('stop', 0, this));
-    } finally { this._cleaning = false; this._complete(); }
+    // Каждая команда сама снимает свои каналы даже при отказе host.
+    attemptAll(this._groups, group => group._control('stop', 0, this));
+    this._cleaning = false;
+    this._complete();
   }
   _complete(): void {
     if (this._groups.size || this._notifications) return;
@@ -200,18 +200,14 @@ export class Run implements Playback {
     if (engine._operations) { engine._after(() => this._apply(action, time)); return; }
     engine._flush();
     if (this._status !== 'running') return;
-    let failures: unknown[];
+    // Одна фаза на всю команду. JS считывает её до снятия нативного источника.
+    let now: number | undefined;
+    const phase = {}, native: Surface[] = [];
+    const apply = (group: Surface): void => { now = group._control(action, time, this, undefined, now, phase); };
     engine._operations++;
-    try {
-      // Один момент на всю команду, даже если предыдущая запись заняла кадр.
-      let now: number | undefined;
-      // JS фиксирует фазу до того, как pause/stop снимет её нативный источник.
-      const phase = {};
-      const apply = (group: Surface): void => { now = group._control(action, time, this, undefined, now, phase); };
-      const native: Surface[] = [];
-      failures = attemptAll(this._groups, group => group._native ? native.push(group) : apply(group));
-      attemptAll(native, apply, failures);
-    } finally { engine._operations--; }
+    const failures = attemptAll(this._groups, group => group._native ? native.push(group) : apply(group));
+    attemptAll(native, apply, failures);
+    engine._operations--;
     try { engine._flush(); } catch (error) { failures.push(error); }
     rethrow(failures, 'Ошибки управления');
   }
@@ -280,8 +276,8 @@ class Surface {
   // Native currentTime уже находится на исходной шкале Program.
   _position(track: Track, now: number, local: CSSNumberish | null | undefined): number {
     if (track._paused || (this._native ? !this._token : !track._rate)) return track._elapsed;
-    if (!this._native && this._engine._host === defaultHost) local = this._engine._phaseTime(track);
-    const time = typeof local === 'number' && Number.isFinite(local) ? local : this._native ? track._elapsed
+    if (!this._native && this._engine._host === defaultHost && track._owner!._groups.size > 1) local = this._engine._phaseTime(track);
+    const time = Number.isFinite(local) ? local as number : this._native ? track._elapsed
       : track._elapsed + Math.max(0, now - track._stamp) * track._rate;
     return Math.min(track._program._duration, Math.max(0, time));
   }
@@ -304,22 +300,17 @@ class Surface {
     track._unit = sample(track._program, track._elapsed, track._value, track._velocity,
       track._paused ? 0 : rate, track._live, track._flight);
   }
-  _ended(track: Track): boolean {
-    return track._rate < 0 ? track._elapsed <= 0 : track._elapsed >= track._program._duration;
-  }
-  private _text(at: 0 | 1 | 2 = 0): string {
+  private _text(at: 0 | 1 | 2 = 0, intermediate?: boolean): string {
     const state = this._nextTransforms;
     if (state) {
-      // У пары нативных кадров должен совпадать состав transform даже на нулевом угле.
-      let translation = true;
-      for (const track of this._tracks) {
-        const key = track._program._key;
-        state[key] = coordinates(track, at)[0]!;
-        translation &&= key === 'x' || key === 'y';
+      for (const track of this._tracks) state[track._program._key] = coordinates(track, at)[0]!;
+      // У нативной пары одинаковый список функций даже на нулевом угле.
+      // При управлении нужна точность полной формы (см. seek(1 мс)).
+      if (!at && !state.rotate && !state.skewX && !state.skewY && state.scaleX === 1 && state.scaleY === 1) {
+        if (!state.x && !state.y) return 'none';
+        if (intermediate) return `translate(${state.x}px,${state.y}px)`;
       }
-      const plain = !state.rotate && !state.skewX && !state.skewY && state.scaleX === 1 && state.scaleY === 1;
-      if (!at && plain && !state.x && !state.y) return 'none';
-      return transform(state, plain && (!at || translation));
+      return transform(state);
     }
     const track = this._tracks[0]!;
     return format(this._key, coordinates(track, at), track._unit);
@@ -331,12 +322,10 @@ class Surface {
     if (effect) this._native = this._token = undefined;
     try {
       const style = (this._element as HTMLElement).style;
-      style.setProperty(this._key, this._text());
+      style.setProperty(this._key, this._text(0, intermediate));
       if (this._nextTransforms) {
-        // Между кадрами у нас есть точная поза. Чтение CSS сериализует её заново;
-        // сравнивать с внешней записью нужно только после остановки или передачи.
         if (!intermediate) this._written = this._inline();
-        // Смена буферов утверждает только реально записанную позу.
+        // Утверждаем только принятую браузером позу.
         const previous = this._transforms;
         this._transforms = this._nextTransforms;
         this._nextTransforms = previous;
@@ -349,9 +338,8 @@ class Surface {
     this._lock(false);
     effect?.cancel();
   }
-  _attach(track: Track): void {
-    const previous = this._track(track._program._key);
-    this._tracks = previous ? this._tracks.map(current => current === previous ? track : current) : this._tracks.concat(track);
+  _attach(track: Track, previous?: Track): void {
+    this._tracks = previous ? this._tracks.map(current => current === previous ? track : current) : [...this._tracks, track];
     if (previous) this._end(previous, false);
   }
   _end(track: Track, natural: boolean, failure?: { _error: unknown }): void {
@@ -359,11 +347,8 @@ class Surface {
     if (!owner) return;
     track._owner = undefined;
     if (this._tracks.includes(track)) this._tracks = this._tracks.filter(current => current !== track);
-    if (this._nextTransforms) {
-      // У неактивного канала обе формы хранят последнее принятое значение.
-      const key = track._program._key;
-      this._nextTransforms[key] = this._transforms![key]!;
-    }
+    // Черновые keyframes и отказавшая запись не меняют начало следующей цели.
+    if (this._nextTransforms) this._nextTransforms[track._program._key] = this._transforms![track._program._key]!;
     if (this._tracks.length === 0) {
       try { this._engine._idle(this); } catch (error) { failure ??= { _error: error }; }
     }
@@ -382,19 +367,24 @@ class Surface {
   }
   _publish(batchTime?: number): void {
     if (!this._tracks.length || this._token) return;
-    if (batchTime !== undefined) for (const track of this._tracks) {
-      const path = track._program;
-      if (!track._elapsed && path._identity && path._duration <= SHORT_MS && !path._segments[0]!._at) {
+    let write = !!this._native, promote = false;
+    for (const track of this._tracks) {
+      const path = track._program, first = path._segments[0]!;
+      if (batchTime !== undefined && !track._elapsed && path._identity && path._duration <= SHORT_MS && !first._at) {
         track._live = true;
         track._stamp = batchTime;
       }
+      const spring = this._transforms && first._timing._spring;
+      if (track._elapsed >= path._duration || !track._live && !(spring && path._identity)) write = true;
+      else if (track._live && spring) promote = true;
     }
-    if (this._native || this._tracks.some(t => t._elapsed >= t._program._duration ||
-        !t._live && !(this._key === 'transform' && t._program._identity && t._program._segments[0]!._timing._spring))) this._render();
-    for (const track of this._tracks) if (track._elapsed >= track._program._duration) this._end(track, true);
-    // За один кадр ввод может прийти как до, так и после отрисовки.
-    // Откладываем дорогой поворот, пока цель не переживёт целый кадр.
-    if (this._element.ownerDocument && this._key === 'transform' && this._tracks.some(t => t._live && t._program._segments[0]!._timing._spring)) {
+    if (write) {
+      this._render();
+      for (const track of this._tracks) if (track._elapsed >= track._program._duration) this._end(track, true);
+    }
+    // Ввод бывает и до, и после отрисовки. Строим поворот лишь для цели,
+    // пережившей целый кадр.
+    if (promote && this._element.ownerDocument) {
       this._promoteAfterPaint = 2;
       this._engine._wake(this);
     } else this._reconcile();
@@ -431,11 +421,10 @@ class Surface {
         this._lock(false);
         this._engine._wake(this); return;
       }
-      this._native = element.animate(frames ?? [{ [key]: this._text(1) }, { [key]: this._text(2) }],
+      const effect = this._native = element.animate(frames ?? [{ [key]: this._text(1) }, { [key]: this._text(2) }],
         { delay, duration, easing, fill: 'both' });
-      const effect = this._native;
       this._written = this._inline();
-      this._watch();
+      this._watch(effect);
       // Новый effect ещё не передан потребителю; сначала скорость, затем точная поза.
       if (first._rate !== 1) effect.playbackRate = first._rate;
       if (first._elapsed) effect.currentTime = first._elapsed;
@@ -456,8 +445,8 @@ class Surface {
       this._engine._idle(this);
     } catch (error) { this._lock(false); this._fail(error); throw error; }
   }
-  _watch(): void {
-    const effect = this._native!, token = this._token = effect.finished;
+  _watch(effect: Animation): void {
+    const token = this._token = effect.finished;
     if (typeof token?.then !== 'function') failMotion('Нет Animation.finished');
     const settle = (natural: boolean, error?: unknown): void => {
       if (this._token !== token || this._native !== effect) return;
@@ -519,7 +508,7 @@ class Surface {
       for (const track of selected) {
         if (!owns(track)) continue;
         if (action === 'stop') this._end(track, false);
-        else if (finish || (seek || typeof action === 'function' && !track._paused) && this._ended(track))
+        else if (finish || (seek || typeof action === 'function' && !track._paused) && ended(track))
           this._end(track, true);
       }
     } catch (error) { this._fail(error); throw error; }
@@ -530,11 +519,15 @@ class Surface {
   _paint(now?: number): number | undefined {
     if (this._native || this._tracks.length === 0) return now;
     try {
-      // The JS pose used for a takeover is the pose actually written below.
+      // Обычный кадр обновляет каждый канал один раз. Завершение и передача
+      // отдельных осей требуют второго обхода только на границе движения.
       now = this._sync(now);
-      this._render(this._tracks.every(track => !this._ended(track)));
-      for (const track of this._tracks) if (moving(track) && this._ended(track)) this._end(track, true);
-      if (!this._promoteAfterPaint && !this._tracks.some(moving)) this._engine._idle(this);
+      const complete = this._tracks.some(done);
+      this._render(!complete);
+      if (complete) {
+        for (const track of this._tracks) if (done(track)) this._end(track, true);
+        if (!this._tracks.some(moving)) this._engine._idle(this);
+      }
     } catch (error) { this._fail(error); return now; }
     if (this._promoteAfterPaint && !--this._promoteAfterPaint) try { this._reconcile(); }
     catch { /* Reconcile уже отклонил своих владельцев; остальные поверхности продолжают кадр. */ }
@@ -543,16 +536,15 @@ class Surface {
 }
 
 export class Runtime {
-  private readonly _surfaces = new WeakMap<Element, Record<string, Surface>>();
+  readonly _surfaces: WeakMap<Element, Record<string, Surface>> = new WeakMap();
   private readonly _active = new Set<Surface>();
-  private _offRender: (() => void) | undefined;
+  private _offRender: (() => void) | true | undefined;
   private readonly _pending: Array<() => void> = [];
   private readonly _dirty = new Set<Surface>();
   private _batchTime?: number;
   private _frameTime?: number;
   private _draining = false;
   _operations = 0;
-  private _subscribing = false;
   constructor(readonly _host: RuntimeHost = defaultHost) {}
   private _inputTime(): number | undefined {
     return this._batchTime ?? (this._host === defaultHost && this._frameTime === globalThis.document?.timeline?.currentTime
@@ -567,15 +559,6 @@ export class Runtime {
             other._origin === track._origin && other._rate === track._rate) return source._native.currentTime;
     }
   }
-  _notify(element: Element, key: string, action: () => void): void {
-    const owner = this._surfaces.get(element)?.[key]?._track(key)?._owner;
-    if (owner) owner._notifications++;
-    this._after(() => {
-      try { action(); }
-      catch (error) { owner?._error(error); throw error; }
-      finally { if (owner) { owner._notifications--; owner._complete(); } }
-    });
-  }
   _after(action: () => void): void {
     if (this._pending.push(action) === 1) queueMicrotask(() => this._flush());
   }
@@ -584,12 +567,13 @@ export class Runtime {
     this._draining = true;
     const failures = attemptAll(this._pending, action => action());
     this._pending.length = 0; this._draining = false;
-    rethrow(failures, 'Ошибки команд');
+    rethrow(failures, 'Ошибки управления');
   }
   _wake(surface: Surface): void {
     this._active.add(surface);
-    if (this._offRender || this._subscribing) return;
-    this._subscribing = true;
+    if (this._offRender) return;
+    // Резервируем подписку до входа в host.frame.render.
+    this._offRender = true;
     const teardown = (): void => {
       this._offRender = undefined;
       for (const current of [...this._active]) current._control('stop', 0);
@@ -607,23 +591,18 @@ export class Runtime {
       // Инициатора очищает _reconcile; общий отказ касается и других подписчиков.
       for (const current of [...this._active]) if (current !== surface) current._fail(error);
       throw error;
-    } finally { this._subscribing = false; }
+    }
   }
   _idle(surface: Surface): void {
     this._active.delete(surface);
-    const groups = this._surfaces.get(surface._element);
-    if (surface._tracks.length === 0 && surface._key !== 'transform' && groups?.[surface._key] === surface)
-      delete groups[surface._key];
-    if (this._active.size !== 0) return;
+    if (!surface._tracks.length && surface._key !== 'transform') {
+      const groups = this._surfaces.get(surface._element)!;
+      if (groups[surface._key] === surface) delete groups[surface._key];
+    }
+    if (this._active.size || this._offRender === true) return;
     const render = this._offRender;
     this._offRender = undefined;
     render?.();
-  }
-  private _surface(element: Element, key: string, prepared?: Surface): Surface {
-    let groups = this._surfaces.get(element);
-    if (!groups) { groups = Object.create(null) as Record<string, Surface>; this._surfaces.set(element, groups); }
-    const name = isTransform(key) ? 'transform' : key;
-    return groups[name] ??= prepared ?? new Surface(this, element, name);
   }
   private _resolveValue(element: Element, key: string, value: MotionScalar): MotionScalar {
     if (!isVariable(value)) return value;
@@ -636,7 +615,7 @@ export class Runtime {
       if (!text) break;
       if (!isVariable(text)) return text;
     }
-    failMotion(`${key}: CSS var не найдена или зациклена (${value})`);
+    failMotion(`${key}: CSS var не найдена: ${value}`);
   }
   _draft(input: MotionTarget, props: readonly PropertyInput[], clock: Timing, offset = 0,
     origin?: (element: Element, key: string) => Point | undefined, terminal?: boolean): Draft[] {
@@ -644,51 +623,51 @@ export class Runtime {
     if (elements.length * props.reduce((sum, p) => sum + p._values.length, 0) > MAX_CHANNELS) failMotion('Лимит значений');
     const reduced = clock._reduced || (terminal ?? this._host.reduced());
     let author: Timing | undefined;
-    const result: Draft[] = [], synced = new Set<Surface>();
+    const result: Draft[] = [];
     let now = this._inputTime();
-    try {
-      for (let i = 0; i < elements.length; i++) {
-        const element = elements[i]!;
-        for (let j = 0; j < props.length; j++) {
-          const property = props[j]!;
-          const group = this._surface(element, property._key);
-          if (!synced.has(group)) {
-            group._refresh(); synced.add(group);
-            if (group._busy) failMotion('Повторный вход');
-            // A producer can run before render on every frame. Advance its previous
-            // target first, otherwise each new target discards a whole frame.
-            if (group._token || group._tracks.some(t => t._live)) now = group._sync(now);
-          }
-          // Первая цель даёт образец на свойство. У неявного старта сверяем и позу, и скорость.
-          let spec = i && property._literal && !clock._stagger ? result[j]!._program : undefined;
-          if (!spec || !property._authored) {
-            const values = property._literal ? property._values : property._values.map(v => this._resolveValue(element, property._key, v));
-            const explicit = property._authored ? point(property._key, values[0]!) : origin?.(element, property._key);
-            const current = explicit ? { ...explicit, _velocity: zeroVelocity } : group._read(property._key);
-            if (!spec || !sameOrigin(spec._segments[0]!, current)) {
-              const timing = property._authored ? author ??= authoredTiming(clock) : clock;
-              spec = program(property._key, current, values, property._authored, timing, current._velocity, offset + i * clock._stagger);
-            }
-          }
-          result.push({ _group: group, _program: spec, _reduced: reduced });
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i]!;
+      let groups = this._surfaces.get(element);
+      if (!groups) { groups = Object.create(null) as Record<string, Surface>; this._surfaces.set(element, groups); }
+      let axes: Surface | undefined;
+      for (let j = 0; j < props.length; j++) {
+        const { _key: key, _literal: literal, _authored: authored, _values } = props[j]!;
+        // Только оси transform делят состояние до принятия. Скалярный Draft
+        // не попадает в реестр, поэтому отказу не нужна очистка.
+        const transform = isTransform(key);
+        const group = transform ? groups.transform ??= new Surface(this, element, 'transform')
+          : groups[key] ?? new Surface(this, element, key);
+        if (group !== axes) {
+          if (transform) { axes = group; group._refresh(); }
+          if (group._busy) failMotion('Повторный вход');
+          // Input may precede render every frame. Sample before replacing the goal.
+          if (group._token || group._tracks.some(t => t._live)) now = group._sync(now);
         }
+        // Первая цель даёт образец на свойство. У неявного старта сверяем и позу, и скорость.
+        let spec = i && literal && !clock._stagger ? result[j]!._program : undefined;
+        if (!spec || !authored) {
+          const values = literal ? _values : _values.map(v => this._resolveValue(element, key, v));
+          const explicit = authored ? point(key, values[0]!) : origin?.(element, key);
+          const current = explicit ? { ...explicit, _velocity: zeroVelocity } : group._read(key);
+          if (!spec || !sameOrigin(spec._segments[0]!, current)) {
+            const timing = authored ? author ??= authoredTiming(clock) : clock;
+            spec = program(key, current, values, authored, timing, current._velocity, offset + i * clock._stagger);
+          }
+        }
+        result.push({ _group: group, _program: spec, _reduced: reduced });
       }
-    } finally {
-      // План хранит значения; пустая CSS-поверхность не нужна между стадиями.
-      for (const group of synced) if (group._tracks.length === 0) this._idle(group);
     }
     return result;
   }
   _execute(drafts: readonly Draft[], total?: number, liveInput = false): Playback {
     const run = new Run(total ?? 0);
-    const touched = new Set<Surface>();
-    const phase = {};
+    const phase = {}, touched = new Set<Surface>();
     let now = this._inputTime();
     try {
       for (const draft of drafts) {
         now ??= number(this._host.now(), 'clock');
         const path = draft._program;
-        const group = this._surface(draft._group._element, path._key, draft._group);
+        const group = this._surfaces.get(draft._group._element)![draft._group._key] ??= draft._group;
         if (!liveInput || this._host !== defaultHost) group._refresh();
         const existing = group._track(path._key);
         let live = false;
@@ -701,29 +680,25 @@ export class Runtime {
             (!!path._segments[0]!._timing._spring || existing._live || !!group._native && existing._elapsed < 34);
         }
         if (!draft._reduced && !live) for (const segment of path._segments) materialize(segment);
-        if (!touched.has(group)) {
-          if (group._busy) failMotion('Повторный вход');
-          if (group._token) {
-            // Direct animate just sampled this effect in _draft. Retire its clock now,
-            // before a second goal in the same batch can apply it to the new path.
-            if (!liveInput) group._sync(now);
-            group._token = undefined;
-          }
-          touched.add(group);
+        if (group._busy) failMotion('Повторный вход');
+        if (group._token) {
+          // Прямой animate уже прочитал нативную фазу при подготовке первой оси.
+          if (!liveInput) group._sync(now);
+          group._token = undefined;
         }
+        touched.add(group);
         const track = draft as Track;
         track._live = live;
         track._group = group; track._value = []; track._velocity = [];
         track._owner = undefined; track._elapsed = draft._reduced ? path._duration : 0;
         track._rate = 1; track._paused = false; track._stamp = now; track._phase = phase; track._origin = 0;
         group._sample(track);
-        run._own(track, draft._reduced); group._attach(track);
+        run._own(track, draft._reduced); group._attach(track, existing);
         if (live && path._duration) this._wake(group);
       }
       if (!touched.size) { run._complete(); return run; }
       if (run.duration && drafts[0]!._group._element.ownerDocument) {
         if (!this._dirty.size) {
-          // The entire burst, including reads for replacement, shares one origin.
           this._batchTime = now;
           this._after(() => {
             const batch = this._dirty.size >= FRAME_BATCH ? now : undefined;

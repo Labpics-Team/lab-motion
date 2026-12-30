@@ -1,4 +1,4 @@
-import { rethrow } from './attempt-all.js';
+import { attemptAll, rethrow } from './attempt-all.js';
 import { failMotion, number } from './model.js';
 import { runtime } from './runtime.js';
 import type { Disposable, MotionOptions, Playback } from './types.js';
@@ -12,6 +12,7 @@ export interface MotionValue extends Disposable {
   subscribe(listener: (value: number) => void): () => void;
 }
 
+const key = '--lab-motion-value';
 export function value(initial: number = 0): MotionValue {
   let current = number(initial, 'value');
   const listeners = new Map<(value: number) => void, object>();
@@ -25,20 +26,21 @@ export function value(initial: number = 0): MotionValue {
       if (!live || Object.is(current, next)) return;
       current = next;
       // Значение принято синхронно; уведомление принадлежит записавшему его прогону.
-      runtime._notify(target, '--lab-motion-value', () => {
-        const errors: unknown[] = [];
-        for (const [listener, registration] of [...listeners]) {
-          if (!live) break;
-          if (listeners.get(listener) !== registration) continue;
-          try { listener(next); } catch (error) { errors.push(error); }
-        }
-        rethrow(errors, 'Ошибка подписки на движение');
+      const owner = runtime._surfaces.get(target)![key]!._tracks[0]!._owner!;
+      owner._notifications++;
+      runtime._after(() => {
+        try {
+          rethrow(attemptAll([...listeners], ([listener, registration]) => {
+            if (listeners.get(listener) === registration) listener(next);
+          }), 'Ошибка подписки на движение');
+        } catch (error) { owner._error(error); throw error; }
+        finally { owner._notifications--; owner._complete(); }
       });
     },
   } } as unknown as Element;
   function start(next: number | readonly number[], options?: MotionOptions): Playback {
     const token = {}; generation = token;
-    const started = runtime.animate(target, { '--lab-motion-value': next }, options);
+    const started = runtime.animate(target, { [key]: next }, options);
     if (!live || generation !== token) { started.stop(); return started; }
     animation = started;
     const release = (): void => { if (animation === started) animation = undefined; };
