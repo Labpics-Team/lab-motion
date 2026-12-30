@@ -25,6 +25,8 @@ import {
   type MotionProgramV1,
 } from '../internal/motion-program.js';
 import { springLinear } from '../native/spring-linear.js';
+import { presetToWaapi, type PresetSpec } from '../presets/index.js';
+import { MotionParamError } from '../errors.js';
 import { tryCompileSurfaceArtifact } from '../future-layout/artifact.js';
 import { DEFAULT_SPRING } from '../internal/motion-defaults.js';
 import type { SpringParams } from '../spring.js';
@@ -196,7 +198,7 @@ function bindsName(node: AstNode, parent: AstNode | undefined, name: string): bo
  * обходить вложенные выражения. После доказанного импорта общий проход
  * сохраняет консервативную проверку затенения и коллизии executor-биндинга.
  */
-function canLowerImport(program: AstNode, sourceName: string, importLocal: string): boolean {
+function canLowerImport(program: AstNode, sourceName: string, importLocal: string | undefined, name = 'animate'): boolean {
   let importedPlain = false;
   const importNodes = new Set<AstNode>();
   for (const node of program.body as AstNode[]) {
@@ -208,8 +210,9 @@ function canLowerImport(program: AstNode, sourceName: string, importLocal: strin
       if (
         spec.type === 'ImportSpecifier' &&
         (spec.imported as AstNode).type === 'Identifier' &&
-        (spec.imported as AstNode).name === 'animate' &&
-        (spec.local as AstNode).name === 'animate'
+        (spec.imported as AstNode).name === name &&
+        (spec.local as AstNode).name === name &&
+        node.importKind !== 'type' && spec.importKind !== 'type'
       ) {
         importedPlain = true;
       }
@@ -221,10 +224,10 @@ function canLowerImport(program: AstNode, sourceName: string, importLocal: strin
   walk(program, (node, parent) => {
     if (node.type === 'Identifier' && node.name === importLocal) doubt = true;
     if (
-      node.name === 'animate' &&
+      node.name === name &&
       !importNodes.has(parent as AstNode) &&
       parent?.type !== 'ImportSpecifier' &&
-      bindsName(node, parent, 'animate')
+      bindsName(node, parent, name)
     ) {
       doubt = true;
     }
@@ -299,8 +302,13 @@ function staticNativeLiteral(props: AstNode, options: AstNode | undefined, opaci
   if (!isPlainRecord(frame) || !isPlainRecord(timing)) return undefined;
   const keys = Object.keys(frame);
   if (!keys.length || keys.some(key => typeof frame[key] !== 'string' && typeof frame[key] !== 'number')) return undefined;
-  if (Object.keys(timing).some(key => key !== 'spring' && key !== 'duration' && key !== 'ease')) return undefined;
-  const { spring, duration, ease = 'ease' } = timing;
+  if (Object.keys(timing).some(key => !['spring', 'duration', 'ease', 'delay', 'stagger', 'reducedMotion'].includes(key))) return undefined;
+  const { spring, duration, ease = 'ease', delay, stagger, reducedMotion } = timing;
+  if ((delay !== undefined && typeof delay !== 'number') || (stagger !== undefined && typeof stagger !== 'number') ||
+    (reducedMotion !== undefined && typeof reducedMotion !== 'boolean')) return undefined;
+  if (!Number.isFinite(delay ?? 0) || !Number.isFinite(stagger ?? 0)) {
+    throw new Error('lab-motion compiler: native delay and stagger must be finite');
+  }
   if (spring !== undefined && (!isPlainRecord(spring) || Object.keys(spring).some(key =>
     !['mass', 'stiffness', 'damping'].includes(key) || typeof spring[key] !== 'number'))) return undefined;
   if (keys.some(key => typeof frame[key] === 'number' && !Number.isFinite(frame[key]))) {
@@ -319,14 +327,22 @@ function staticNativeLiteral(props: AstNode, options: AstNode | undefined, opaci
   if (!Number.isFinite(d) || d < 0) throw new Error('lab-motion compiler: invalid native duration');
   // JSON.stringify теряет знак -0; JS-литерал сохраняет его и в WebIDL-журнале.
   const fields = keys.map(key => `${JSON.stringify(key)}:${Object.is(frame[key], -0) ? '-0' : JSON.stringify(frame[key])}`);
-  return `{f:{${fields.join(',')}},d:${Object.is(d, -0) ? '-0' : d},e:${JSON.stringify(e)}}`
+  return frameLiteral(`{${fields.join(',')}}`, d, e, delay, stagger, reducedMotion);
+}
+
+export function frameLiteral(frame: string, duration: number, ease: string, delay: number = 0, stagger: number = 0, reduced?: boolean): string {
+  const number = (n: number): string => Object.is(n, -0) ? '-0' : String(n);
+  const policy = reduced === undefined ? '' : `,r:${reduced}`;
+  const normal = `{duration:${number(duration)},easing:${JSON.stringify(ease)},fill:"both"}`;
+  const terminal = '{duration:0,easing:"linear",fill:"both"}';
+  return `{f:${frame},t:${reduced ? terminal : normal},z:${terminal},l:${number(delay)},s:${number(stagger)}${policy}}`
     .replaceAll('<', '\\u003c').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
 }
 
 /** Компактный литерал артефакта для инъекции в код (детерминированный). */
 export function nativeArtifactLiteral(opacity: number): string {
   const artifact = compileNativeOpacityArtifact(opacity);
-  return `{o:${artifact.frame.opacity},d:${artifact.durationMs},e:${JSON.stringify(artifact.cssLinear)}}`;
+  return frameLiteral(`{opacity:${artifact.frame.opacity}}`, artifact.durationMs, artifact.cssLinear);
 }
 
 // ─── Surface lowering: animate(..., { layout: 'project' }) ───────────────────
@@ -549,7 +565,7 @@ export function surfaceArtifactLiteral(program: SurfaceProgram): string | undefi
 function staticValue(node: AstNode): unknown {
   if (node.type === 'Literal') {
     const value = node.value;
-    return typeof value === 'number' || typeof value === 'string' ? value : undefined;
+    return typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean' ? value : undefined;
   }
   if (node.type === 'UnaryExpression' && node.operator === '-') {
     const arg = node.argument as AstNode;
@@ -591,6 +607,46 @@ function staticValue(node: AstNode): unknown {
     return (): void => {};
   }
   return undefined;
+}
+
+/** Only fold the public data conversion, never a call which owns playback.
+ * Literal tracks exclude the function placeholder used by surface analysis.
+ * Invalid specs keep their synchronous, catchable MotionParamError at runtime. */
+export function planPresetLowering(program: AstNode, code: string): NativeLoweringEdit[] {
+  const edits: NativeLoweringEdit[] = [];
+  if (!canLowerImport(program, '@labpics/motion/presets', undefined, 'presetToWaapi')) return edits;
+  // A replacement beginning with '(' after ASI could bind to the previous
+  // statement. Leave calls starting a statement (including member chains) alone.
+  const statementStarts = new Set<number>();
+  walk(program, node => {
+    if (node.type === 'ExpressionStatement') statementStarts.add(node.start);
+    if (node.type !== 'CallExpression' || node.optional || statementStarts.has(node.start)) return;
+    const callee = node.callee as AstNode;
+    if (callee.type !== 'Identifier' || callee.name !== 'presetToWaapi') return;
+    const args = node.arguments as AstNode[];
+    if (args.length !== 1 || args[0]!.type !== 'ObjectExpression' ||
+      !/^\s*\(\s*$/.test(code.slice(callee.end, args[0]!.start)) ||
+      !/^\s*,?\s*\)$/.test(code.slice(args[0]!.end, node.end))) return;
+    const spec = staticValue(args[0]!);
+    if (!isPlainRecord(spec) || !Array.isArray(spec.tracks) ||
+      Object.keys(spec).some(k => !['duration', 'delay', 'repeat', 'repeatType', 'repeatDelay', 'tracks'].includes(k)) ||
+      !spec.tracks.every(track => isPlainRecord(track) && Array.isArray(track.values) &&
+        (track.times === undefined || Array.isArray(track.times)) &&
+        Object.keys(track).every(k => ['property', 'values', 'times'].includes(k)))) return;
+    try {
+      const artifact = presetToWaapi(spec as unknown as PresetSpec);
+      // JSON would silently turn -0 into 0 and Infinity into null.
+      let exact = true;
+      const literal = JSON.stringify(artifact, (_, value) => {
+        if (typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0))) exact = false;
+        return value;
+      });
+      if (exact) edits.push({ start: node.start, end: node.end, replacement: `(${literal})` });
+    } catch (error) {
+      if (!(error instanceof MotionParamError)) throw error;
+    }
+  });
+  return edits;
 }
 
 /** Динамический аргумент: маркер, который lowerSurfaceCall отвергает. */

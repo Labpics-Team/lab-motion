@@ -99,9 +99,10 @@ describe('compileNativeOpacityArtifact — доверенный артефакт
     expect(nativeArtifactLiteral(1)).toBe(literal);
     const parsed = JSON.parse(
       literal.replace(/([{,])([a-z]+):/g, '$1"$2":'),
-    ) as { o: number; d: number; e: string };
-    const [durationMs, cssLinear] = springLinear();
-    expect(parsed).toEqual({ o: 1, d: durationMs, e: cssLinear });
+    );
+    const [duration, easing] = springLinear();
+    expect(parsed).toEqual({ f: { opacity: 1 }, t: { duration, easing, fill: 'both' },
+      z: { duration: 0, easing: 'linear', fill: 'both' }, l: 0, s: 0 });
   });
 
   it('нечисловая/неконечная opacity — ошибка сборки, не silent fallback', () => {
@@ -116,6 +117,10 @@ describe('статические native-вызовы', () => {
   it.each([
     undefined, {}, { duration: 0 }, { duration: 240, ease: 'ease-out' },
     { spring: { stiffness: 220, damping: 19, mass: 1 } },
+    { delay: 30 }, { stagger: 20 }, { reducedMotion: false },
+    { spring: { stiffness: 170, damping: 26, mass: 1 }, delay: 40, stagger: 20, reducedMotion: false },
+    { duration: 120, delay: -20, stagger: 30, reducedMotion: true },
+    { duration: 80, ease: 'ease-in', delay: -10, stagger: -5 },
   ])('исполняет готовый кадр как native с опциями %j', async options => {
     const frame = { translate: '120px 0', scale: 1.04, rotate: -8, opacity: '1', filter: 'blur(0px)', '--x': '"</script>\u2028' };
     const args = JSON.stringify(frame) + (options ? `, ${JSON.stringify(options)}` : '');
@@ -137,13 +142,13 @@ describe('статические native-вызовы', () => {
     expect(() => play(() => { throw Error('target'); })).toThrow('target');
   });
 
-  it.each(['{ duration: -1 }', '{ spring: { mass: 0 } }', '{ duration: 1e999 }'])('ошибка статических параметров: %s', async options => {
+  it.each(['{ duration: -1 }', '{ spring: { mass: 0 } }', '{ duration: 1e999 }', '{ delay: -1e999 }', '{ stagger: 1e999 }'])('ошибка статических параметров: %s', async options => {
     await expect(applyPlugin(`import { animate } from '@labpics/motion/native'; animate(el, { rotate: 2 }, ${options})`)).rejects.toThrow();
   });
   it('вызов заменяется executor-вызовом; target остаётся байт-в-байт', async () => {
     const output = await applyPlugin(POSITIVE);
     expect(output).toBeDefined();
-    expect(output).toContain('__labMotionNativeCompiled(card, {o:1,d:');
+    expect(output).toContain('__labMotionNativeCompiled(card, {f:{opacity:1},t:');
     expect(output).toContain(
       `import { animateCompiled as __labMotionNativeCompiled } from "${COMPILED_IMPORT_SOURCE}";`,
     );
@@ -158,8 +163,8 @@ describe('статические native-вызовы', () => {
 animate(a, { opacity: 0 });
 animate(b, { opacity: 0.5 });
 `);
-    expect(output).toContain('(a, {o:0,d:');
-    expect(output).toContain('(b, {o:0.5,d:');
+    expect(output).toContain('(a, {f:{opacity:0},t:');
+    expect(output).toContain('(b, {f:{opacity:0.5},t:');
     expect((output!.match(/__labMotionNativeCompiled\(/g) ?? []).length).toBe(2);
   });
 
@@ -203,9 +208,9 @@ const __labMotionNativeCompiled = 1; animate(el, { opacity: 1 });`],
     ['лишний аргумент', `animate(el, { opacity: 1 }, {}, {});`],
     ['динамическая опция', `animate(el, { opacity: 1 }, { duration: ms });`],
     ['неизвестная опция', `animate(el, { opacity: 1 }, { mystery: 10 });`],
-    ['delay', `animate(el, { rotate: -8 }, { delay: 30 });`],
-    ['stagger', `animate(el, { rotate: -8 }, { stagger: 20 });`],
-    ['reducedMotion', `animate(el, { rotate: -8 }, { reducedMotion: false });`],
+    ['delay', `animate(el, { rotate: -8 }, { delay: ms });`],
+    ['stagger', `animate(el, { rotate: -8 }, { stagger: step() });`],
+    ['reducedMotion', `animate(el, { rotate: -8 }, { reducedMotion: preference });`],
     ['смешанные spring и tween', `animate(el, { opacity: 1 }, { duration: 1, spring: {} });`],
     ['повтор ключа', `animate(el, { opacity: 1, 'opacity': 2 });`],
     ['прототип', `animate(el, { opacity: 1, __proto__: {} });`],
@@ -257,7 +262,7 @@ animate(el, { opacity: 1 });
     expect(output).toBeDefined();
     expect(output).toContain(`import { animate } from '@labpics/motion/native';`);
     expect(output).toContain('export { animate };');
-    expect(output).toContain('__labMotionNativeCompiled(el, {o:1,d:');
+    expect(output).toContain('__labMotionNativeCompiled(el, {f:{opacity:1},t:');
   });
 });
 
@@ -268,7 +273,7 @@ export const r = animate(animate(x, { opacity: 1 }), { opacity: 0.5 });
 `);
     expect(output).toBeDefined();
     // Оба вызова понижены, target внешнего — понижённый внутренний.
-    expect(output).toContain('__labMotionNativeCompiled(__labMotionNativeCompiled(x, {o:1,d:');
+    expect(output).toContain('__labMotionNativeCompiled(__labMotionNativeCompiled(x, {f:{opacity:1},t:');
     expect((output!.match(/__labMotionNativeCompiled\(/g) ?? []).length).toBe(2);
     // Выход обязан парситься (регрессия: несортированные правки дублировали хвост).
     await expect(parseAstAsync(output!)).resolves.toBeDefined();
@@ -283,7 +288,7 @@ export function open(card) {
 }
 `);
     expect(output).toBeDefined();
-    expect(output).toContain('__labMotionNativeCompiled(card, {o:1,d:');
+    expect(output).toContain('__labMotionNativeCompiled(card, {f:{opacity:1},t:');
     await expect(parseAstAsync(output!)).resolves.toBeDefined();
   });
 });
@@ -352,17 +357,37 @@ function fakeElement(journal: JournalEntry[]): Element {
   } as unknown as Element;
 }
 
+function opacityCall(opacity: number) {
+  return JSON.parse(nativeArtifactLiteral(opacity).replace(/([{,])([a-z]+):/g, '$1"$2":'));
+}
+
 describe('animateCompiled ≡ native.animate для позитивного паттерна', () => {
+  it('явная политика не читает matchMedia, системная проверяется на каждом запуске', () => {
+    const original = globalThis.matchMedia;
+    let reads = 0;
+    globalThis.matchMedia = () => ({ matches: ++reads === 1 }) as MediaQueryList;
+    try {
+      const journal: JournalEntry[] = [];
+      const targets = new Set([fakeElement(journal), fakeElement(journal)]);
+      const call = { ...opacityCall(1), l: 40, s: 20 };
+      animateCompiled(targets, { ...call, r: false });
+      animateCompiled(targets, { ...call, r: true });
+      expect(reads).toBe(0);
+      animateCompiled(targets, call);
+      animateCompiled(targets, call);
+      expect(reads).toBe(2);
+      expect(journal.map(entry => entry.options.delay)).toEqual([40, 60, 0, 0, 0, 0, 40, 60]);
+    } finally {
+      if (original === undefined) delete (globalThis as { matchMedia?: unknown }).matchMedia;
+      else globalThis.matchMedia = original;
+    }
+  });
+
   it('идентичные keyframes и WAAPI-опции (обычный режим)', () => {
     const nativeJournal: JournalEntry[] = [];
     const compiledJournal: JournalEntry[] = [];
     nativeAnimate(fakeElement(nativeJournal), { opacity: 0.25 });
-    const artifact = compileNativeOpacityArtifact(0.25);
-    animateCompiled(fakeElement(compiledJournal), {
-      o: artifact.frame.opacity,
-      d: artifact.durationMs,
-      e: artifact.cssLinear,
-    });
+    animateCompiled(fakeElement(compiledJournal), opacityCall(0.25));
     expect(compiledJournal).toEqual(nativeJournal);
   });
 
@@ -374,12 +399,7 @@ describe('animateCompiled ≡ native.animate для позитивного па�
       const nativeJournal: JournalEntry[] = [];
       const compiledJournal: JournalEntry[] = [];
       nativeAnimate(fakeElement(nativeJournal), { opacity: 1 });
-      const artifact = compileNativeOpacityArtifact(1);
-      animateCompiled(fakeElement(compiledJournal), {
-        o: 1,
-        d: artifact.durationMs,
-        e: artifact.cssLinear,
-      });
+      animateCompiled(fakeElement(compiledJournal), opacityCall(1));
       expect(compiledJournal).toEqual(nativeJournal);
       expect(compiledJournal[0]!.options['duration']).toBe(0);
       expect(compiledJournal[0]!.options['easing']).toBe('linear');
@@ -391,12 +411,7 @@ describe('animateCompiled ≡ native.animate для позитивного па�
 
   it('finished-агрегат и controls-массив совпадают по форме', () => {
     const journal: JournalEntry[] = [];
-    const artifact = compileNativeOpacityArtifact(1);
-    const controls = animateCompiled(fakeElement(journal), {
-      o: 1,
-      d: artifact.durationMs,
-      e: artifact.cssLinear,
-    });
+    const controls = animateCompiled(fakeElement(journal), opacityCall(1));
     expect(Array.isArray(controls)).toBe(true);
     expect(controls).toHaveLength(1);
     expect(controls.finished).toBeInstanceOf(Promise);

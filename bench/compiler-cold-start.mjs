@@ -42,7 +42,7 @@ animate(
   { animate(frame, options) { captured = options; return fakeAnimation(); } },
   { opacity: 0.5 },
 );
-const ARTIFACT = { o: 0.5, d: captured.duration, e: captured.easing };
+const ARTIFACT = { f: { opacity: 0.5 }, t: captured, z: { duration: 0, easing: 'linear', fill: 'both' }, l: 0, s: 0 };
 
 function median(values) {
   values.sort((a, b) => a - b);

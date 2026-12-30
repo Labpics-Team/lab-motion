@@ -16,6 +16,7 @@
 
 import {
   planNativeOpacityLowering,
+  planPresetLowering,
   planSurfaceLowering,
   type AstNode,
   type NativeLoweringEdit,
@@ -73,6 +74,7 @@ function buildMap(
   code: string,
   edits: readonly NativeLoweringEdit[],
   id: string,
+  hasImport: boolean,
 ): TransformResult['map'] {
   for (const edit of edits) {
     if (edit.replacement.includes('\n')) {
@@ -131,7 +133,7 @@ function buildMap(
   }
   keep(cursor, code.length);
   // Хвост '\nimport ...;\n': обе новые группы не отображаются в исходник.
-  groups.push([], []);
+  if (hasImport) groups.push([], []);
   return {
     version: 3,
     mappings: groups.map((group) => group.join(',')).join(';'),
@@ -152,7 +154,8 @@ function applyEdits(code: string, edits: readonly NativeLoweringEdit[]): string 
 }
 
 /** Быстрый отсев до парсинга: модуль вообще не упоминает целевые субпути. */
-const QUICK_FILTERS = ['@labpics/motion/native', '@labpics/motion/animate'];
+const PRESETS = '@labpics/motion/presets';
+const QUICK_FILTERS = ['@labpics/motion/native', '@labpics/motion/animate', PRESETS];
 
 export function motionCompiler(): MotionCompilerPlugin {
   return {
@@ -178,11 +181,13 @@ export function motionCompiler(): MotionCompilerPlugin {
       // его правки уже отсортированы ядром, в том числе для вложенных вызовов.
       const plan = planNativeOpacityLowering(ast, code, nativeDefaultArtifactLiteral)
         ?? planSurfaceLowering(ast, code);
-      if (plan === undefined) return undefined;
-      const edits = plan.edits;
-      const transformed = applyEdits(code, edits)
-        + `\nimport { ${plan.importName} as ${plan.importLocal} } from ${JSON.stringify(plan.importSource)};\n`;
-      return { code: transformed, map: buildMap(code, edits, id) };
+      const presets = code.includes(PRESETS) ? planPresetLowering(ast, code) : [];
+      if (!plan && !presets.length) return undefined;
+      const edits = plan && !presets.length ? plan.edits
+        : [...(plan?.edits ?? []), ...presets].sort((a, b) => a.start - b.start);
+      const transformed = applyEdits(code, edits) + (plan
+        ? `\nimport { ${plan.importName} as ${plan.importLocal} } from ${JSON.stringify(plan.importSource)};\n` : '');
+      return { code: transformed, map: buildMap(code, edits, id, !!plan) };
     },
   };
 }

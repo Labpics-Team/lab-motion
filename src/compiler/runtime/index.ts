@@ -4,30 +4,22 @@ import type { NativeControls, NativeTarget } from '../../native/index.js';
 
 export type { NativeControls, NativeTarget } from '../../native/index.js';
 
+/** Both timing variants are prepared by the plugin; only the preference is live. */
 export interface CompiledNativeCall {
-  readonly o: number;
-  readonly f?: never;
-  readonly d: number;
-  readonly e: string;
-}
-
-interface CompiledFrame {
-  readonly o?: never;
   readonly f: Record<string, string | number>;
-  readonly d: number;
-  readonly e: string;
+  readonly t: KeyframeAnimationOptions;
+  readonly z: KeyframeAnimationOptions;
+  readonly l: number;
+  readonly s: number;
+  readonly r?: boolean;
 }
 
-export function animateCompiled(target: NativeTarget, artifact: CompiledNativeCall | CompiledFrame): NativeControls {
-  const source = typeof target === 'string'
-    ? document.querySelectorAll(target)
-    : 'animate' in target ? [target] : target;
-  const reduced = globalThis.matchMedia?.('(prefers-reduced-motion)').matches;
-  const animations = Array.from(source, element => element.animate(artifact.f ?? { opacity: artifact.o! }, {
-    duration: reduced ? 0 : artifact.d,
-    easing: reduced ? 'linear' : artifact.e,
-    delay: 0,
-    fill: 'both',
+export function animateCompiled(target: NativeTarget, artifact: CompiledNativeCall): NativeControls {
+  if (typeof target === 'string') target = document.querySelectorAll(target);
+  const reduced = artifact.r ?? globalThis.matchMedia?.('(prefers-reduced-motion)').matches;
+  const animations = Array.from('animate' in target ? [target] : target, (element, index) => element.animate(artifact.f, {
+    ...reduced ? artifact.z : artifact.t,
+    delay: reduced ? 0 : artifact.l + artifact.s * index,
   })) as NativeControls;
   animations.finished = Promise.all(animations.map(nativeFinished));
   return animations;

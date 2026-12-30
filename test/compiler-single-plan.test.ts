@@ -26,9 +26,9 @@ function transform(ast: AstNode, code: string) {
 // Хеш и sourcemap закрепляют вложенную специализацию. Остальные ветви
 // проверяются по инвариантам владения import-binding.
 const NESTED_GOLDEN = {
-  code: '1de8b3cd0dd3aaa8e1ace59c760a048fdf7f81c950afe827bafdfec5316d6a3b',
-  mappings: 'AAAA;AACA,0BAAQ,0BAAQ,IAAI,qwBAAmB,mwBAAiB;;;',
-  map: 'e441e1606556c8611711aaedfc1b92bf6d7b1ba7c14d6194092f9e8e4ccd35a9',
+  code: 'abbcd4ea01a72d881ff6f0a1a22acad561cc652835496b8f05d4a248a6a78ec5',
+  mappings: 'AAAA;AACA,0BAAQ,0BAAQ,IAAI,81BAAmB,41BAAiB;;;',
+  map: '16fdbc885e38852a29481af0fc35b190a8d3b3700f246b543ccd228782b961dc',
 };
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 function assertExact(
