@@ -5,10 +5,7 @@ export function frameTime(): number | undefined {
   return globalThis.performance?.now();
 }
 
-export const defaultRequestFrame: RequestFrameFn = /* @__PURE__ */ Object.assign(
-  (cb: (ts?: number) => void): number => {
-    if (typeof requestAnimationFrame !== 'undefined') return requestAnimationFrame(cb);
-    return setTimeout(cb, FIXED_DT_S * 1000) as unknown as number;
-  },
-  { now: frameTime },
-);
+export function defaultRequestFrame(cb: Parameters<RequestFrameFn>[0]): number {
+  if (typeof requestAnimationFrame !== 'undefined') return requestAnimationFrame(cb);
+  return setTimeout(cb, FIXED_DT_S * 1000) as unknown as number;
+}
