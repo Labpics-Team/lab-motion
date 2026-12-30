@@ -23,7 +23,7 @@
  */
 
 import { MotionValue, type RequestFrameFn } from '../motion-value.js';
-import type { MotionSpring } from '../motion/types.js';
+import type { MotionSpring } from '../internal/types.js';
 import { MotionParamError } from '../errors.js';
 
 /** Опции хендоффа compositor→live. */

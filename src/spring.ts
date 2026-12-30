@@ -107,13 +107,14 @@ export function settleTimeUpperBound(p: SpringParams, v0 = 0): number {
  * исполнителя: медленные (ω₀ → 0) и незатухающие (c = 0) системы
  * физически валидны, аналитический солвер вычисляет их точно на любом t.
  */
+function validateFields({ mass, stiffness, damping }: SpringParams): void {
+  if (!Number.isFinite(mass) || mass <= 0) throw new MotionParamError('LM088: mass > 0');
+  if (!Number.isFinite(stiffness) || stiffness <= 0) throw new MotionParamError('LM089: stiffness > 0');
+  if (!Number.isFinite(damping) || damping < 0) throw new MotionParamError('LM090: damping >= 0');
+}
+
 export function validateSpringPhysics(p: SpringParams): void {
-  if (!Number.isFinite(p.mass) || p.mass <= 0) {
-    throw new MotionParamError('LM088: mass > 0');
-  }
-  if (!Number.isFinite(p.stiffness) || p.stiffness <= 0) {
-    throw new MotionParamError('LM089: stiffness > 0');
-  }
+  validateFields(p);
   // Домен damping включает границу представимости (не бюджет исполнителя):
   // за ζ² > MAX_VALUE полюса вырождаются в double и солвер молча врёт нулём
   // (контрпример: m=1e-300,k=1,c=1e10, t=1e9 → 0 вместо 0.095). Раньше класс
@@ -139,19 +140,7 @@ export function validateSpringPhysics(p: SpringParams): void {
  * tree-shaking удалить v0-envelope из MotionValue/биндингов без компилятора.
  */
 export function validateSpringForFrameLoop(p: SpringParams): void {
-  // Полевые проверки продублированы телом (не вызовом validateSpringPhysics):
-  // esbuild инлайнит вызов IIFE-обёрткой (+24 B gz в mixed-гейте); эквивалентность
-  // пинует тест. ζ-гард здесь не нужен: вырожденные полюса дают settle=Infinity
-  // и отвергаются бюджетом ниже (LM091) — класс «молча неверно» не проходит.
-  if (!Number.isFinite(p.mass) || p.mass <= 0) {
-    throw new MotionParamError('LM088: mass > 0');
-  }
-  if (!Number.isFinite(p.stiffness) || p.stiffness <= 0) {
-    throw new MotionParamError('LM089: stiffness > 0');
-  }
-  if (!Number.isFinite(p.damping) || p.damping < 0) {
-    throw new MotionParamError('LM090: damping >= 0');
-  }
+  validateFields(p);
   // SETTLE_BUDGET_S из ADR 0002. Не вычисляем его при импорте модуля.
   if (!(settleTimeAtRestUpperBound(p) <= MAX_FRAMES * FIXED_DT_S)) {
     throw new MotionParamError('LM091: spring must settle in 33s');

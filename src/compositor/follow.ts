@@ -1,6 +1,6 @@
 import { MotionParamError } from '../errors.js';
 import type { MotionValue } from '../motion-value.js';
-import type { MotionResult } from '../motion/types.js';
+import type { MotionResult } from '../internal/types.js';
 import { createInputVelocityTracker, DEFAULT_VELOCITY_WINDOW_S, type InputVelocityTracker } from '../internal/velocity-tracker.js';
 import { CompositorSpring, type CompositorSpringOptions } from './core.js';
 

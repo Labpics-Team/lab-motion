@@ -9,7 +9,7 @@ import { MotionParamError } from '../errors.js';
 import { DEFAULT_SPRING } from '../internal/motion-defaults.js';
 import { readSpringUnchecked } from '../internal/read-spring.js';
 import { resolveSpring } from '../internal/resolve-spring.js';
-import type { MotionResult, MotionSpring } from '../motion/types.js';
+import type { MotionResult, MotionSpring } from '../internal/types.js';
 import {
   type SpringParams,
   validateSpringForFrameLoop,

@@ -28,7 +28,11 @@ function springCompileHorizon(
   v0: number,
   tolerance: number,
 ): number {
-  const settle = settleTimeUpperBound(params, v0);
+  return extendHorizon(params, tolerance, settleTimeUpperBound(params, v0));
+}
+
+/** Добавка на хвост с учётом точности CSS. */
+export function extendHorizon(params: SpringParams, tolerance: number, settle: number): number {
   const omega2 = params.stiffness / params.mass;
   const alpha = params.damping / params.mass / 2;
   const delta = omega2 - alpha * alpha;
@@ -142,6 +146,13 @@ export function buildRestingSpringNodesWithHorizon(
   ];
 }
 
+// Работает как в секундах, так и на [0,1] при соответствующих w, c, v.
+export function springStep(w: number, c: number, x: number, v: number, tolerance: number): number {
+  const a = w * w * (1 - x) - c * v;
+  const bound = Math.min(Math.hypot(w * v, a), Math.hypot(a, w * v + c / w * a));
+  return 2 * Math.sqrt(tolerance / bound);
+}
+
 // Время нормировано на [0,1]. И скорость, и ускорение пружины решают
 // z″ + c z′ + w² z = 0. Энергия (w z)² + (z′)² убывает со скоростью 2c(z′)².
 // Подставляя z = x′ и z = x″, получаем две границы |x″| на всём остатке пути.
@@ -165,10 +176,7 @@ function buildSpringNodesAtHorizon(
   for (let t = 1 / intervals; t < 1;) {
     solveSpring(params, t * T, v0, point);
     samples.push(t * 100, point.value);
-    const v = point.velocity * T;
-    const a = w * w * (1 - point.value) - c * v;
-    const bound = Math.min(Math.hypot(w * v, a), Math.hypot(a, w * v + c / w * a));
-    const step = Math.max(1 / intervals, 2 * Math.sqrt(tolerance / bound));
+    const step = Math.max(1 / intervals, springStep(w, c, point.value, point.velocity * T, tolerance));
     if (step >= 1 - t) break;
     // Два последних отрезка поровну, чтобы CSS не склеил почти совпавшие точки.
     t += Math.min(step, (1 - t) / 2);

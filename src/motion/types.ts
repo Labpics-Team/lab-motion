@@ -1,12 +1,11 @@
+import type { MotionResult, MotionSpring } from '../internal/types.js';
+export type { MotionResult, MotionSpring };
+
 export type MotionScalar = number | string;
 export type MotionProperties = Readonly<Record<string, MotionScalar | readonly MotionScalar[]>>;
 export type MotionTarget = Element | string | Iterable<Element> | ArrayLike<Element>;
 export type MotionEase = 'linear' | 'standard' | 'ease' | 'ease-in' | 'ease-out' | 'ease-in-out'
   | readonly [number, number, number, number] | ((progress: number) => number);
-
-export type MotionSpring =
-  | { readonly response?: number; readonly bounce?: number; readonly mass?: never; readonly stiffness?: never; readonly damping?: never }
-  | { readonly mass: number; readonly stiffness: number; readonly damping: number; readonly response?: never; readonly bounce?: never };
 
 interface MotionCommon {
   /** Миллисекунды до начала движения. */
@@ -22,7 +21,6 @@ export type MotionOptions = MotionCommon & (
   | { readonly spring?: MotionSpring; readonly duration?: never; readonly ease?: never }
   | { readonly duration?: number; readonly ease?: MotionEase; readonly spring?: never }
 );
-export type MotionResult = Readonly<{ status: 'finished' | 'stopped' }>;
 export type PlaybackState = 'running' | 'paused' | 'finished' | 'stopped' | 'failed';
 
 export interface Playback {

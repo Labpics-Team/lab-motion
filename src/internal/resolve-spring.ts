@@ -1,5 +1,5 @@
 import { MotionParamError } from '../errors.js';
-import type { MotionSpring } from '../motion/types.js';
+import type { MotionSpring } from './types.js';
 import { validateSpringForFrameLoop, type SpringParams } from '../spring.js';
 
 /** Общая физика для периода в секундах, отклика в мс и других параметризаций. */
@@ -13,12 +13,11 @@ export function responseSpring(response: number, bounce: number): SpringParams {
 
 /** Физические параметры остаются живыми. Короткая запись пересчитывается один раз. */
 export function resolveSpring(input: MotionSpring): SpringParams {
-  // Старый физический объект может нести метаданные приложения. Не перечисляем
-  // и не читаем их. Запрещаем только смешивать разные описания движения.
+  // Физические параметры могут нести данные приложения. Не читаем лишние поля.
   const physical = input?.mass !== undefined;
   if (!input || typeof input !== 'object' || Array.isArray(input) || (physical
     ? 'response' in input || 'bounce' in input || 'duration' in input
-    : Object.keys(input).some(key => !['response', 'bounce', 'clamp'].includes(key)))) {
+    : Object.keys(input).some(key => !/^(response|bounce|clamp)$/.test(key)))) {
     throw new MotionParamError('LM088: use mass/stiffness/damping or response/bounce');
   }
   let spring: SpringParams;

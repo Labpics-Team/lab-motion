@@ -458,7 +458,9 @@ try {
     writeFileSync(
       join(dir, 'entry.js'),
       `import { animate } from '${pkg.name}/native';\n` +
-        `export function play(el) { return animate(el, { opacity: 0.5 }); }\n`,
+        `export function play(el) { return animate(el, { opacity: 0.5 }); }\n` +
+        `export function enter(el) { return animate(el, { opacity: 1, rotate: -8, translate: '120px 0' }, { spring: { mass: 1, stiffness: 220, damping: 19 } }); }\n` +
+        `export function exit(el) { return animate(el, { scale: 0.7, opacity: 0 }, { duration: 180, ease: 'ease-in' }); }\n`,
     );
     writeFileSync(
       join(dir, 'vite.config.mjs'),

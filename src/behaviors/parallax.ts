@@ -1,16 +1,19 @@
 import { remember } from '../motion/pointer.js';
 
-const active = /* @__PURE__ */ new WeakSet<HTMLElement>();
+// Keep the headless state cascade importable without lib.dom. Only a browser
+// provides an HTML element; in a server-only project this parameter is never.
+type Layer = typeof globalThis extends { HTMLElement: { prototype: infer T } } ? T : never;
+const active = /* @__PURE__ */ new WeakSet<Layer>();
 const offset = '--lab-motion-parallax';
 
 /** A dedicated plane. A gain of 0.5 moves half as far; larger gains paint in front. */
-export function createParallax(container: HTMLElement, layers: Iterable<readonly [HTMLElement, number]>): {
+export function createParallax(container: Layer, layers: Iterable<readonly [Layer, number]>): {
   move(x: number, y?: number): void;
   dispose(): void;
 } {
   const view = container.ownerDocument.defaultView;
   if (!view || !(container instanceof view.HTMLElement)) throw new TypeError('parallax: expected an HTML container');
-  const gains = new Map<HTMLElement, number>();
+  const gains = new Map<Layer, number>();
   for (const [node, gain] of layers) {
     if (gains.has(node)) throw new TypeError('parallax: duplicate layer');
     if (!Number.isFinite(gain)) throw new RangeError('parallax: expected a finite gain');
@@ -35,7 +38,7 @@ export function createParallax(container: HTMLElement, layers: Iterable<readonly
   const order = depth ? null : new Map([...new Set(gains.values())].sort((a, b) => a - b).map((gain, i) => [gain, i]));
   const style = container.style;
   const reset = [remember(style, 'transform'), remember(style, depth ? 'transform-style' : offset)];
-  const saved = new Map<HTMLElement, () => void>();
+  const saved = new Map<Layer, () => void>();
   active.add(container);
   style.transform = 'none';
   if (depth) style.transformStyle = 'preserve-3d';

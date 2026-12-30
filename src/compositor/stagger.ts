@@ -38,7 +38,7 @@
  */
 
 import { MotionParamError } from '../errors.js';
-import type { MotionSpring } from '../motion/types.js';
+import type { MotionSpring } from '../internal/types.js';
 import { type WaapiAnimatable } from '../waapi/index.js';
 import { MotionValue, type RequestFrameFn } from '../motion-value.js';
 import { type StaggerFrom, type StaggerGridOptions } from '../stagger/index.js';

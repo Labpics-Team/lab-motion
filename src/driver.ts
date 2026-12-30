@@ -24,7 +24,7 @@ import { MotionParamError } from './errors.js';
 import type { MatchMediaLike } from './internal/media-query.js';
 import { springUnchecked } from './spring.js';
 import { resolveSpring } from './internal/resolve-spring.js';
-import type { MotionSpring } from './motion/types.js';
+import type { MotionSpring } from './internal/types.js';
 
 // ─── Константы ────────────────────────────────────────────────────────────────
 

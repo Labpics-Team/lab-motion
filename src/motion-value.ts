@@ -3,8 +3,7 @@ import { CONVERGENCE_THRESHOLD, MAX_FRAMES, FIXED_DT_S } from './internal/consta
 import { defaultRequestFrame } from './internal/request-frame.js';
 import { resolveSpring } from './internal/resolve-spring.js';
 import { solveSpring } from './internal/solver.js';
-import type { SpringParams } from './internal/types.js';
-import type { MotionResult, MotionSpring } from './motion/types.js';
+import type { MotionResult, MotionSpring, SpringParams } from './internal/types.js';
 
 /** Timestamp in milliseconds, or no timestamp to advance one fixed step. */
 export type RequestFrameFn = {
@@ -41,7 +40,7 @@ export class MotionValue {
   declare private _spring: SpringParams | null;
   declare private readonly _clamp: boolean;
   declare private _requestFrame: RequestFrameFn | null;
-  private readonly _listeners = new Map<(value: number) => void, () => void>();
+  declare private _listeners?: Map<(value: number) => void, () => void>;
   declare private _pending?: Promise<MotionResult>;
   declare private _resolve?: (result: MotionResult) => void;
   declare private _run?: (() => void) | null;
@@ -83,31 +82,28 @@ export class MotionValue {
   /** Immediately delivers the current value. Call the returned function to unsubscribe. */
   onChange(cb: (value: number) => void): () => void {
     if (!this._spring) return noop;
-    let listeners: typeof this._listeners | null = this._listeners;
+    let listeners: Map<typeof cb, () => void> | null = this._listeners ??= new Map();
     const existing = listeners.get(cb);
-    if (existing) {
-      cb(this._value);
-      return existing;
-    }
-    const off = () => {
+    const off = existing ?? (() => {
       listeners?.delete(cb);
       listeners = null;
       cb = noop;
-    };
+    });
     listeners.set(cb, off);
     try { cb(this._value); }
-    catch (error) { off(); throw error; }
+    catch (error) { if (!existing) off(); throw error; }
     return off;
   }
 
   /** Start from the displayed pose. With a custom clock, pass the release timestamp in ms. */
   setTarget(target: number, time?: number): void {
     if (!this._spring) return;
-    const from = this._value, speed = this._velocity;
+    const from = this._value, speed = this._velocity, revision = this._epoch;
     const idle = target === from && Math.abs(speed) < EPSILON;
     if (finite(target) === this._target && (this._run || idle)) return;
     // Explicit release wins. During continuous tracking preserve the last displayed frame.
     time ??= this._run ? this._last : this._requestFrame!.now?.();
+    if (revision !== this._epoch || !this._spring) return;
     if (time !== undefined) finite(time);
     this._epoch++;
     this._settle(true);
@@ -130,7 +126,7 @@ export class MotionValue {
   destroy(): void {
     this.stop();
     this._spring = this._requestFrame = null;
-    this._listeners.forEach(off => off());
+    this._listeners?.forEach(off => off());
   }
 
   stop(): void {
@@ -166,13 +162,14 @@ export class MotionValue {
       const range = this._range;
       const next = this._clamp && (value <= 0 || this._from === this._target) ? this._from : this._clamp && value >= 1 ? this._target : this._from + value * range;
       const speed = velocity * range;
-      if (epoch !== this._epoch) {
-        if (this._run === tick) this._schedule(timer);
-      } else if ((++this._count >= MAX_FRAMES && this._elapsed <= 0) ||
-        (Math.abs(range) < EPSILON && !this._v0) ||
-        Math.max(Math.abs(1 - value), Math.abs(velocity)) < CONVERGENCE_THRESHOLD ||
-        !Number.isFinite(next) || !Number.isFinite(speed)) this.snapTo(this._target);
-      else this._emit(next, speed, tick, timer);
+      if (epoch === this._epoch) {
+        if ((++this._count >= MAX_FRAMES && this._elapsed <= 0) ||
+          (Math.abs(range) < EPSILON && !this._v0) ||
+          Math.max(Math.abs(1 - value), Math.abs(velocity)) < CONVERGENCE_THRESHOLD ||
+          !Number.isFinite(next) || !Number.isFinite(speed)) this.snapTo(this._target);
+        else return this._emit(next, speed, tick, timer);
+      }
+      if (tick === this._run) this._schedule(timer);
     };
     this._run = tick;
     try {
@@ -190,7 +187,7 @@ export class MotionValue {
     this._value = value;
     this._velocity = velocity;
     let failure: [unknown] | undefined;
-    this._listeners.forEach((off, cb) => {
+    this._listeners?.forEach((off, cb) => {
       try { cb(value); }
       catch (error) {
         off();

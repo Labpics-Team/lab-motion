@@ -94,6 +94,17 @@ describe('Одна пружина от события до удаления со
     }
   });
 
+  it('синхронная смена цели из часов сохраняет новый запуск', async () => {
+    const clock = frames();
+    const requestFrame = Object.assign(clock.requestFrame, { now() { y.setTarget(200, 100); return 0; } });
+    const y = new MotionValue({ initial: 0, spring, requestFrame });
+    y.setTarget(100);
+    expect(clock.pending).toBe(1);
+    clock.step(2100);
+    expect(y.value).toBe(200);
+    expect(await y.finished).toEqual({ status: 'finished' });
+  });
+
   it('первый кадр броска уже прошёл расстояние от момента отпускания', () => {
     const clock = frames();
     const y = new MotionValue({ initial: 100, initialVelocity: -1000, spring: { mass: 1, stiffness: 100, damping: 20 }, requestFrame: clock.requestFrame });
