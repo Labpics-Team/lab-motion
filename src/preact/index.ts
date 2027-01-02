@@ -11,9 +11,9 @@
  * CSS-переходом.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { MotionValue, MotionValueOptions } from '../motion-value.js';
-import { createBoundValue, DEFAULT_SPRING, springInputs, type SpringOptions } from '../internal/binding-value.js';
+import { commitBoundValue, createBoundValue, DEFAULT_SPRING, springInputs, type SpringOptions } from '../internal/binding-value.js';
 
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -38,10 +38,7 @@ export function useMotionValue(
     requestFrame,
   }), [...springInputs(spring), requestFrame]);
 
-  useEffect(() => {
-    current.current = mv;
-    return () => mv.destroy();
-  }, [mv]);
+  useLayoutEffect(() => commitBoundValue(current, mv), [mv]);
 
   return mv;
 }
@@ -65,13 +62,13 @@ export function useSpring(
   const [value, setValue] = useState<number>(target);
   const mv = useMotionValue(target, spring, requestFrame);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return mv.onChange((v) => {
       setValue(v);
     });
   }, [mv]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prefersReducedMotion()) {
       // snapTo одновременно валидирует target, гасит полёт и эмитит
       // в уже подписанный Preact state без дублирования политики ядра.

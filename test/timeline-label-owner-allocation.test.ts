@@ -66,3 +66,16 @@ describe('timeline label ownership allocation ceiling', () => {
     expect(countConstructionMaps(false, true)).toBe(normal + 1);
   });
 });
+
+it('copies an exact label before interpreting its name as an offset', () => {
+  const tl = createTimeline({ segments: [{ from: 0, to: 1, duration: 10 }], requestFrame: () => 1 });
+  tl.label('part', 1);
+  tl.label('part+=5', 7);
+  tl.label('copy', 'part+=5');
+  tl.seek('copy');
+  expect(tl.time).toBe(7);
+  tl.label('relative', 'part+=3');
+  tl.seek('relative');
+  expect(tl.time).toBe(4);
+  tl.cancel();
+});

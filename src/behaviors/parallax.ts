@@ -41,8 +41,12 @@ export function createParallax(container: Layer, layers: Iterable<readonly [Laye
   const saved = new Map<Layer, () => void>();
   active.add(container);
   style.transform = 'none';
-  if (depth) style.transformStyle = 'preserve-3d';
-  else style.setProperty(offset, 'translate(0px,0px)');
+  if (depth) {
+    // The shear moves a layer by x * (gain - originZ). Our zero is the plane.
+    reset.push(remember(style, 'transform-origin'));
+    style.transformOrigin = '0 0';
+    style.transformStyle = 'preserve-3d';
+  } else style.setProperty(offset, 'translate(0px,0px)');
   for (const [node, gain] of gains) {
     active.add(node);
     const layer = node.style;

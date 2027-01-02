@@ -12,7 +12,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, createElement, useState, StrictMode, type Dispatch, type SetStateAction } from 'react';
+import { act, createElement, useState, useInsertionEffect, StrictMode, type Dispatch, type SetStateAction } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useSpring, useMotionValue, useMotionStyle, useReducedMotion } from '../src/react/index.js';
 import { MotionValue } from '../src/motion-value.js';
@@ -690,4 +690,25 @@ describe('useReducedMotion — реактивное системное пред�
     expect(fake.listenerCount()).toBe(0); // destroy() снял слушателя
     container.remove();
   });
+});
+
+it('a spring picks up a frame delivered between render and commit', () => {
+  const clock = makeClock();
+  let active!: MotionValue;
+  function DeliverFrame({ response }: { response: number }) {
+    useInsertionEffect(() => { clock.drain(1); }, [response]);
+    return null;
+  }
+  function Item({ response }: { response: number }) {
+    active = useMotionValue(0, { response }, clock.requestFrame);
+    return createElement(DeliverFrame, { response });
+  }
+  mount(createElement(Item, { response: 500 }));
+  const first = active;
+  first.setTarget(100);
+  clock.drain(3);
+  const position = first.value;
+  act(() => mounted.at(-1)!.root.render(createElement(Item, { response: 300 })));
+  expect(first.value).toBeGreaterThan(position);
+  expect([active.value, active.velocity]).toEqual([first.value, first.velocity]);
 });

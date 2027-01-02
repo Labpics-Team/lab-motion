@@ -33,3 +33,14 @@ export function createBoundValue(opts: MotionValueOptions & { spring: SpringOpti
     requestFrame: opts.requestFrame ?? asRequestFrame(),
   });
 }
+
+/** A frame may have arrived after render. Transfer the last pose before subscribing. */
+export function commitBoundValue(slot: { current: MotionValue | null }, next: MotionValue): () => void {
+  const prior = slot.current;
+  if (prior && !next._epoch) {
+    next._value = next._target = prior.value;
+    next._velocity = prior.velocity;
+  }
+  slot.current = next;
+  return () => next.destroy();
+}

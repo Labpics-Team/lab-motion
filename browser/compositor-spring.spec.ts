@@ -228,7 +228,7 @@ test('шторка сохраняет импульс при развороте �
     const now = document.timeline.currentTime;
     const closing = visibility.setPresent(false);
     const replacement = el.getAnimations()[0]!;
-    const after = read();
+    const visible = read();
     // Время старта задано до возврата из retarget. Без этого браузер
     // примет следующий кадр за нулевой и повторит старое положение.
     const start = replacement.startTime;
@@ -236,6 +236,10 @@ test('шторка сохраняет импульс при развороте �
     // Ждущий play() — реальная ошибка даже при одинаковых отсчётах.
     const anchored = !replacement.pending && replacement.timeline === document.timeline
       && start != null && now != null && Math.abs(Number(start) - Number(now)) < .1;
+    // Compare the two curves at the exact handoff time as well. The live
+    // sample above can already be ~0.05px ahead at the spring's current speed.
+    replacement.currentTime = 0;
+    const after = read();
     replacement.currentTime = 16;
     const next = read();
     const held = sheet.beginFollow({ timeStamp: 86 });
@@ -247,12 +251,13 @@ test('шторка сохраняет импульс при развороте �
     visibility.destroy();
     sheet.destroy();
     el.remove();
-    return { before, after, next, held, interrupted, closed,
+    return { before, visible, after, next, held, interrupted, closed,
       now, start, anchored,
       css: CSS.supports('transition', 'transform ' + springCSS(spring)) };
   });
   expect(result.css).toBe(true);
   expect(result.anchored, JSON.stringify(result)).toBe(true);
+  expect(Math.abs(result.visible - result.before)).toBeLessThan(.1);
   expect(result.after).toBeCloseTo(result.before, 1);
   expect(result.next).toBeLessThan(result.after);
   expect(result.held).toBeCloseTo(result.next, 1);

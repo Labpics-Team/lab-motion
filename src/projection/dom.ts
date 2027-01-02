@@ -223,7 +223,8 @@ function linkParents(measured: Map<DomProjectionElement, MeasuredNode>): void {
       cursor = composedParent(cursor);
     }
     const known = cursor && memo.get(cursor);
-    let parent = cursor && known !== false ? measured.get(cursor)?.id ?? known ?? null : null;
+    // Beyond the traversal limit cursor has not been checked for cycles.
+    let parent = cursor && known !== undefined && known !== false ? measured.get(cursor)?.id ?? known : null;
     while (path.length) {
       const item = path.pop()!;
       memo.set(item, parent);

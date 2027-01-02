@@ -206,3 +206,31 @@ test('The visible pose survives zero speed and resumes on the same native effect
     expect(sameWhileHeld && sameAfterResume).toBe(true);
   }
 });
+
+test('two spring retargets in the same turn inherit the native speed once', async ({ page }) => {
+  const values = await page.evaluate(async () => {
+    const { animate, playhead } = await import('/browser/.artifacts/motion-root.js');
+    const sample = async (rate: number, twice: boolean) => {
+      const el = document.body.appendChild(document.createElement('div'));
+      const duration = 500 * rate;
+      const run = playhead(animate(el, { x: [0, 100] }, { duration, ease: 'linear' }));
+      await Promise.resolve();
+      const effect = el.getAnimations()[0]!;
+      run.timeScale = rate;
+      await effect.ready;
+      effect.currentTime = duration / 2;
+      const spring = { response: 420, bounce: .2 };
+      if (twice) animate(el, { x: 200 }, { spring });
+      const next = animate(el, { x: 300 }, { spring });
+      next.seek(45);
+      const x = new DOMMatrixReadOnly(getComputedStyle(el).transform).m41;
+      next.stop();
+      el.remove();
+      return x;
+    };
+    return [await sample(1, false), await sample(2, false), await sample(2, true)] as const;
+  });
+  expect(values[0]).toBeGreaterThan(50);
+  expect(values[1]).toBeCloseTo(values[0], 1);
+  expect(values[2]).toBeCloseTo(values[0], 1);
+});

@@ -331,3 +331,26 @@ it('мгновенный уход не разрешает удаление, по
   expect(await p.finished).toEqual({ status: 'failed', present: false, error });
   expect(p.state).toBe('failed');
 });
+
+it('a finished getter can hand its controller to a new phase during cancellation', async () => {
+  const task = deferred();
+  let handoff = false;
+  const controller = {
+    cancel: task.cancel,
+    setTarget() {},
+    get finished() {
+      if (handoff) { handoff = false; presence.setPresent(true); }
+      return task.finished;
+    },
+  };
+  const presence = create({ enter: () => controller });
+  const first = presence.setPresent(true);
+  handoff = true;
+  const exit = presence.setPresent(false);
+  expect(task.cancel).not.toHaveBeenCalled();
+  task.finish();
+  expect((await first).status).toBe('superseded');
+  expect((await exit).status).toBe('superseded');
+  expect(await presence.finished).toEqual({ status: 'finished', present: true });
+  presence.destroy();
+});

@@ -4,7 +4,7 @@ import {
   useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
 } from 'react';
 import type { MotionValue, RequestFrameFn } from '../motion-value.js';
-import { createBoundValue, DEFAULT_SPRING, springInputs, type SpringOptions } from '../internal/binding-value.js';
+import { commitBoundValue, createBoundValue, DEFAULT_SPRING, springInputs, type SpringOptions } from '../internal/binding-value.js';
 import { renderTemplateValue } from '../internal/template.js';
 import { createMotionConfig } from '../a11y/index.js';
 
@@ -25,10 +25,7 @@ export function useMotionValue(initial: number, spring?: SpringOptions, requestF
     requestFrame,
   }), [...springInputs(spring), requestFrame]);
   // Commit ownership before refs attach, without destroying the value on StrictMode effect replay.
-  useInsertionEffect(() => {
-    current.current = mv;
-    return () => mv.destroy();
-  }, [mv]);
+  useInsertionEffect(() => commitBoundValue(current, mv), [mv]);
   return mv;
 }
 
