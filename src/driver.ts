@@ -2,11 +2,11 @@ import { MotionParamError } from './errors.js';
 import { CONVERGENCE_THRESHOLD, FIXED_DT_S, MAX_FRAMES } from './internal/constants.js';
 import { prefersReducedMotion, type MatchMediaLike } from './internal/media-query.js';
 import { defaultRequestFrame } from './internal/request-frame.js';
-import { resolveSpring } from './internal/resolve-spring.js';
+import { springSettings } from './internal/resolve-spring.js';
 import { finite, releaseTime } from './internal/spring-loop.js';
 import type { RequestFrameFn } from './motion-value.js';
 import type { MotionSpring } from './internal/types.js';
-import { springUnchecked } from './spring.js';
+import { springUnchecked, validateSpringForFrameLoop } from './spring.js';
 
 /** Опции для createDriver(). */
 export interface DriverOptions {
@@ -62,8 +62,9 @@ export function createDriver(opts: DriverOptions): AnimationControls {
   const { from, to, spring: input, onStep, requestFrame = defaultRequestFrame, initialTimeScale = 1 } = opts;
   if (!Number.isFinite(from)) throw new MotionParamError('LM026: finite from required');
   if (!Number.isFinite(to)) throw new MotionParamError('LM027: finite to required');
-  const spring = resolveSpring(input);
-  const bounded = opts.clamp ?? !input.bounce;
+  const [spring, defaultClamp] = springSettings(input);
+  validateSpringForFrameLoop(spring);
+  const bounded = opts.clamp ?? defaultClamp;
   const range = to - from;
   const { timeUnit = 's' } = opts;
   if (timeUnit !== 'ms' && timeUnit !== 's') throw new MotionParamError('LM185: timeUnit must be ms or s');

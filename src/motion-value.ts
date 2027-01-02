@@ -1,6 +1,6 @@
 import { defaultRequestFrame } from './internal/request-frame.js';
 import { validateSpringForFrameLoop } from './spring.js';
-import { toPhysics } from './internal/resolve-spring.js';
+import { springSettings } from './internal/resolve-spring.js';
 import { finite, releaseTime, schedule, type SpringLoop } from './internal/spring-loop.js';
 import type { MotionResult, MotionSpring, SpringParams } from './internal/types.js';
 
@@ -172,7 +172,8 @@ export class PhysicalMotionValue {
  */
 export class MotionValue extends PhysicalMotionValue {
   constructor({ initial, initialVelocity, spring, clamp, requestFrame }: MotionValueOptions) {
-    super({ initial: finite(initial), spring: toPhysics(spring), clamp: clamp ?? !spring.bounce, initialVelocity, requestFrame });
+    const [params, bounded] = springSettings(spring);
+    super({ initial, spring: params, clamp: clamp ?? bounded, initialVelocity, requestFrame });
   }
 
   declare private _pending?: Promise<MotionResult>;

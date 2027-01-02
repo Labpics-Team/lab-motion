@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { asRequestFrame, createFrameLoop } from '../src/frame/index.js';
-import { drive, MotionValue, type MotionValueOptions } from '../src/driver/index.js';
+import { createDriver, drive, MotionValue, type MotionValueOptions } from '../src/driver/index.js';
 import { createPresenceTransition } from '../src/presence/index.js';
 import { createSpring } from '../src/solid/index.js';
 import { fromBounce } from '../src/spring/index.js';
@@ -231,6 +231,36 @@ describe('Одна пружина от события до удаления со
     clock.step(2016);
     expect(await value.finished).toEqual({ status: 'finished' });
     expect(value.value).toBe(2);
+    expect(clock.pending).toBe(0);
+  });
+
+  it('физика и ограничение отскока используют один снимок параметров', async () => {
+    const clock = frames();
+    const requestFrame = Object.assign(clock.requestFrame, { now: () => 0 });
+    let reads = 0;
+    const config = () => {
+      let seen = false;
+      return {
+        response: 360,
+        get bounce() {
+          reads++;
+          if (seen) return 0;
+          seen = true;
+          return .5;
+        },
+      };
+    };
+    const value = new MotionValue({ initial: 0, spring: config(), requestFrame });
+    let driven = 0, controlled = 0;
+    const one = drive({ from: 0, to: 100, spring: config(), requestFrame, onStep: n => { driven = n; } });
+    const two = createDriver({ from: 0, to: 100, spring: config(), requestFrame, onStep: n => { controlled = n; } });
+    value.setTarget(100);
+    clock.step(200);
+    expect(value.value).toBeGreaterThan(116);
+    expect([driven, controlled]).toEqual([value.value, value.value]);
+    clock.step(2000);
+    await Promise.all([one, two, value.finished]);
+    expect(reads).toBe(3);
     expect(clock.pending).toBe(0);
   });
 });

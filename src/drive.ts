@@ -2,7 +2,7 @@ import { MotionParamError } from './errors.js';
 import { prefersReducedMotion, type MatchMediaLike } from './internal/media-query.js';
 import { defaultRequestFrame } from './internal/request-frame.js';
 import { validateSpringForFrameLoop, type SpringParams } from './spring.js';
-import { toPhysics } from './internal/resolve-spring.js';
+import { springSettings } from './internal/resolve-spring.js';
 import { finite, releaseTime, schedule } from './internal/spring-loop.js';
 import type { MotionValueOptions } from './motion-value.js';
 
@@ -19,7 +19,7 @@ export interface DriveOptions extends Omit<MotionValueOptions, 'initial'> {
 
 /** Run once. Bounded properties such as opacity move monotonically toward the goal. */
 export function drive(opts: DriveOptions): Promise<void> {
-  return driveWith(opts, toPhysics);
+  return driveWith(opts, springSettings);
 }
 
 export type PhysicalDriveOptions = Omit<DriveOptions, 'spring'> & { readonly spring: SpringParams };
@@ -29,14 +29,14 @@ export function drivePhysical(opts: PhysicalDriveOptions): Promise<void> {
 }
 
 // Both callers share the exact same endpoint, reduced-motion and delivery semantics.
-function driveWith(opts: DriveOptions, normalize?: typeof toPhysics): Promise<void> {
+function driveWith(opts: DriveOptions, normalize?: typeof springSettings): Promise<void> {
   const { from, to, spring: input, onStep, initialVelocity = 0, requestFrame = defaultRequestFrame } = opts;
   if (!Number.isFinite(from)) throw new MotionParamError('LM023: finite from required');
   if (!Number.isFinite(to)) throw new MotionParamError('LM024: finite to required');
   if (!Number.isFinite(initialVelocity)) throw new MotionParamError('LM025: finite initialVelocity required');
-  const spring = normalize ? normalize(input) : input as SpringParams;
+  const [spring, bounded] = normalize ? normalize(input) : [input as SpringParams, true];
   validateSpringForFrameLoop(spring);
-  const clamp = opts.clamp ?? !input.bounce;
+  const clamp = opts.clamp ?? bounded;
   const range = to - from;
   if (from === to || prefersReducedMotion(opts.matchMedia) || !Number.isFinite(range)) {
     if (from !== to) onStep(to);
