@@ -1,10 +1,6 @@
 import { MotionParamError } from '../errors.js';
-import { CONVERGENCE_THRESHOLD } from '../internal/constants.js';
 import { solveSpring } from '../internal/solver.js';
-import {
-  settleTimeAtRestUpperBound,
-  type SpringParams,
-} from '../spring.js';
+import type { SpringParams } from '../spring.js';
 
 /** Один узел linear(): нормализованный прогресс + доля времени в процентах. */
 export interface SpringNode {
@@ -14,13 +10,12 @@ export interface SpringNode {
   readonly percent: number;
 }
 
-// N ограничивает стоимость и задаёт первую касательную. Для τ=t/T
-// берём ту же границу ускорения, что и при выборе шага, в точке τ=0.
-// При N ≥ √(M/(2ε)) шаг 1/N даёт ошибку хорды ≤ ε/4.
 // Внутренняя рабочая точка. Считываем оба числа до следующего вызова пользовательского кода.
 export const scratch = { value: 0, velocity: 0 };
 
-const BASE_GRID_FLOOR = 24;
+// N ограничивает стоимость и задаёт первую касательную. Для τ=t/T
+// берём ту же границу ускорения, что и при выборе шага, в точке τ=0.
+// При N ≥ √(M/(2ε)) шаг 1/N даёт ошибку хорды ≤ ε/4.
 const BASE_GRID_MIN = 32;
 export const BASE_GRID_MAX = 4096;
 
@@ -38,13 +33,11 @@ function springCompileHorizon(
   const delta = omega2 - alpha * alpha;
   const d = Math.sqrt(Math.abs(delta));
   const rate = delta >= 0 ? alpha : omega2 / (alpha + d);
-  if (v0) {
-    // t·exp(-rt/16) ≤ 16/(er) < 6/r. С оставшейся экспонентой 15r/16
-    // эта оценка конечна даже при совпадении корней, когда d = 0.
-    const amplitude = 1 + Math.abs(v0 - rate) * Math.min(1 / d, 6 / rate);
-    return Math.log(4 * amplitude / tolerance) / (15 / 16 * rate);
-  }
-  return settleTimeAtRestUpperBound(params) + Math.max(0, Math.log(CONVERGENCE_THRESHOLD * 16 / tolerance)) / rate;
+  // t·exp(-rt/16) ≤ 16/(er) < 6/r. При v₀=0 та же граница нужна и
+  // для ω·q — отклика на единичный импульс в общей сетке root:
+  // ω ≤ r+d, поэтому ω·min(1/d, 6/r) ≤ 1+r·min(1/d, 6/r).
+  const amplitude = 1 + Math.abs(v0 - rate) * Math.min(1 / d, 6 / rate);
+  return Math.log(4 * amplitude / tolerance) / (15 / 16 * rate);
 }
 
 export function restingHorizon(params: SpringParams, tolerance: number): number {
@@ -62,7 +55,7 @@ export function requiredGridSize(
   const curvature = Math.hypot(w * v, w * w - params.damping / params.mass * settle * v);
   const raw = Math.sqrt(curvature / (2 * tolerance));
   // Целое ≥ BASE_GRID_MIN, NaN или Infinity: сравнение с пределом отсекает оба сбоя.
-  return Math.max(BASE_GRID_MIN, Math.ceil(raw) + BASE_GRID_FLOOR);
+  return Math.max(BASE_GRID_MIN, Math.ceil(raw));
 }
 
 /** Консервативное число интервалов до учёта затухания. */
