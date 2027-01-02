@@ -206,17 +206,17 @@ export function compilePlan(options: CompositorPlanOptions, maxValueError?: numb
     tolerance = Math.min(tolerance, maxValueError / Math.abs(to - from));
   }
 
-  const { fill, composite, format } = options;
   const artifact = compileSpringExecutionArtifactTupleUnchecked(spring, v0, tolerance);
   const samples = artifact[1];
   const explicit = requiresExplicitSpringKeyframes();
-  const keyframes = springKeyframes(property, from, to, format, samples, explicit);
+  const timing = springTiming(artifact, explicit, options.fill, options.composite);
+  const keyframes = springKeyframes(property, from, to, options.format, samples, explicit);
   const nodes: SpringNode[] = [];
   for (let i = 0; i < samples.length; i += 2)
     nodes.push({ percent: samples[i]!, progress: samples[i + 1]! });
   return {
     keyframes,
-    ...springTiming(artifact, explicit, fill, composite),
+    ...timing,
     nodes,
   };
 }
@@ -270,8 +270,7 @@ export function readCompositorSpring(
  * CSS linear(). SSR-safe: среда читается только внутри вызова, без цели
  * проверяется Element.prototype.animate. Оба решения мемоизированы в detect.ts.
  */
-export function supportsCompositor(target?: unknown): boolean {
-  if (target === undefined && typeof Element !== 'undefined') target = Element.prototype;
+export function supportsCompositor(target: unknown = globalThis.Element?.prototype): boolean {
   return resolveCompositorTierCode(target, undefined) === 0;
 }
 

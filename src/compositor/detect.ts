@@ -161,8 +161,8 @@ export function resolveCompositorTierCodeFromCapability(
   }
   // 3. WAAPI нет → живой rAF-движок. SSR-ярлык, если нет ни DOM, ни планировщика.
   return requestFrame !== undefined ||
-    typeof document !== 'undefined' ||
-    typeof window !== 'undefined'
+    globalThis.document !== undefined ||
+    globalThis.window !== undefined
       ? 2
       : 4;
 }
