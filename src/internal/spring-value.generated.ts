@@ -13,7 +13,7 @@ export function makeSpringValueSampler(params: SpringParams, v0: number): (t: nu
     return t => {
       if (t <= 0) return 0;
       const decay = Math.exp(-alpha * t);
-      const cosD = w ? Math.cos(w * t) : 1;
+      const cosD = Math.cos(w * t);
       const sinD = w ? Math.sin(w * t) : t;
       const mode = B * sinD - cosD;
       return 1 + decay * mode;

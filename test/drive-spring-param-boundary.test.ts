@@ -223,7 +223,7 @@ describe('drive() spring-param validation is at the boundary — scheduler-indep
           requestFrame: nonDrainingClock,
         });
       } catch (e) {
-        msg = (e as Error).message;
+        msg = (e as MotionParamError).code;
       }
       expect(msg).toBe('LM089');
     });

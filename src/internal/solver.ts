@@ -37,13 +37,14 @@ export function solveSpring(
       const alpha = zeta * omega0;
       const w = omega0 * Math.sqrt(1 - zeta * zeta);
       const decay = Math.exp(-alpha * t);
-      const cosD = w ? Math.cos(w * t) : 1;
+      const cosD = Math.cos(w * t);
       const sinD = w ? Math.sin(w * t) : t;
       const scale = w ? w : 1;
       const B = (v0 - alpha) / scale;
       const mode = B * sinD - cosD;
       value = 1 + decay * mode;
-      velocity = decay * ((w ? w * (sinD + B * cosD) : B) - alpha * mode);
+      // d/dt, с учётом B·w + α = v0. При w=0 sinD=t, B=v0−α.
+      velocity = decay * (v0 * cosD + (w - alpha * B) * sinD);
       if (basis !== undefined) {
         basis._valueV0 = decay * sinD / scale;
         basis._velocityV0 = decay * (cosD - alpha * sinD / scale);

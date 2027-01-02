@@ -542,7 +542,7 @@ class Surface {
       });
       if (retained) return now;
       if (overwrite) paintedSince = now;
-      this._render(false, action === 'stop');
+      this._render(seek && !this._tracks.some(ended), action === 'stop');
       for (const track of selected) {
         if (!owns(track)) continue;
         if (action === 'stop') this._end(track, false);

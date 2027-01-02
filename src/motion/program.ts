@@ -114,7 +114,7 @@ export interface Flight {
   _tolerance: number;
   _duration: number;
   _points: number[];
-  _ease?: string;
+  _curve?: [number, number, string];
 }
 const flights: Flight[] = [];
 export function materialize(seg: Segment): Flight | undefined {
@@ -147,13 +147,14 @@ export function materialize(seg: Segment): Flight | undefined {
 }
 
 function curve(flight: Flight, speed = 0, distance = 1): string {
-  if (!speed && flight._ease) return flight._ease;
+  const last = flight._curve;
+  if (last && last[0] === speed && last[1] === distance) return last[2];
   const points = flight._points;
   let text = 'linear(0';
   for (let i = 3; i < points.length - 3; i += 3)
     text += `,${distance * points[i + 1]! + speed * points[i + 2]!} ${points[i]! * 100 / flight._duration}%`;
   text += `,${distance})`;
-  if (!speed) flight._ease = text;
+  flight._curve = [speed, distance, text];
   return text;
 }
 
@@ -178,16 +179,13 @@ export function nativeFrames(tracks: readonly { _program: Program; _segment: Seg
     if (Math.min(a, b) < 0 || Math.max(a, b) > 1) return;
   }
   function pose(segs: readonly Segment[], p: number, q?: number): string | number {
-    if (!state) {
-      const seg = segs[0]!, from = seg._from[0]!, to = seg._to[0]!;
-      return q === undefined ? p ? to : from : from + (to - from) * p + (seg._velocity[0] ?? 0) * q;
-    }
     for (let i = 0; i < tracks.length; i++) {
       const seg = segs[i]!, from = seg._from[0]!, to = seg._to[0]!;
-      // Endpoints are already exact. Don't subtract and add a large origin again.
-      state[tracks[i]!._program._key] = q === undefined ? p ? to : from : from + (to - from) * p + (seg._velocity[0] ?? 0) * q;
+      const value = q === undefined ? p ? to : from : from + (to - from) * p + (seg._velocity[0] ?? 0) * q;
+      if (!state) return value;
+      state[tracks[i]!._program._key] = value;
     }
-    return transform(state, xy);
+    return transform(state!, xy);
   }
   const times: number[] = [], values: (string | number)[] = [], eases: string[] = [], flights: (Flight | undefined)[] = [];
   const add = (segs: readonly Segment[], time: number, p: number, q: number | undefined, ease: string): void => {
@@ -253,13 +251,11 @@ export function nativeFrames(tracks: readonly { _program: Program; _segment: Seg
   }
   const duration = times[times.length - 1]!;
   if (!(duration > 0)) return;
-  if (count === 1 && times.length === 2)
-    return [state ? { transform: [values[0] as string, values[1] as string] } : { opacity: [values[0] as number, values[1] as number] },
-      eases[0]!, flights, duration];
-  const offset = times.map(t => t / duration);
-  if (count === 1) return [{ offset, transform: values as string[] }, 'linear', flights, duration];
-  return [state ? { offset, transform: values as string[], easing: eases } : { offset, opacity: values as number[], easing: eases },
-    'linear', flights, duration];
+  const frames: PropertyIndexedKeyframes = { [state ? 'transform' : 'opacity']: values as string[] | number[] };
+  if (count === 1 && times.length === 2) return [frames, eases[0]!, flights, duration];
+  frames.offset = times.map(t => t / duration);
+  if (count > 1) frames.easing = eases;
+  return [frames, 'linear', flights, duration];
 }
 
 export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1, flights?: readonly (Flight | undefined)[],

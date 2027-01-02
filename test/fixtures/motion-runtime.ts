@@ -26,7 +26,7 @@ export function harness(native = false) {
   const element = { style: {
     setProperty(key: string, value: string) { values.set(key, value); writes.push([key, value]); },
     getPropertyValue(key: string) { return values.get(key) ?? ''; },
-  }, ...(native ? { animate(input: Keyframe[] | { transform?: string[]; opacity?: number[]; offset?: number[] }, timing: KeyframeAnimationOptions) {
+  }, ...(native ? { animate(input: Keyframe[] | { transform?: string[]; opacity?: number[]; offset?: number[]; easing?: string[] }, timing: KeyframeAnimationOptions) {
     const keys = Array.isArray(input) ? input : (input.transform ?? input.opacity!).map((value, i) => ({
       [input.transform ? 'transform' : 'opacity']: value, offset: input.offset?.[i] ?? i,
       ...(Array.isArray(input.easing) ? { easing: input.easing[i] } : {}),

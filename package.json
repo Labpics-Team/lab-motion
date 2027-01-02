@@ -1,6 +1,6 @@
 {
   "name": "@labpics/motion",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": false,
   "description": "Interruptible springs and drag gestures for the web. Reveal a whole list in under 1 kB gzip. Zero dependencies.",
   "license": "MIT",
@@ -550,6 +550,8 @@
     "check:static": "pnpm audit --audit-level moderate && pnpm check:cycles && pnpm check:error-catalog && pnpm typecheck && pnpm typecheck:browser && pnpm typecheck:motion-program",
     "check:docs-drift": "node scripts/check-docs-drift.mjs",
     "size": "node scripts/size-gate.mjs",
+    "bench:race": "node scripts/bench-race.mjs",
+    "bench:freeze": "node bench/freeze.mjs",
     "bench": "node scripts/bench.mjs",
     "bench:retention": "node --expose-gc scripts/bench-retention.mjs",
     "bench:latency": "node scripts/bench-latency.mjs",

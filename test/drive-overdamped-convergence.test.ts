@@ -70,7 +70,7 @@ describe('overdamped spring rejected at drive() boundary — no MAX_FRAMES stall
           matchMedia: noReduceMedia(),
         });
       } catch (e) {
-        msg = (e as Error).message;
+        msg = (e as MotionParamError).code;
       }
       expect(msg).toBe('LM091');
     });

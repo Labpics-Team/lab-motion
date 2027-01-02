@@ -12,7 +12,7 @@ type Digit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 export type MotionParamErrorCode = `LM${Digit}${Digit}${Digit}`;
 
 /** Последний непрерывный код каталога; contract-тест сверяет его с docs/errors.md. */
-export const LAST_MOTION_PARAM_ERROR_CODE: MotionParamErrorCode = 'LM184';
+export const LAST_MOTION_PARAM_ERROR_CODE: MotionParamErrorCode = 'LM185';
 
 /** Thrown when caller-supplied physics parameters are invalid (invariant 2). */
 export class MotionParamError extends Error {
