@@ -1,0 +1,59 @@
+import { MotionParamError } from '../errors.js';
+import type { RequestFrameFn } from '../motion-value.js';
+import { CONVERGENCE_THRESHOLD, FIXED_DT_S, MAX_FRAMES } from './constants.js';
+import { defaultRequestFrame, frameTime } from './request-frame.js';
+import { solveSpring } from './solver.js';
+import type { SpringParams } from './types.js';
+
+export function finite(value: number): number {
+  if (!Number.isFinite(value)) throw new MotionParamError('LM045: finite number required');
+  return value;
+}
+
+export function releaseTime(request: RequestFrameFn): number | undefined {
+  return request === defaultRequestFrame ? frameTime() : request.now?.();
+}
+
+const sample = { value: 0, velocity: 0 };
+
+/** One clock per uninterrupted run. A replacement only changes the next input. */
+export interface SpringLoop {
+  _spring: SpringParams | null;
+  _requestFrame: RequestFrameFn | null;
+  _run?: (() => void) | null;
+  _last?: number;
+  _start?: number;
+  _elapsed: number;
+  _count: number;
+  _v0: number;
+  _epoch?: number;
+  _step(position: number, speed: number, done: boolean): [unknown] | void;
+  _fail(error: unknown): void;
+}
+
+export function schedule(loop: SpringLoop, timer?: boolean): void {
+  // Undefined while requesting, true on admission, false after delivery. A late
+  // host callback cannot steal the timer's frame or advance a successor.
+  let ready: boolean | undefined;
+  const tick = loop._run = (ts?: number): void => {
+    if (tick !== loop._run) return;
+    if (ready === undefined) timer = true;
+    if (!ready) return;
+    ready = false;
+    const revision = loop._epoch;
+    const elapsed = loop._elapsed = ts === undefined ? loop._elapsed + FIXED_DT_S
+      : ((loop._last = ts) - (loop._start ??= ts)) / 1000;
+    const { value, velocity } = solveSpring(loop._spring!, elapsed, loop._v0, sample);
+    const failure = revision === loop._epoch && loop._step(value, velocity,
+      (++loop._count >= MAX_FRAMES && elapsed <= 0) || Math.max(Math.abs(1 - value), Math.abs(velocity)) < CONVERGENCE_THRESHOLD);
+    try { if (tick === loop._run) schedule(loop, timer); }
+    finally { if (failure) throw failure[0]; }
+  };
+  try {
+    if (!timer && loop._requestFrame!(tick) !== 0 && !timer) ready = true;
+    else if (tick === loop._run) setTimeout(() => { ready = timer = true; tick(); });
+  } catch (error) {
+    if (tick !== loop._run) throw error;
+    loop._fail(error);
+  }
+}

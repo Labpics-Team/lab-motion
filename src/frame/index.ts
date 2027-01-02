@@ -27,7 +27,8 @@
  * трогает rAF только при первой подписке.
  */
 
-import { type RequestFrameFn } from '../motion-value.js';
+import type { RequestFrameFn } from '../motion-value.js';
+import { frameTime } from '../internal/request-frame.js';
 
 export interface FrameCallbackOptions {
   /**
@@ -286,26 +287,17 @@ export function createFrameLoop(options?: { requestFrame?: RequestFrameFn }): Fr
  */
 export const frame: FrameLoop = createFrameLoop();
 
-/**
- * Адаптер к шву инъекции ядра: превращает цикл в RequestFrameFn, сажая
- * MotionValue/drive/driver на ОДИН общий кадр (закрывает D11: N живых
- * значений = один rAF, не N). Зависимость инвертирована: ядро про ./frame
- * не знает — адаптер входит через существующий opts.requestFrame.
- *
- * Заявка = once-подписка фазы update: ядро перезаявляется из собственного
- * тика, и батч-семантика цикла (заявка из тика → следующий кадр)
- * воспроизводит семантику нативного rAF один-в-один. Handle всегда
- * ненулевой: 0 по контракту ядра означает non-draining тест-клок и включил
- * бы параллельный setTimeout-путь (класс двойного цикла — Finding 3).
- *
- * Дисциплина фаз: тики значений (и, значит, onChange-эмиты) исполняются в
- * фазе update — потребитель, пишущий DOM синхронно из onChange, пишет в
- * update, не в render. Нужна строгая read→update→render запись — буферизуй
- * значение в onChange и пиши из своей render-подписки этого же цикла.
- */
-export function asRequestFrame(loop: FrameLoop = frame): RequestFrameFn {
-  return (cb) => {
+function adapt(loop: FrameLoop) {
+  return (cb: (ts?: number) => void) => {
     loop.update(cb, { once: true });
     return 1;
   };
+}
+
+let shared: RequestFrameFn | undefined;
+
+/** Only numeric consumers need the adapter or its release clock. */
+export function asRequestFrame(loop: FrameLoop = frame): RequestFrameFn {
+  if (loop !== frame) return adapt(loop);
+  return shared ??= Object.assign(adapt(frame), { now: frameTime });
 }

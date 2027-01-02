@@ -120,6 +120,29 @@ describe('MotionValue: непрерывное слежение без потер
     values.forEach(value => value.destroy());
   });
 
+  it('возврат к той же цели в одной пачке начинает движение от последнего броска', async () => {
+    const host = clock();
+    const value = new MotionValue({ initial: 0, spring: critical, clamp: false, requestFrame: host.requestFrame });
+    value.setTarget(100, 0);
+    host.step(80);
+    const { value: x, velocity: v, finished: previous } = value;
+    value.setTarget(-80, 100);
+    const interim = value.finished;
+    value.setTarget(100, 140);
+    const last = value.finished;
+    expect(await Promise.all([previous, interim])).toEqual([{ status: 'stopped' }, { status: 'stopped' }]);
+    expect(host.pending).toHaveLength(1);
+    host.step(156);
+    const expected = criticalStep(x, v, 100, .016);
+    expect(value.value).toBeCloseTo(expected.x, 9);
+    expect(value.velocity).toBeCloseTo(expected.v, 9);
+    value.snapTo(100);
+    expect(value.finished).toBe(last);
+    expect(await last).toEqual({ status: 'finished' });
+    value.destroy(); host.step(180);
+    expect(host.pending).toHaveLength(0);
+  });
+
   it('retarget из onChange использует уже опубликованный snapshot времени', () => {
     const host = clock();
     const value = new MotionValue({ initial: 0, spring: critical, clamp: false, requestFrame: host.requestFrame });

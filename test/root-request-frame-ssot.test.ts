@@ -4,7 +4,8 @@ const shared = vi.hoisted(() => ({
   schedule: vi.fn((_cb: (ts?: number) => void): number => 1),
 }));
 
-vi.mock('../src/internal/request-frame.js', () => ({
+vi.mock('../src/internal/request-frame.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/internal/request-frame.js')>(),
   defaultRequestFrame: shared.schedule,
 }));
 
