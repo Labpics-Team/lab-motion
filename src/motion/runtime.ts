@@ -18,7 +18,7 @@ function supports(easing: string): boolean {
   const host = globalThis.CSS;
   if (!host) return false;
   // У сгенерированных пружин одна грамматика CSS при любой длине кривой.
-  if (easing.startsWith('linear(')) easing = 'linear(0,1)';
+  if (easing.startsWith('linear(')) easing = 'linear(0, 1)';
   const saved = cachedSupport;
   if (saved && saved[0] === host && saved[1] === host.supports && saved[2] === easing) return saved[3];
   return (cachedSupport = [host, host.supports, easing, host.supports('animation-timing-function', easing)])[3];
@@ -44,7 +44,7 @@ export function targets(input: MotionTarget, root?: ParentNode): Element[] {
     if (Symbol.iterator in selected) {
       let count = 0;
       for (const item of selected as Iterable<Element>) {
-        if (++count > MAX_CHANNELS) failMotion(`length: 0…${MAX_CHANNELS}`);
+        if (++count > MAX_CHANNELS) failMotion('Лимит значений');
         result.add(item);
       }
     } else {
@@ -346,7 +346,10 @@ class Surface {
       const style = (this._element as HTMLElement).style;
       style.setProperty(this._key, this._text(intermediate, freeze));
       if (this._nextTransforms) {
-        if (!intermediate && !keep) this._written = this._inline();
+        // Matrices collapse full turns. Keep their CSS identity even during
+        // scrubbing, so a failed write cannot lose a previously accepted turn.
+        this._written = (intermediate || keep) && translation(this._nextTransforms)
+          ? undefined : this._inline();
         // Утверждаем только принятую браузером позу.
         const previous = this._transforms;
         this._transforms = this._nextTransforms;
@@ -527,8 +530,7 @@ class Surface {
       });
       if (retained) return now;
       if (overwrite) paintedSince = now;
-      // The inline fingerprint is needed after a channel is released. During
-      // scrubbing, reading it back serializes CSS on every paused element.
+      // Reading inline CSS back from every paused card serializes its transform.
       this._render(false, action === 'stop', seek && !selected.some(ended));
       for (const track of selected) {
         if (!owns(track)) continue;

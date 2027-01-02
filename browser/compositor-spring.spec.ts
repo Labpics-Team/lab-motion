@@ -218,17 +218,24 @@ test('шторка сохраняет импульс при развороте �
       onGone() { gone++; },
     });
     const read = () => new DOMMatrix(getComputedStyle(el).transform).m42;
+    // Take the input on a real document frame. During initial navigation the
+    // timeline may still be unresolved, particularly in a new Firefox tab.
+    await new Promise(resolve => requestAnimationFrame(resolve));
     const opening = visibility.setPresent(true);
     const first = el.getAnimations()[0]!;
     first.currentTime = 70;
     const before = read();
+    const now = document.timeline.currentTime;
     const closing = visibility.setPresent(false);
     const replacement = el.getAnimations()[0]!;
     const after = read();
     // Время старта задано до возврата из retarget. Без этого браузер
     // примет следующий кадр за нулевой и повторит старое положение.
     const start = replacement.startTime;
-    const now = replacement.timeline!.currentTime;
+    // Firefox округляет два чтения часов независимо (319.86 и 319.84 мс).
+    // Ждущий play() — реальная ошибка даже при одинаковых отсчётах.
+    const anchored = !replacement.pending && replacement.timeline === document.timeline
+      && start != null && now != null && Math.abs(Number(start) - Number(now)) < .1;
     replacement.currentTime = 16;
     const next = read();
     const held = sheet.beginFollow({ timeStamp: 86 });
@@ -241,11 +248,11 @@ test('шторка сохраняет импульс при развороте �
     sheet.destroy();
     el.remove();
     return { before, after, next, held, interrupted, closed,
-      anchored: start != null && now != null && Math.abs(Number(start) - Number(now)) < .01,
+      now, start, anchored,
       css: CSS.supports('transition', 'transform ' + springCSS(spring)) };
   });
   expect(result.css).toBe(true);
-  expect(result.anchored).toBe(true);
+  expect(result.anchored, JSON.stringify(result)).toBe(true);
   expect(result.after).toBeCloseTo(result.before, 1);
   expect(result.next).toBeLessThan(result.after);
   expect(result.held).toBeCloseTo(result.next, 1);
