@@ -25,6 +25,7 @@ const bundles = { waapi: 'var lib = {};' };
 if (withLinear) {
   Object.assign(versions, { npm060: '0.6.0', motion: '15.0.3', gsap: '3.15.1', animejs: '5.1.0' });
   bundles['waapi-reuse'] = bundles.waapi;
+  bundles['waapi-retime'] = bundles.waapi;
 }
 for (const [name, version] of Object.entries(versions)) {
   const dir = name === 'lab' ? root : name === 'npm060' ? baseline : resolve(rivals, 'node_modules', name);
@@ -89,7 +90,8 @@ try {
   }
   for (const count of counts) for (const scenario of scenarios) {
     const spring = scenario.startsWith('spring-');
-    const ids = spring ? ['waapi', 'lab'] : names.filter(n => n !== 'waapi-reuse' || !scenario.startsWith('start'));
+    const ids = spring ? ['waapi', 'lab'] : names.filter(n =>
+      n === 'waapi-retime' ? scenario.startsWith('reverse') : n !== 'waapi-reuse' || !scenario.startsWith('start'));
     const orders = makeRoundRobinOrders(ids, rounds, 42);
     const rows = Object.fromEntries(ids.map(n => [n, { idle: [], busy: [], poses: [] }]));
     for (const order of orders) for (const mode of ['idle', 'busy', 'poses']) for (const name of order) {

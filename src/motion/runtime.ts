@@ -44,12 +44,12 @@ export function targets(input: MotionTarget, root?: ParentNode): Element[] {
     if (Symbol.iterator in selected) {
       let count = 0;
       for (const item of selected as Iterable<Element>) {
-        if (count++ === MAX_CHANNELS) failMotion('Неверная длина списка');
+        if (++count > MAX_CHANNELS) failMotion(`length: 0…${MAX_CHANNELS}`);
         result.add(item);
       }
     } else {
       const list = selected as ArrayLike<Element>, length = list.length;
-      if (!Number.isSafeInteger(length) || length < 0 || length > MAX_CHANNELS) failMotion('Неверная длина списка');
+      if (!Number.isSafeInteger(length) || length < 0 || length > MAX_CHANNELS) failMotion(`length: 0…${MAX_CHANNELS}`);
       for (let i = 0; i < length; i++) result.add(list[i]!);
     }
     nodes = [...result];
@@ -240,8 +240,6 @@ function sameOrigin(segment: Segment, current: Origin): boolean {
     same(segment._velocity, current._velocity);
 }
 
-const nativeProperties = ['transform', 'opacity'];
-
 class Surface {
   _tracks: readonly Track[] = [];
   _track(key: string): Track | undefined {
@@ -339,7 +337,7 @@ class Surface {
     }
     return format(this._key, track._value, segment._unit);
   }
-  _render(intermediate?: boolean, freeze?: boolean): void {
+  _render(intermediate?: boolean, freeze?: boolean, keep?: boolean): void {
     if (!this._tracks.length) return;
     this._lock(true);
     const effect = this._native;
@@ -348,7 +346,7 @@ class Surface {
       const style = (this._element as HTMLElement).style;
       style.setProperty(this._key, this._text(intermediate, freeze));
       if (this._nextTransforms) {
-        if (!intermediate) this._written = this._inline();
+        if (!intermediate && !keep) this._written = this._inline();
         // Утверждаем только принятую браузером позу.
         const previous = this._transforms;
         this._transforms = this._nextTransforms;
@@ -429,7 +427,7 @@ class Surface {
       const first = active[0]!, seg = first._program._segments[0]!;
       const element = this._element, key = this._key;
       const delay = seg._at;
-      const ready = !this._promoteAfterPaint && nativeProperties.includes(key) && first._rate > 0 &&
+      const ready = !this._promoteAfterPaint && (this._transforms || key === 'opacity') && first._rate > 0 &&
         typeof element.animate === 'function' && active.every(t => !t._paused && t._rate === first._rate &&
           t._elapsed === first._elapsed && t._stamp === first._stamp && t._duration === first._duration &&
           t._program._segments[0]!._at === delay);
@@ -529,7 +527,9 @@ class Surface {
       });
       if (retained) return now;
       if (overwrite) paintedSince = now;
-      this._render(false, action === 'stop');
+      // The inline fingerprint is needed after a channel is released. During
+      // scrubbing, reading it back serializes CSS on every paused element.
+      this._render(false, action === 'stop', seek && !selected.some(ended));
       for (const track of selected) {
         if (!owns(track)) continue;
         if (action === 'stop') this._end(track, false);

@@ -28,6 +28,15 @@ export async function scene({ name, scenario, count, mode }) {
   let startTime, from = 0, to = 0;
   function native(xs) {
     const now = document.timeline.currentTime;
+    // A linear return to the original pose can reuse the entire path.
+    // Stretch the full reversed path so the travelled fraction lasts duration.
+    if (name === 'waapi-retime' && startTime !== undefined) {
+      const elapsed = now - startTime;
+      const full = duration / Math.min(1, elapsed / duration);
+      const timing = { direction: 'reverse', duration: full, delay: elapsed + duration - full };
+      for (const effect of effects) effect.effect.updateTiming(timing);
+      return;
+    }
     if (startTime !== undefined) from += (to - from) * Math.min(1, (now - startTime) / duration);
     startTime = now;
     to = xs[0] / outbound[0];
