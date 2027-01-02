@@ -48,7 +48,7 @@ const compactPanel = { ...spring.smooth, damping: 40 };
 | Вызов | Когда подходит |
 | --- | --- |
 | `springFromDurationBounce(0.36, 0.2)` из `@labpics/motion/tokens` | Масса равна 1, `bounce` от 0 включительно до 1 не включительно |
-| `fromBounce({ duration: 0.36, bounce: 0.2 })` из `@labpics/motion/spring` | Можно задать `mass` и использовать `bounce` от −1 до 1 включительно. При `1` колебания не затухают |
+| `fromBounce({ response: 360, bounce: 0.2 })` или `fromBounce({ duration: 0.36, bounce: 0.2 })` из `@labpics/motion/spring` | Можно задать `mass` и использовать `bounce` от −1 до 1 включительно. При `1` колебания не затухают |
 
 Здесь обе функции дают одинаковую пружину. При `mass = 1` и периоде `T`
 получаем `ω₀ = 2π / T`, `stiffness = ω₀²`, `damping = 2(1 − bounce)ω₀`.

@@ -50,7 +50,7 @@ class LayoutRun implements Playback {
   readonly finished: Promise<MotionResult>;
   constructor(root: Element, mutate: () => void | Promise<void>, options?: LayoutOptions) {
     const config = timing(options as MotionOptions | undefined);
-    if (!config._cssEase) failMotion('layout использует CSS easing');
+    if (!config._cssEase) failMotion('layout: нужен CSS easing');
     const win = root.ownerDocument.defaultView;
     const reduced = config._reduced || win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
     // Layout already owns normalized progress. It needs timing, not a CSS parser.
@@ -145,7 +145,7 @@ class LayoutRun implements Playback {
 /** Обновляет приложение один раз; временные снимки принадлежат браузеру. */
 export function layout(root: Element, mutate: () => void | Promise<void>, options?: LayoutOptions): Playback {
   if (!root?.ownerDocument || typeof root.getBoundingClientRect !== 'function' || !(root as HTMLElement).style)
-    failMotion('layout ожидает DOM-элемент');
-  if (typeof mutate !== 'function') failMotion('layout ожидает функцию изменения DOM');
+    failMotion('layout: нужен Element');
+  if (typeof mutate !== 'function') failMotion('layout: нужна функция');
   return new LayoutRun(root, mutate, options);
 }

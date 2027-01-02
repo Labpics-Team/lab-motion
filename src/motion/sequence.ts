@@ -43,7 +43,7 @@ export function runSequence(engine: Runtime, steps: readonly SequenceStep[], opt
     }, terminal);
     for (const { _group, _program: path, _reduced } of step) {
       count += path._segments.length;
-      if (count > MAX_CHANNELS) failMotion('Слишком много сегментов');
+      if (count > MAX_CHANNELS) failMotion('Лимит сегментов');
       let channels = merged.get(_group._element);
       if (!channels) merged.set(_group._element, channels = Object.create(null) as Record<string, SequenceDraft>);
       let channel = channels[path._key];

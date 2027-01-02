@@ -36,7 +36,7 @@ export function targets(input: MotionTarget, root?: ParentNode): Element[] {
   const selected = typeof input === 'string'
     ? (root ?? globalThis.document)?.querySelectorAll(input)
     : input;
-  if (!selected || typeof selected !== 'object') failMotion('Нужен элемент с CSS style');
+  if (!selected || typeof selected !== 'object') failMotion('Нужен Element со style');
   let nodes: Element[];
   if ('style' in selected) nodes = [selected as Element];
   else {
@@ -57,7 +57,7 @@ export function targets(input: MotionTarget, root?: ParentNode): Element[] {
   for (const element of nodes) {
     const style = (element as HTMLElement)?.style;
     if (typeof style?.getPropertyValue !== 'function' || typeof style.setProperty !== 'function')
-      failMotion('Нужен элемент с CSS style');
+      failMotion('Нужен Element со style');
   }
   return nodes;
 }
@@ -327,7 +327,8 @@ class Surface {
       for (const track of this._tracks) state[track._program._key] = track._value[0]!;
       // При управлении нужна точность полной формы (см. seek(1 мс)).
       const xy = translation(state);
-      return xy && !state.x && !state.y ? 'none' : transform(state, xy && intermediate);
+      // Chromium rounds a lone translation to fewer decimals when the pose is held.
+      return xy && !state.x && !state.y ? 'none' : transform(state, xy) + (xy && !intermediate ? ' scale(1)' : '');
     }
     const track = this._tracks[0]!, segment = track._segment;
     if (segment._theme) {
@@ -399,8 +400,11 @@ class Surface {
     if (!this._tracks.length || this._token) return;
     let write = !!this._native, promote = false;
     for (const track of this._tracks) {
-      const path = track._program, first = path._segments[0]!;
-      if (track._elapsed >= track._duration || !track._live && !(this._transforms && first._timing._spring && path._identity)) write = true;
+      const path = track._program;
+      // A target-only transform starts at the displayed pose. Rewriting it before
+      // launch would invalidate style for every sibling. Custom clocks can resample it.
+      const current = this._transforms && path._identity && this._engine._host === defaultHost;
+      if (track._elapsed >= track._duration || !track._live && !current) write = true;
       else if (track._live) promote = true;
     }
     if (write) {
@@ -458,7 +462,6 @@ class Surface {
           if (effect.pending && effect.playState === 'running' && effect.playbackRate > 0) {
             const time = Number(effect.currentTime);
             effect.startTime = start - time / effect.playbackRate;
-            effect.currentTime = time;
           }
         } catch (error) { this._fail(error); }
       });
@@ -550,8 +553,10 @@ class Surface {
         if (!this._tracks.some(moving)) this._engine._idle(this);
       }
     } catch (error) { this._fail(error); return now; }
-    if (this._promoteAfterPaint && !--this._promoteAfterPaint) try { this._reconcile(); }
-    catch { /* Reconcile уже отклонил своих владельцев; остальные поверхности продолжают кадр. */ }
+    // Finish every CSS write before the first native launch can force style resolution.
+    if (this._promoteAfterPaint && !--this._promoteAfterPaint) this._engine._after(() => {
+      try { this._reconcile(); } catch { /* Reconcile has already rejected the owners. */ }
+    });
     return now;
   }
 }

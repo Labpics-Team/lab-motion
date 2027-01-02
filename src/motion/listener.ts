@@ -4,7 +4,7 @@ import { MotionError } from './model.js';
 /** Регистрация имеет собственную идентичность и очищается также после once/abort. */
 export function listen(elements: readonly EventTarget[], type: string, callback: EventListener,
   options: AddEventListenerOptions | undefined, owner: Set<() => void>, active: () => boolean): () => void {
-  if (typeof callback !== 'function') throw new MotionError('on ожидает функцию');
+  if (typeof callback !== 'function') throw new MotionError('on: нужна функция');
   const capture = Boolean(options?.capture), once = Boolean(options?.once);
   const passive = options?.passive, inputSignal = options?.signal;
   const registration: AddEventListenerOptions = { capture, once,
@@ -27,7 +27,7 @@ export function listen(elements: readonly EventTarget[], type: string, callback:
     for (const target of targets) {
       try { target.removeEventListener(type, invoke, capture); } catch (error) { errors.push(error); }
     }
-    rethrow(errors, 'Не удалось снять подписки');
+    rethrow(errors, 'Ошибка отписки');
   }
   function invoke(this: EventTarget, event: Event): void {
     if (released || !retained.has(this)) return;
@@ -48,7 +48,7 @@ export function listen(elements: readonly EventTarget[], type: string, callback:
     }
   } catch (error) {
     try { release(); }
-    catch (cleanup) { throw new AggregateError([error, cleanup], 'Ошибки подписки и очистки'); }
+    catch (cleanup) { throw new AggregateError([error, cleanup], 'Ошибка подписки и отписки'); }
     throw error;
   }
   if (!active()) release();

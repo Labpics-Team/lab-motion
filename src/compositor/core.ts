@@ -180,7 +180,7 @@ export function validateFinite(value: number): number {
 
 function validateProperty(property: string): string {
   if (typeof property !== 'string' || !property) throw new MotionParamError('LM010: property required');
-  if (/^(offset|easing|composite)$/.test(property)) throw new MotionParamError('LM011: reserved WAAPI property');
+  if (/^(offset|easing|composite)$/.test(property)) throw new MotionParamError('LM011: reserved property');
   return property;
 }
 

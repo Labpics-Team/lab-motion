@@ -52,7 +52,7 @@ function own<T extends Disposable>(releases: Set<() => void>, resource: T, activ
 }
 
 export function scope(root: ParentNode, defaults?: MotionOptions): MotionScope {
-  if (typeof root?.querySelectorAll !== 'function') failMotion('scope: нужен DOM-контейнер');
+  if (typeof root?.querySelectorAll !== 'function') failMotion('scope: нужен контейнер');
   let owner: ParentNode | undefined = root;
   let settings: MotionOptions = snapshotOptions(defaults);
   const releases = new Set<() => void>();
@@ -82,16 +82,16 @@ export function scope(root: ParentNode, defaults?: MotionOptions): MotionScope {
     layout(mutate, options): Playback {
       if (!owner) return stopped;
       const root = owner as Element;
-      if (typeof root.getBoundingClientRect !== 'function') failMotion('layout требует Element-контейнер');
+      if (typeof root.getBoundingClientRect !== 'function') failMotion('layout: нужен Element');
       const { times: _times, stagger: _stagger, ...defaults } = settings;
       return adopt(layout(root, mutate, mergeOptions(defaults as MotionOptions, options) as LayoutOptions));
     },
     value(initial): MotionValue {
-      if (!owner) failMotion('Область уже освобождена');
+      if (!owner) failMotion('scope закрыт');
       return own(releases, value(initial), owner !== undefined);
     },
     scope(root, defaults): MotionScope {
-      if (!owner) failMotion('Область уже освобождена');
+      if (!owner) failMotion('scope закрыт');
       return own(releases, scope(root, mergeOptions(settings, defaults)), owner !== undefined);
     },
     on(target, event, listener, options): () => void {
@@ -106,7 +106,7 @@ export function scope(root: ParentNode, defaults?: MotionOptions): MotionScope {
       // Resources returned by in-flight callbacks see the closed scope when adopted.
       const errors = attemptAll(releases, release => release());
       releases.clear();
-      rethrow(errors, 'Ошибки освобождения scope');
+      rethrow(errors, 'Ошибка scope.dispose');
     },
   };
 }

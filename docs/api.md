@@ -72,6 +72,12 @@ animate('.hint', { opacity: 1 }, {
 
 ### Управление и завершение
 
+Команды контроллера работают сразу. В браузере Motion читает исходные позы
+и передаёт эффекты текущей группы браузеру в микрозадаче до отрисовки.
+Если вы вызываете `element.getAnimations()` сразу после `animate()`, дождитесь
+`await Promise.resolve()`. Для синхронного доступа к самим объектам
+`Animation` используйте `@labpics/motion/native`.
+
 `animate`, `sequence`, `layout` и `value.animate` возвращают `Playback`.
 
 ```typescript
@@ -337,9 +343,41 @@ await cards.finished
 или оставьте настройки по умолчанию. Нужна поддержка Web Animations,
 копирования `KeyframeEffect` и `linear()` для пружины.
 
+Если дизайн-система хранит `response` в миллисекундах, преобразуйте токен
+один раз. Одну и ту же пружину можно передать в `/native` и во все входы,
+которые принимают физические параметры.
+
+```js
+import { fromBounce } from '@labpics/motion/spring'
+import { animate } from '@labpics/motion/native'
+
+const spring = fromBounce({ response: 360, bounce: 0.2 })
+await animate('.card', { translate: '240px' }, { spring }).finished
+```
+
 Общий `finished` относится к первому запуску. После повтора через `play()`
 читайте `finished` у каждого `Animation`. Чтобы менять `x` и `y` независимо
 и подхватывать скорость на ходу, возьмите `animate` из `@labpics/motion`.
+
+## Параллакс на общей плоскости
+
+Когда слои следуют за одним указателем, достаточно одного значения на всю сцену.
+Разместите слои непосредственно в отдельном контейнере с `position: relative`.
+Задайте слоям `position: absolute`. Чем выше коэффициент, тем ближе слой.
+
+```ts
+import { createParallax } from '@labpics/motion/behaviors'
+
+const scene = createParallax(plane, [[sky, 0.2], [hills, 0.6], [trees, 1]])
+scene.move(80, 20) // деревья сместятся на 80 и 20 px, небо на 16 и 4 px
+scene.dispose()    // при размонтировании
+```
+
+Для управления по горизонтали можно передать `scene.move` в `value.onChange`.
+При размонтировании сначала отпишитесь. До `dispose()` плоскость владеет
+`transform` контейнера и слоёв, а в плоском режиме ещё и порядком наложения.
+Вынесите обрезку, прозрачность, перспективу и фильтры во внешнюю обёртку.
+Если у элементов разные цели или часы, задайте каждому собственное движение.
 
 <a id="управляемая-перестановка-behaviorsreorder"></a>
 

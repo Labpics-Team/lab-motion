@@ -30,7 +30,7 @@ export function springSettings(input: MotionSpring): [physics: SpringParams, cla
 }
 
 export function resolveSpring(input: MotionSpring): SpringParams {
-  const [spring] = springSettings(input);
+  const spring = springSettings(input)[0];
   validateSpringForFrameLoop(spring);
   return spring;
 }

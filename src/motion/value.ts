@@ -32,7 +32,7 @@ export function value(initial: number = 0): MotionValue {
         try {
           rethrow(attemptAll([...listeners], ([listener, registration]) => {
             if (listeners.get(listener) === registration) listener(next);
-          }), 'Ошибка подписки на движение');
+          }), 'Ошибка подписки');
         } catch (error) { owner._error(error); throw error; }
         finally { owner._notifications--; owner._complete(); }
       });
@@ -53,12 +53,12 @@ export function value(initial: number = 0): MotionValue {
       if (live) start(number(next, 'value'), { duration: 0 });
     },
     animate(next, options): Playback {
-      if (!live) failMotion('Значение уже освобождено');
+      if (!live) failMotion('value закрыт');
       return start(next, options);
     },
     subscribe(listener): () => void {
       if (!live) return () => {};
-      if (typeof listener !== 'function') failMotion('subscribe ожидает функцию');
+      if (typeof listener !== 'function') failMotion('subscribe: нужна функция');
       const token = {};
       listeners.set(listener, token);
       // Сохранённый off не удерживает callback и не снимает новую регистрацию.

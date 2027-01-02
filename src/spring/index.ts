@@ -137,7 +137,20 @@ export interface FromBounceOptions {
  * duration=100, bounce=0, mass=1 → ω₀=2π/100, ζ=1, k≈0.0039478, c≈0.1256637;
  * bounce=1 → damping=0 (незатухающая — математический факт, не ошибка).
  */
-export function fromBounce(options: FromBounceOptions): SpringParams {
+export function fromBounce(options: FromBounceOptions | {
+  /** Период в миллисекундах, как у animate и MotionValue. */
+  readonly response: number;
+  readonly bounce?: number;
+  readonly mass?: number;
+  readonly duration?: never;
+}): SpringParams {
+  if ('response' in options) {
+    if ('duration' in options) throw new MotionParamError('LM093: use response in ms or duration in seconds');
+    const { response, bounce = 0, mass } = options;
+    checkPositive(response);
+    checkBounce(bounce);
+    return exactParams(2000 * Math.PI / response, 1 - bounce, massOf(mass));
+  }
   checkPositive(options.duration);
   checkBounce(options.bounce);
   const omega0 = (2 * Math.PI) / options.duration;

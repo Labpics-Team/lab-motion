@@ -162,14 +162,26 @@ export default defineConfig({
     await build({
       entry: interactive, config: false, format: ['esm', 'cjs'],
       splitting: true, clean: false, treeshake: true, sourcemap: false,
-      minify: 'terser', esbuildPlugins: [sharedFramePlugin],
-      terserOptions: {
-        // Один словарь приватных имён для всех частей, включая поля кадра.
-        nameCache: {},
-        get compress() { return { passes: 3, pure_getters: true }; },
-        get mangle() { return { properties: { regex: /^_/ } }; },
-      },
+      minify: false, esbuildPlugins: [sharedFramePlugin],
     });
+    // Terser назначает имена полям по порядку обхода. У параллельных
+    // чанков этого порядка нет. Делим словарь в пределах одного формата.
+    const cache = { esm: {}, cjs: {} };
+    const parts = [
+      ...readdirSync('dist').filter(name => /^chunk-.+\.c?js$/.test(name)),
+      ...Object.keys(interactive).flatMap(name => [name + '.js', name + '.cjs']),
+    ];
+    for (const name of parts.sort()) {
+      const file = join('dist', name);
+      const esm = name.endsWith('.js');
+      const { code } = await minify(readFileSync(file, 'utf8'), {
+        module: esm, toplevel: true, nameCache: esm ? cache.esm : cache.cjs,
+        compress: { passes: 3, pure_getters: true, reduce_funcs: false },
+        mangle: { properties: { regex: /^_/ } },
+      });
+      if (!code) throw new Error('Empty output: ' + file);
+      writeFileSync(file, code);
+    }
     await makeSharedFrameBrowserNative();
   },
 });

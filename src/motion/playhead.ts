@@ -13,7 +13,7 @@ export function playhead(playback: Playback): MotionPlayback {
     reverse() {},
   };
   if (stoppedView && playback === stoppedView) return stoppedView;
-  if (!(playback instanceof Run)) failMotion('playhead: неподдерживаемый Playback');
+  if (!(playback instanceof Run)) failMotion('playhead: нужен Playback');
   const run = playback;
   if (run._capture) return run as Run & MotionPlayback;
   if (!Object.isExtensible(run) || 'time' in run || 'timeScale' in run || 'reverse' in run)

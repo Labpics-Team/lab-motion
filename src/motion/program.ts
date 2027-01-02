@@ -85,7 +85,7 @@ export function segment(from: Point, to: Point, velocity: readonly number[], tim
 export function program(key: string, from: Point, values: readonly MotionScalar[], authored: boolean, timing: Timing, initialVelocity: readonly number[], offset = 0, source?: readonly MotionScalar[]): Program {
   const start = authored ? 1 : 0, count = values.length - start;
   const times = authored ? timing._times : undefined;
-  if (times && times.length !== values.length) failMotion('times: другая длина');
+  if (times && times.length !== values.length) failMotion('times: нужна метка для каждого значения');
   if (timing._spring && count > 1) failMotion('keyframes: duration/ease');
   const _segments = new Array<Segment>(count);
   const duration = timing._duration ?? 0;
@@ -130,8 +130,10 @@ export function materialize(seg: Segment): Flight | undefined {
   // хорды сохраняем касательную, даже если цель в точке отпускания.
   for (let t = 0; ;) {
     sampleSpringBasisUnchecked(spring, t, basis);
-    const step = Math.min(springStep(w, c, basis._value, basis._velocity, tolerance),
-      springStep(w, c, w * basis._valueV0, w * basis._velocityV0, tolerance, 0));
+    // The error of a chord of length h is at most h²·max|a|/8.
+    // The extent already pays for both bases (|distance| + |v₀/ω|).
+    const step = Math.min(springStep(w, c, basis._value, basis._velocity, 2 * tolerance),
+      springStep(w, c, w * basis._valueV0, w * basis._velocityV0, 2 * tolerance, 0));
     const next = t + (t ? step : step / 4);
     if (!(next > t) || points.length >= 3 * BASE_GRID_MAX) return;
     if (t) points.push(t * 1000, basis._value, basis._valueV0);
