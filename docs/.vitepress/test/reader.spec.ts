@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
 import { expect, test } from '@playwright/test';
 
 const pkg = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));
@@ -23,6 +25,8 @@ test('start, read and navigate without runtime failures', async ({ page, baseURL
   await page.goto('');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru-RU');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Lab Motion');
+  await expect(page.getByRole('table')).toContainText('@labpics/motion/compositor/follow');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: info.outputPath('home.png'), fullPage: true });
   await page.getByRole('link', { name: 'Начать', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Начало работы[\s\u200b]*$/);
@@ -32,6 +36,37 @@ test('start, read and navigate without runtime failures', async ({ page, baseURL
   await page.locator('main').getByRole('link', { name: 'Полный API' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^API[\s\u200b]*$/);
   expect(failures).toEqual([]);
+});
+
+test('the first HTML example works when copied into an empty page', async ({ page, context }) => {
+  await page.goto('getting-started.html');
+  const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8');
+  const spec = readme.match(/^pnpm add (.+)$/m)![1];
+  await expect(page.getByRole('main')).toContainText(`pnpm add ${spec}`);
+  const html = await page.locator('main .language-html code').first().textContent();
+  const url = `https://cdn.jsdelivr.net/npm/${spec}/${pkg.exports['.'].import.default.slice(2)}`;
+  const demo = await context.newPage();
+
+  // Exercise the exact URL readers copy, even before npm has this release.
+  await demo.route('**/*', route => {
+    if (route.request().url() !== url) return route.abort();
+    const entry = fileURLToPath(new URL('../../../src/motion/index.ts', import.meta.url));
+    const { outputFiles } = buildSync({ entryPoints: [entry], bundle: true, format: 'esm', write: false });
+    return route.fulfill({ contentType: 'text/javascript', headers: { 'Access-Control-Allow-Origin': '*' },
+      body: outputFiles[0].text });
+  });
+  await demo.setContent(html!);
+  await expect(demo.getByRole('button', { name: 'День' })).toHaveAttribute('aria-pressed', 'true');
+  await demo.getByRole('button', { name: 'Год' }).click();
+  const week = demo.getByRole('button', { name: 'Неделя' });
+  await week.click();
+  await expect(week).toHaveAttribute('aria-pressed', 'true');
+  const bar = demo.locator('.period span');
+  await expect.poll(async () => {
+    const target = (await week.boundingBox())!;
+    const actual = (await bar.boundingBox())!;
+    return Math.max(Math.abs(actual.x - target.x), Math.abs(actual.width - target.width));
+  }).toBeLessThan(1);
 });
 
 test('search finds an API and returns to the reader', async ({ page }) => {
