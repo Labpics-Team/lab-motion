@@ -15,3 +15,10 @@ export interface SpringParams {
   /** Non-negative finite damping coefficient (N·s/m). Zero = undamped. */
   readonly damping: number;
 }
+
+/** Both spellings work in Node without the DOM type library. */
+export type MotionSpring =
+  | { readonly response?: number; readonly bounce?: number; readonly mass?: never; readonly stiffness?: never; readonly damping?: never }
+  | (SpringParams & { readonly response?: never; readonly bounce?: never });
+
+export type MotionResult = Readonly<{ status: 'finished' | 'stopped' }>;

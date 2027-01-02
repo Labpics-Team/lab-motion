@@ -1,9 +1,8 @@
 import { tryParseValue } from '../value/parse.js';
-import { settleTimeUpperBound } from '../spring.js';
 import { sampleSpringBasisUnchecked, type MutableSpringBasis } from '../internal/solver.js';
-import { tryCompileSpringExecutionArtifactTupleUnchecked, type SpringExecutionArtifactTuple, type SpringExecutionRequest } from '../compositor/curve.js';
-import { sampleSerializedSpringIntoUnchecked } from '../compositor/sample.js';
-import { failMotion, number, type Timing } from './model.js';
+import { springStep, BASE_GRID_MAX, restingHorizon } from '../compositor/segmenter.js';
+import type { SpringParams } from '../spring.js';
+import { failMotion, isVariable, number, type Timing } from './model.js';
 import type { MotionScalar } from './types.js';
 
 export const TRANSFORMS: Readonly<Record<string, number>> = { x: 0, y: 0, rotate: 0, skewX: 0, skewY: 0, scaleX: 1, scaleY: 1 };
@@ -29,10 +28,12 @@ export function format(key: string, value: readonly number[], unit: string): str
   const n = key === 'opacity' ? Math.max(0, Math.min(1, value[0]!)) : value[0]!;
   return `${n}${unit}`;
 }
-export function transform(values: Readonly<Record<string, number>>, translationOnly = false): string {
-  const translation = `translate(${values.x}px,${values.y}px)`;
-  // Полная топология сохраняется для любой активной оси помимо x/y.
-  return translationOnly ? translation : `${translation} rotate(${values.rotate}deg) skew(${values.skewX}deg,${values.skewY}deg) scale(${values.scaleX},${values.scaleY})`;
+export function translation(values: Readonly<Record<string, number>>): boolean {
+  return !values.rotate && !values.skewX && !values.skewY && values.scaleX === 1 && values.scaleY === 1;
+}
+export function transform(values: Readonly<Record<string, number>>, xy = false): string {
+  const move = `translate(${values.x}px,${values.y}px)`;
+  return xy ? move : `${move} rotate(${values.rotate}deg) skew(${values.skewX}deg,${values.skewY}deg) scale(${values.scaleX},${values.scaleY})`;
 }
 
 export interface Segment {
@@ -43,47 +44,49 @@ export interface Segment {
   readonly _to: readonly number[];
   readonly _velocity: readonly number[];
   readonly _timing: Timing;
-  _artifact: SpringExecutionArtifactTuple | SpringExecutionRequest | undefined;
+  /** Live CSS endpoint. Numeric coordinates remain available to the sampler. */
+  readonly _theme?: string;
+  /** Допуск для всей траектории, включая вклад начальной скорости. */
+  readonly _tolerance?: number;
 }
 export interface Program {
   readonly _key: string;
   readonly _segments: readonly Segment[];
   readonly _duration: number;
-  /** To-only identity, undefined for authored, null for composed timelines. */
-  readonly _identity: readonly unknown[] | undefined | null;
+  /** Only a single implicit goal can adopt an existing trajectory. */
+  readonly _identity: readonly unknown[] | undefined;
 }
 
-function segment(from: Point, to: Point, velocity: readonly number[], timing: Timing, at: number, duration: number): Segment {
+export function segment(from: Point, to: Point, velocity: readonly number[], timing: Timing, at: number, duration: number, target?: MotionScalar): Segment {
   if (from._unit !== to._unit || from._coordinates.length !== to._coordinates.length)
     failMotion('Разные единицы from/to');
-  let normalized: number | undefined;
+  const spring = timing._spring;
   let extent = 1, speed = 0;
   for (let i = 0; i < from._coordinates.length; i++) {
-    const distance = to._coordinates[i]! - from._coordinates[i]!;
-    number(distance, 'from/to');
-    const v = velocity[i] ?? 0;
-    extent = Math.max(extent, Math.abs(distance));
-    speed = Math.max(speed, Math.abs(v));
-    if (distance === 0) { if (v !== 0) normalized = NaN; }
-    else if (normalized === undefined) normalized = v / distance;
-    else if (normalized !== v / distance) normalized = NaN;
+    const distance = number(to._coordinates[i]! - from._coordinates[i]!, 'from/to');
+    if (spring) {
+      extent = Math.max(extent, Math.abs(distance));
+      speed = Math.max(speed, Math.abs(velocity[i] ?? 0));
+    }
   }
-  let artifact: SpringExecutionArtifactTuple | SpringExecutionRequest | undefined;
-  let length = duration;
-  if (timing._spring) {
-    if (Number.isFinite(normalized ?? 0)) artifact = tryCompileSpringExecutionArtifactTupleUnchecked(timing._spring, normalized ?? 0, Math.min(0.001, 0.05 / extent), undefined, true);
-    length = artifact?.[2] ?? settleTimeUpperBound(timing._spring, speed / extent) * 1000;
+  let tolerance: number | undefined;
+  if (spring) {
+    // v/ω измеряется в тех же единицах, что и путь, даже при нулевом пути.
+    const amplitude = extent + speed / Math.sqrt(spring.stiffness / spring.mass);
+    tolerance = .001 / Math.ceil(amplitude / 50);
+    duration = restingHorizon(spring, tolerance) * 1000;
   }
-  const end = at + length;
-  if (!Number.isFinite(end) || length < 0 || length > 0 && end === at) failMotion('Непредставимая длительность');
-  return { _at: at, _end: end, _unit: from._unit, _from: from._coordinates, _to: to._coordinates, _velocity: velocity, _timing: timing, _artifact: artifact };
+  const end = at + duration;
+  if (!Number.isFinite(end) || duration < 0 || duration > 0 && end === at) failMotion('Непредставимая длительность');
+  const _theme = from._unit === 'color' && target !== undefined && isVariable(target) ? target : undefined;
+  return { _at: at, _end: end, _unit: from._unit, _from: from._coordinates, _to: to._coordinates, _velocity: velocity, _timing: timing, _tolerance: tolerance, _theme };
 }
 
-export function program(key: string, from: Point, values: readonly MotionScalar[], authored: boolean, timing: Timing, initialVelocity: readonly number[], offset = 0): Program {
+export function program(key: string, from: Point, values: readonly MotionScalar[], authored: boolean, timing: Timing, initialVelocity: readonly number[], offset = 0, source?: readonly MotionScalar[]): Program {
   const start = authored ? 1 : 0, count = values.length - start;
   const times = authored ? timing._times : undefined;
-  if (times && times.length !== values.length) failMotion('times: другая длина');
-  if (timing._spring && count > 1) failMotion('keyframes: задайте duration/ease');
+  if (times && times.length !== values.length) failMotion('times: нужна метка для каждого значения');
+  if (timing._spring && count > 1) failMotion('keyframes: duration/ease');
   const _segments = new Array<Segment>(count);
   const duration = timing._duration ?? 0;
   let current = from;
@@ -92,74 +95,225 @@ export function program(key: string, from: Point, values: readonly MotionScalar[
     const a = times?.[i] ?? i / count;
     const b = times?.[i + 1] ?? (i + 1) / count;
     _segments[i] = segment(current, next, i === 0 ? initialVelocity : zeroVelocity, timing,
-      offset + timing._delay + a * duration, (b - a) * duration);
+      offset + timing._delay + a * duration, (b - a) * duration, source?.[i + start]);
     current = next;
   }
   const last = _segments.at(-1)!;
-  const _identity = authored ? undefined : [from._unit, ...last._to, timing._spring?.mass, timing._spring?.stiffness, timing._spring?.damping,
-    timing._duration, timing._cssEase ?? timing._ease, timing._delay + offset];
+  const _identity = authored ? undefined : [last._theme ?? from._unit, ...last._to, timing._spring?.mass, timing._spring?.stiffness, timing._spring?.damping,
+    timing._duration, timing._cssEase ?? timing._ease, last._at];
   return { _key: key, _segments, _duration: last._end, _identity };
 }
 
-export function nativeEase(path: Program): string | undefined {
-  if (path._identity === null || path._segments.length !== 1) return;
-  const first = path._segments[0]!;
-  if (first._unit === 'color') return;
-  if (path._key === 'opacity' && !(Math.min(first._from[0]!, first._to[0]!) >= 0 && Math.max(first._from[0]!, first._to[0]!) <= 1)) return;
-  return first._timing._spring ? materialize(first)?.[0] : first._timing._cssEase;
-}
-
-// The first consumer resolves a validated request; terminal samples never do.
-export function materialize(seg: Segment): SpringExecutionArtifactTuple | undefined {
-  const artifact = seg._artifact;
-  return artifact && artifact[0] === undefined
-    ? seg._artifact = tryCompileSpringExecutionArtifactTupleUnchecked(seg._timing._spring!, artifact[1], artifact[3])
-    : artifact;
-}
-
-// Отсутствующие координаты скорости означают ноль; внутренние сегменты не наследуют скорость.
 export const zeroVelocity: readonly number[] = [];
-
 const basis: MutableSpringBasis = { _value: 0, _valueV0: 0, _velocity: 0, _velocityV0: 0 };
-const springSample = { value: 0, velocity: 0 };
-export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1): string {
+
+// x = from + (to − from)·p + v·q. Одни и те же тройки [t, p, q]
+// обслуживают любые направления, начальные скорости и перехваты.
+export interface Flight {
+  _spring: SpringParams;
+  _tolerance: number;
+  _duration: number;
+  _points: number[];
+  _curve?: [number, number, string];
+}
+const flights: Flight[] = [];
+export function materialize(seg: Segment): Flight | undefined {
+  const spring = seg._timing._spring!, tolerance = seg._tolerance!;
+  const { stiffness, mass, damping } = spring;
+  for (const flight of flights) {
+    const s = flight._spring;
+    if (flight._tolerance === tolerance && s.mass === mass && s.stiffness === stiffness && s.damping === damping) return flight;
+  }
+  const w = Math.sqrt(stiffness / mass), c = damping / mass, duration = restingHorizon(spring, tolerance) * 1000;
+  const points = [0, 0, 0];
+  // Обе компоненты ограничены в одной шкале: p и ω·q. У первой
+  // хорды сохраняем касательную, даже если цель в точке отпускания.
+  for (let t = 0; ;) {
+    sampleSpringBasisUnchecked(spring, t, basis);
+    // The error of a chord of length h is at most h²·max|a|/8.
+    // The extent already pays for both bases (|distance| + |v₀/ω|).
+    const step = Math.min(springStep(w, c, basis._value, basis._velocity, 2 * tolerance),
+      springStep(w, c, w * basis._valueV0, w * basis._velocityV0, 2 * tolerance, 0));
+    const next = t + (t ? step : step / 4);
+    if (!(next > t) || points.length >= 3 * BASE_GRID_MAX) return;
+    if (t) points.push(t * 1000, basis._value, basis._valueV0);
+    else points.push(next * 1000, 0, next);
+    t = t ? next : 2 * next;
+    if (t * 1000 >= duration) break;
+  }
+  points.push(duration, 1, 0);
+  const flight = { _spring: spring, _duration: duration, _tolerance: tolerance, _points: points };
+  if (flights.length === 8) flights.shift();
+  flights.push(flight);
+  return flight;
+}
+
+function curve(flight: Flight, speed = 0, distance = 1): string {
+  const last = flight._curve;
+  if (last && last[0] === speed && last[1] === distance) return last[2];
+  const points = flight._points;
+  let text = 'linear(0';
+  for (let i = 3; i < points.length - 3; i += 3)
+    text += `,${distance * points[i + 1]! + speed * points[i + 2]!} ${points[i]! * 100 / flight._duration}%`;
+  text += `,${distance})`;
+  flight._curve = [speed, distance, text];
+  return text;
+}
+
+export function nativeEase(seg: Segment): string | undefined {
+  if (!seg._timing._spring) return seg._timing._cssEase;
+  const flight = materialize(seg);
+  if (flight) return curve(flight);
+}
+
+/** One set of transform functions for the whole effect, including zero-angle poses. */
+export function nativeFrames(tracks: readonly { _program: Program }[], state?: Record<string, number>):
+    [PropertyIndexedKeyframes, string, (Flight | undefined)[], number] | undefined {
+  const first = tracks[0]!._program._segments, count = first.length, delay = first[0]!._at;
+  let xy = state && translation(state);
+  for (const { _program: path } of tracks) {
+    xy &&= path._key === 'x' || path._key === 'y';
+    if (path._segments.length !== count) return;
+  }
+  const times: number[] = [], values: (string | number)[] = [], eases: string[] = [], flights: (Flight | undefined)[] = [];
+  let s = 0;
+  function add(time: number, p: number, q?: number, ease = 'linear'): void {
+    if (time > (times.at(-1) ?? -1)) times.push(time);
+    const index = times.length - 1;
+    eases[index] = ease;
+    for (const { _program: path } of tracks) {
+      const seg = path._segments[s]!, from = seg._from[0]!, to = seg._to[0]!;
+      const value = q === undefined ? p ? to : from : from + (to - from) * p + (seg._velocity[0] ?? 0) * q;
+      if (!state) { values[index] = value; return; }
+      state[path._key] = value;
+    }
+    values[index] = transform(state!, xy);
+  }
+  for (; s < count; s++) {
+    const start = first[s]!;
+    const at = start._at - delay, spring = start._timing._spring;
+    if (!state && (Math.min(start._from[0]!, start._to[0]!) < 0 || Math.max(start._from[0]!, start._to[0]!) > 1)) return;
+    const ease = start._timing._cssEase;
+    let longest = start, delta = 0, speed = 0, straight = true;
+    for (const { _program } of tracks) {
+      const seg = _program._segments[s]!;
+      if (seg._at !== start._at || seg._timing._spring !== spring) return;
+      if (!spring) {
+        if (!ease || seg._timing._cssEase !== ease || seg._end !== start._end) return;
+        continue;
+      }
+      if (seg._end > longest._end) longest = seg;
+      const d = seg._to[0]! - seg._from[0]!, v = seg._velocity[0] ?? 0;
+      // После умножения двух координат на общий прогресс определитель
+      // может отличаться от нуля на несколько единиц последнего разряда.
+      if (delta || speed) straight &&= Math.abs(d * speed - delta * v) <= 8 * Number.EPSILON * Math.abs(delta * v);
+      else { delta = d; speed = v; }
+    }
+    if (!spring) {
+      add(at, 0, undefined, ease);
+      add(start._end - delay, 1);
+      continue;
+    }
+    const flight = materialize(longest);
+    if (!flight) return;
+    flights[s] = flight;
+    const end = at + flight._duration;
+    if (!straight) {
+      const points = flight._points;
+      add(at, 0);
+      for (let i = 3; i < points.length - 3; i += 3) add(at + points[i]!, points[i + 1]!, points[i + 2]!);
+      add(end, 1);
+      continue;
+    }
+    // При коротком остатке берём за ось сам импульс. linear() может
+    // вернуться к нулю — точка отпускания тогда совпадает с целью.
+    let impulse: number | undefined, distance = 1, ratio = speed;
+    if (speed) {
+      const w = Math.sqrt(spring.stiffness / spring.mass);
+      if (delta && Math.abs(delta) >= Math.abs(speed) / w) ratio /= delta;
+      else {
+        if (!state) return;
+        impulse = 1 / w;
+        distance = delta / (speed / w);
+        ratio = w;
+      }
+    }
+    add(at, 0, undefined, curve(flight, ratio, distance));
+    add(end, impulse ? 0 : 1, impulse);
+  }
+  const duration = times[times.length - 1]!;
+  if (!(duration > 0)) return;
+  const frames: PropertyIndexedKeyframes = { [state ? 'transform' : 'opacity']: values as string[] | number[] };
+  if (count === 1 && times.length === 2) return [frames, eases[0]!, flights, duration];
+  frames.offset = times.map(t => t / duration);
+  if (count > 1) frames.easing = eases;
+  return [frames, 'linear', flights, duration];
+}
+
+export function sample(program: Program, time: number, value: number[], velocity: number[], rate: number = 1, flights?: readonly (Flight | undefined)[],
+  theme?: { _p: number; _dp: number }): Segment {
   const _segments = program._segments;
-  // Terminal time selects the final segment through the same endpoint path.
   let end = _segments.length, at = time >= program._duration ? end - 1 : 0;
   while (at + 1 < end) {
     const middle = (at + end) >>> 1;
     if (time >= _segments[middle]!._at) at = middle;
     else end = middle;
   }
-  const segment = _segments[at]!;
+  const segment = _segments[at]!, flight = flights?.[at];
   const _elapsed = Math.max(0, time - segment._at), duration = segment._end - segment._at;
-  if (time >= segment._end) {
+  if (time >= (flight ? segment._at + flight._duration : segment._end)) {
     for (let i = 0; i < segment._to.length; i++) { value[i] = segment._to[i]!; velocity[i] = 0; }
-    return segment._unit;
+    if (segment._theme && theme) { theme._p = 1; theme._dp = 0; }
+    return segment;
   }
   let p = _elapsed ? Math.min(1, _elapsed / duration) : 0, dp = 0;
-  const artifact = _elapsed && materialize(segment);
-  if (artifact) {
-    sampleSerializedSpringIntoUnchecked(artifact[1], duration, _elapsed, 0, springSample);
-    p = springSample.value; dp = springSample.velocity;
-  } else if (_elapsed && segment._timing._spring) {
+  if (_elapsed && segment._timing._spring) {
+    // Наследуем импульс пружины, а не среднюю скорость на хорде CSS.
+    // Координата при этом остаётся той, которую показал браузер.
     sampleSpringBasisUnchecked(segment._timing._spring, _elapsed / 1000, basis);
-  } else if (_elapsed > 0 && p < 1) {
-    const low = Math.max(0, p - 0.001), high = Math.min(1, p + 0.001);
-    const ease = segment._timing._ease;
-    dp = (ease(high) - ease(low)) * 1000 / ((high - low) * duration);
-    p = ease(p);
+    p = basis._value;
+    dp = basis._velocity;
+    if (flight) {
+      const points = flight._points;
+      let lo = 0, hi = points.length / 3 - 1;
+      while (hi - lo > 1) {
+        const mid = (hi + lo) >>> 1;
+        if (points[mid * 3]! <= _elapsed) lo = mid; else hi = mid;
+      }
+      const i = lo * 3, fraction = (_elapsed - points[i]!) / (points[i + 3]! - points[i]!);
+      p = points[i + 1]! + fraction * (points[i + 4]! - points[i + 1]!);
+      basis._valueV0 = points[i + 2]! + fraction * (points[i + 5]! - points[i + 2]!);
+    }
+  } else if (_elapsed && p < 1) {
+    if (segment._timing._cssEase === 'linear') dp = 1000 / duration;
+    else {
+      const low = Math.max(0, p - 0.001), high = Math.min(1, p + 0.001);
+      const ease = segment._timing._ease;
+      dp = (ease(high) - ease(low)) * 1000 / ((high - low) * duration);
+      p = ease(p);
+    }
   }
   number(p, 'easing'); number(dp, 'easing');
   for (let i = 0; i < segment._from.length; i++) {
-    const a = segment._from[i]!, distance = segment._to[i]! - a;
-    if (_elapsed === 0) { value[i] = a; velocity[i] = time < segment._at ? 0 : segment._velocity[i] ?? 0; }
-    else if (segment._timing._spring && !artifact) {
-      value[i] = a + distance * basis._value + (segment._velocity[i] ?? 0) * basis._valueV0;
-      velocity[i] = distance * basis._velocity + (segment._velocity[i] ?? 0) * basis._velocityV0;
+    const a = segment._from[i]!, distance = segment._to[i]! - a, v = segment._velocity[i] ?? 0;
+    if (!_elapsed) { value[i] = a; velocity[i] = time < segment._at ? 0 : v; }
+    else if (segment._timing._spring) {
+      value[i] = a + distance * p + v * basis._valueV0;
+      velocity[i] = distance * dp + v * basis._velocityV0;
     } else { value[i] = a + distance * p; velocity[i] = distance * dp; }
     if (rate !== 1) velocity[i] = rate === 0 ? 0 : velocity[i]! * rate;
     number(value[i], 'value'); number(velocity[i], 'velocity');
   }
-  return segment._unit;
+  if (segment._theme && theme) { theme._p = p; theme._dp = dp * rate; }
+  return segment;
+}
+
+/** Replace just the target contribution; the initial velocity term stays intact. */
+let relativeRGB: boolean | undefined;
+export function themeColor(segment: Segment, value: readonly number[], p: number): string | undefined {
+  if (relativeRGB ??= globalThis.CSS?.supports('color', 'rgb(from red sqrt(r * r) g b)')) {
+    const base = (i: number) => value[i]! - p * segment._to[i]!;
+    const rgb = ['r', 'g', 'b'].map((c, i) => `sqrt(clamp(0,${base(i)} + ${p} * ${c} * ${c},65025))`);
+    return `rgb(from ${segment._theme} ${rgb.join(' ')} / calc(${base(3)} + ${p} * alpha))`;
+  }
 }

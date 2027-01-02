@@ -158,6 +158,48 @@ describe('projection/dom: граница §4.0 — batch clear → measure → s
   });
 });
 
+describe('projection/dom: один замер на элемент', () => {
+  it('не меряет повторно пересекающиеся наборы и не читает радиус без начального значения', () => {
+    const world = makeWorld();
+    const clock = makeClock();
+    const card = world.el('card', P_FIRST);
+    let styles = 0;
+    const dom = createDomProjection(domOptions(world, clock, {
+      getComputedStyle(el: unknown) {
+        styles++;
+        return world.getComputedStyle(el);
+      },
+    }));
+    dom.capture([card, card]);
+    card.rect = { ...P_LAST };
+    dom.play();
+    expect(world.measures(card)).toHaveLength(2);
+    expect(styles).toBe(1);
+    expect(parseTranslateScale(card.inline.get('transform')!)).toEqual({ tx: -50, ty: 0, sx: 0.5, sy: 0.5 });
+    dom.cancel();
+  });
+
+  it('пропускает исчезнувшего предка и корректирует обоих детей под ближайшим измеренным', () => {
+    const world = makeWorld();
+    const clock = makeClock();
+    const parent = world.el('P', P_FIRST);
+    const gone = world.el('gone', C_FIRST, { parent });
+    const a = world.el('a', C_FIRST, { parent: gone });
+    const b = world.el('b', C_FIRST, { parent: gone });
+    const dom = createDomProjection(domOptions(world, clock));
+    dom.capture([a, gone, b, parent]);
+    gone.getBoundingClientRect = () => { throw new Error('detached'); };
+    parent.rect = { ...P_LAST };
+    a.rect = b.rect = { ...C_LAST };
+    dom.play();
+    for (const child of [a, b]) {
+      expect(parseTranslateScale(child.inline.get('transform')!)).toEqual({ tx: 0, ty: 10, sx: 1, sy: 1 });
+    }
+    expect(world.writes(gone)).toHaveLength(0);
+    dom.cancel();
+  });
+});
+
 describe('projection/dom: page-space (§2.1.4 п.4, §4.5)', () => {
   it('дельта скролла окна между capture и play не рождает фантомный translate', () => {
     const world = makeWorld();

@@ -13,7 +13,6 @@ import {
   clearSpringExecutionArtifactCacheUnchecked,
   compileSpringExecutionArtifactTupleUnchecked,
   DEFAULT_TOLERANCE,
-  type SpringExecutionArtifactTuple,
   type SpringSerializedSamples,
 } from './curve.js';
 import { requiresExplicitSpringKeyframes } from './detect.js';
@@ -38,36 +37,28 @@ type SpringFill = 'none' | 'forwards' | 'backwards' | 'both';
 type SpringComposite = 'replace' | 'add' | 'accumulate';
 type SpringFormat = ((v: number) => string | number) | undefined;
 
-// Края explicitKeyframes читают from/to напрямую; значения здесь не нужны.
-const ENDPOINT_SAMPLES = new Float64Array(4);
+/** Бережём точные границы, включая -0 и встречные MAX_VALUE. */
+export function springValue(progress: number, from: number, to: number): number {
+  return progress === 0 ? from : progress === 1 ? to : finiteOr((1 - progress) * from + progress * to, to);
+}
 
-function explicitKeyframes(
+/** Промежуточные кадры нужны только WebKit. У других движков уже есть linear(). */
+export function springKeyframes(
   property: string,
   from: number,
   to: number,
   format: SpringFormat,
   samples: SpringSerializedSamples,
+  explicit: boolean,
 ): Record<string, string | number>[] {
-  const count = samples.length / 2;
-  const frames = new Array<Record<string, string | number>>(count);
-  const last = count - 1;
-  for (let i = 0; i <= last; i++) {
-    const progress = samples[i * 2 + 1]!;
-    // Края присваиваются напрямую: даже устойчивая взвешенная формула на p=1
-    // может потерять младшие биты исходного конечного значения.
-    const raw = i === 0
-        ? from
-      : i === last
-        ? to
-        : (1 - progress) * from + progress * to;
-    // Для p∈[0,1] взвешенная форма остаётся конечной даже когда `to-from`
-    // переполняется. Нефинитность здесь возможна только у реального overshoot,
-    // вышедшего за представимый диапазон; CSS-safe политика снапает его в цель.
-    const value = finiteOr(raw, to);
-    frames[i] = {
-      offset: i === 0 ? 0 : i === last ? 1 : samples[i * 2]! / 100,
+  const frames: Record<string, string | number>[] = [];
+  const step = explicit ? 2 : samples.length - 2;
+  for (let i = 0; i < samples.length; i += step) {
+    const value = springValue(samples[i + 1]!, from, to);
+    frames.push({
+      offset: samples[i]! / 100,
       [property]: format == null ? value : format(value),
-    };
+    });
   }
   return frames;
 }
@@ -84,10 +75,7 @@ export interface SpringExecutionOptions {
   readonly format?: (v: number) => string | number;
 }
 
-/**
- * Компактный production-план: public-shaped object создаёт только совместимый
- * wrapper. Позиции фиксированы и не покидают внутреннюю границу execution.
- */
+/** Диагностический снимок исполнения. Контроллер передаёт кадры в animate напрямую. */
 export type SpringRuntimeExecutionTuple = [
   keyframes: Record<string, string | number>[],
   easing: string,
@@ -97,7 +85,7 @@ export type SpringRuntimeExecutionTuple = [
   samples: SpringSerializedSamples,
 ];
 
-/** Positional fast-seam после однократной public-boundary валидации. */
+/** Собирает те же кадры, что и контроллер, из уже проверенных параметров. */
 export function compileSpringRuntimeExecutionTupleUnchecked(
   spring: SpringParams,
   property: string,
@@ -108,9 +96,8 @@ export function compileSpringRuntimeExecutionTupleUnchecked(
   fill: SpringFill | undefined,
   composite: SpringComposite | undefined,
   format: SpringFormat,
-  precompiled?: SpringExecutionArtifactTuple,
 ): SpringRuntimeExecutionTuple {
-  const artifact = precompiled ?? compileSpringExecutionArtifactTupleUnchecked(
+  const artifact = compileSpringExecutionArtifactTupleUnchecked(
     spring,
     v0,
     tolerance,
@@ -118,7 +105,7 @@ export function compileSpringRuntimeExecutionTupleUnchecked(
   const explicit = requiresExplicitSpringKeyframes();
   const samples = artifact[1];
   return [
-    explicitKeyframes(property, from, to, format, explicit ? samples : ENDPOINT_SAMPLES),
+    springKeyframes(property, from, to, format, samples, explicit),
     explicit ? 'linear' : artifact[0],
     artifact[2],
     fill ?? 'both',

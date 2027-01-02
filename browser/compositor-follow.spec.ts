@@ -8,7 +8,7 @@ type PackageReceipt = {
 };
 
 type ProbeWindow = Window & {
-  followProbe: { animations: Animation[]; frames: number; cleanup: () => void };
+  followProbe: { animations: Animation[]; frames: number; nextFrame: () => Promise<number>; cleanup: () => void };
 };
 
 test.beforeEach(async ({ page }) => {
@@ -24,7 +24,11 @@ test.beforeEach(async ({ page }) => {
   test.info().annotations.push({ type: 'package-sha256', description: receipt.tarball.sha256 });
   await test.info().attach('shipped-recipe', { body: JSON.stringify(receipt), contentType: 'application/json' });
   await page.evaluate(() => {
-    const probe = { animations: [] as Animation[], frames: 0, cleanup: () => {} };
+    const raf = window.requestAnimationFrame;
+    const probe = {
+      animations: [] as Animation[], frames: 0, cleanup: () => {},
+      nextFrame: () => new Promise<number>(resolve => raf.call(window, resolve)),
+    };
     (window as unknown as ProbeWindow).followProbe = probe;
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (...args) {
@@ -34,7 +38,6 @@ test.beforeEach(async ({ page }) => {
       probe.animations.push(animation);
       return animation;
     };
-    const raf = window.requestAnimationFrame;
     window.requestAnimationFrame = (callback) => { probe.frames++; return raf.call(window, callback); };
   });
 });
@@ -61,7 +64,13 @@ test('рецепт панели: повторный pickup, native settle, focus
   const handle = await page.locator('[data-handle]').boundingBox();
   await page.mouse.move(handle!.x + 30, handle!.y + 20);
   await page.mouse.down();
-  await page.mouse.move(handle!.x + 30, handle!.y + 130, { steps: 5 });
+  // Playwright can emit all five moves in 2 ms. Such a fling legitimately
+  // carries the panel past the closed snap before the second pickup.
+  // Give each pointer sample its own frame without charging it to the motion.
+  for (let i = 1; i <= 5; i++) {
+    await page.evaluate(() => (window as unknown as ProbeWindow).followProbe.nextFrame());
+    await page.mouse.move(handle!.x + 30, handle!.y + 20 + i * 22);
+  }
   await page.mouse.up();
   await expect(page.locator('#panel-root')).toHaveAttribute('data-snap', '160');
   expect(await page.locator('[data-panel]').evaluate((el) => el.getAnimations().length)).toBe(1);

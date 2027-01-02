@@ -21,12 +21,6 @@ vi.mock('../src/compositor/segmenter.js', async (importOriginal) => {
       work.builds++;
       return actual.buildSpringNodesWithHorizon(...args);
     },
-    buildRestingSpringNodesWithHorizon(
-      ...args: Parameters<typeof actual.buildRestingSpringNodesWithHorizon>
-    ) {
-      work.builds++;
-      return actual.buildRestingSpringNodesWithHorizon(...args);
-    },
     tryBuildSpringNodes(...args: Parameters<typeof actual.tryBuildSpringNodes>) {
       work.builds++;
       return actual.tryBuildSpringNodes(...args);
@@ -41,10 +35,11 @@ import {
 } from '../src/compositor/core.js';
 import {
   clearSpringExecutionArtifactCacheUnchecked,
-  compileRestingSpringExecutionArtifactTupleUnchecked,
+  type SpringExecutionArtifactTuple,
   compileSpringExecutionArtifactTupleUnchecked,
   compileSpringExecutionArtifactUnchecked,
 } from '../src/compositor/curve.js';
+import { createSpringLinearCacheState } from '../src/compositor/cache.js';
 import { __resetDetectionCache } from '../src/compositor/detect.js';
 import {
   compileSpringRuntimeExecutionTupleUnchecked,
@@ -126,35 +121,38 @@ describe('compositor: unified serialized execution artifact', () => {
   });
 
   it('resting capability сохраняет identity на hit без повторной компиляции', () => {
-    const first = compileRestingSpringExecutionArtifactTupleUnchecked(SPRING, TOLERANCE);
+    const first = compileSpringExecutionArtifactTupleUnchecked(SPRING, 0, TOLERANCE);
     const builds = work.builds;
 
-    const second = compileRestingSpringExecutionArtifactTupleUnchecked(SPRING, TOLERANCE);
+    const second = compileSpringExecutionArtifactTupleUnchecked(SPRING, 0, TOLERANCE);
 
     expect(second).toBe(first);
     expect(second[1]).toBe(first[1]);
     expect(work.builds).toBe(builds);
   });
 
-  it('resting capability ограничен восемью exact-профилями', () => {
+  it('изолированный кэш на восемь профилей вытесняет один, не пересобирает остальные', () => {
+    const cache = createSpringLinearCacheState<SpringExecutionArtifactTuple>(8);
+    const compileResting = (spring: typeof SPRING, tolerance: number) =>
+      compileSpringExecutionArtifactTupleUnchecked(spring, 0, tolerance, cache);
     const springs = Array.from({ length: 9 }, (_, i) => ({
       mass: 1 + i / 100,
       stiffness: 170 + i,
       damping: 26 + i / 10,
     }));
     const resident = springs.slice(0, 8).map((spring) =>
-      compileRestingSpringExecutionArtifactTupleUnchecked(spring, TOLERANCE));
+      compileResting(spring, TOLERANCE));
     const builds = work.builds;
     for (let i = 0; i < resident.length; i++) {
-      expect(compileRestingSpringExecutionArtifactTupleUnchecked(springs[i]!, TOLERANCE))
+      expect(compileResting(springs[i]!, TOLERANCE))
         .toBe(resident[i]);
     }
     expect(work.builds).toBe(builds);
 
-    compileRestingSpringExecutionArtifactTupleUnchecked(springs[8]!, TOLERANCE);
+    compileResting(springs[8]!, TOLERANCE);
     const buildsAfterEviction = work.builds;
 
-    const recompiled = compileRestingSpringExecutionArtifactTupleUnchecked(
+    const recompiled = compileResting(
       springs[0]!,
       TOLERANCE,
     );
@@ -163,7 +161,8 @@ describe('compositor: unified serialized execution artifact', () => {
     expect(work.builds).toBe(buildsAfterEviction + 1);
   });
 
-  it('resting capability бит-в-бит равен generic v0=0 на разных режимах', () => {
+  it('изолированный и общий кэш дают одни и те же видимые остановки', () => {
+    const cache = createSpringLinearCacheState<SpringExecutionArtifactTuple>(8);
     let seed = 0x6d2b79f5;
     const random = (): number => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -185,10 +184,9 @@ describe('compositor: unified serialized execution artifact', () => {
         0,
         tolerance,
       );
-      const resting = compileRestingSpringExecutionArtifactTupleUnchecked(
-        spring,
-        tolerance,
-      );
+      const resting = compileSpringExecutionArtifactTupleUnchecked(spring, 0, tolerance, cache);
+      expect(resting).not.toBe(generic);
+      expect([...generic[1]]).toEqual(parse(generic[0]));
 
       expect(resting[0]).toBe(generic[0]);
       expect(resting[2]).toBe(generic[2]);
@@ -199,15 +197,15 @@ describe('compositor: unified serialized execution artifact', () => {
     }
   });
 
-  it('общий reset очищает generic и resting capability-кэши', () => {
+  it('общий reset очищает кривые и из покоя, и с ненулевой скоростью', () => {
     const generic = compileSpringExecutionArtifactUnchecked(SPRING, 0.25, TOLERANCE);
-    const resting = compileRestingSpringExecutionArtifactTupleUnchecked(SPRING, TOLERANCE);
+    const resting = compileSpringExecutionArtifactTupleUnchecked(SPRING, 0, TOLERANCE);
 
     clearSpringExecutionArtifactCacheUnchecked();
 
     expect(compileSpringExecutionArtifactUnchecked(SPRING, 0.25, TOLERANCE))
       .not.toBe(generic);
-    expect(compileRestingSpringExecutionArtifactTupleUnchecked(SPRING, TOLERANCE))
+    expect(compileSpringExecutionArtifactTupleUnchecked(SPRING, 0, TOLERANCE))
       .not.toBe(resting);
   });
 

@@ -10,7 +10,7 @@
  *      остаются будущим расширением без изменения математики;
  *   4) пер-канальные пружины уже есть в ./animate — дублировать нечего.
  *
- * Сердце — канон solveSpring(params, t, v0) (src/internal/solver.ts:15): v0 ЖИВОЙ.
+ * Сердце — канон solveSpringWithBasis в src/internal/solver.ts: v0 ЖИВОЙ.
  * springUnchecked НЕ используется — у него v0 жёстко 0 (src/spring.ts:141-150),
  * это корень отсутствия velocity continuity в ./flip.
  *
@@ -53,7 +53,7 @@
 
 import { MotionParamError } from '../errors.js';
 import type { FlipRect } from '../flip/index.js';
-import { solveSpring, type MutableSpringBasis } from '../internal/solver.js';
+import { solveSpringWithBasis, type MutableSpringBasis } from '../internal/solver.js';
 import type { RequestFrameFn } from '../motion-value.js';
 import { type SpringParams, validateSpringForFrameLoop } from '../spring.js';
 import {
@@ -275,8 +275,13 @@ export function createProjection(options?: ProjectionOptions): ProjectionControl
     frameFallback = null;
   };
 
-  const clearPendingTick = (): void => {
+  // Остановка гасит скорость, но сохраняет позицию Q для следующего перехвата.
+  const stop = (next: Exclude<ProjectionPhase, 'active'>): void => {
+    generation++;
     pendingTick = null;
+    phase = next;
+    vHat = 0;
+    springBasis._velocityV0 = 0;
   };
 
   const scheduleFrame = (cb: (ts?: number) => void): void => {
@@ -307,12 +312,8 @@ export function createProjection(options?: ProjectionOptions): ProjectionControl
     } catch (error) {
       delivered = true;
       frameReserved = false;
-      clearPendingTick();
       clearFrameFallback();
-      generation++;
-      phase = 'canceled';
-      vHat = 0;
-      springBasis._velocityV0 = 0;
+      stop('canceled');
       throw error;
     }
     synchronous = false;
@@ -333,11 +334,7 @@ export function createProjection(options?: ProjectionOptions): ProjectionControl
     try {
       onFrame?.(projector.at(p, springBasis._valueV0));
     } catch (error) {
-      generation++;
-      phase = 'canceled';
-      vHat = 0;
-      springBasis._velocityV0 = 0;
-      clearPendingTick();
+      stop('canceled');
       throw error;
     }
   };
@@ -350,13 +347,10 @@ export function createProjection(options?: ProjectionOptions): ProjectionControl
    * тогда старый onRest stale (гард по gen/phase).
    */
   const settle = (projector: DriverProjector): void => {
-    generation++;
-    clearPendingTick();
+    stop('rest');
     const gen = generation;
-    phase = 'rest';
     pHat = 1;
-    vHat = 0;
-    springBasis._valueV0 = springBasis._velocityV0 = 0;
+    springBasis._valueV0 = 0;
     emit(projector, 1); // финал — РОВНО p = 1 (точный identity)
     if (gen === generation && phase === 'rest') onRest?.();
   };
@@ -399,13 +393,12 @@ export function createProjection(options?: ProjectionOptions): ProjectionControl
 
       // Солвер отдаёт сырые числа — политика стражей на стороне вызывающего
       // (докблок solver.ts); зеркалим clampFinite-политику spring.ts.
-      solveSpring(params, elapsed, v0, solved, springBasis);
+      solveSpringWithBasis(params, elapsed, v0, solved, springBasis);
       const value = finite(solved.value);
       const velocity = finite(solved.velocity);
       const q = vector ? finite(springBasis._valueV0) : 0;
       const qVelocity = vector ? finite(springBasis._velocityV0) : 0;
-      const basisConverged =
-        !vector || (Math.abs(q) < REST && Math.abs(qVelocity) < REST);
+      const basisConverged = Math.abs(q) < REST && Math.abs(qVelocity) < REST;
       const converged =
         (Math.abs(1 - value) < REST && Math.abs(velocity) < REST && basisConverged) ||
         frames >= MAX_FRAMES;
@@ -414,15 +407,11 @@ export function createProjection(options?: ProjectionOptions): ProjectionControl
         return;
       }
       const p = bounded ? clamp01(value) : value;
-      const basisVisible =
-        !bounded ||
-        (value > 0 && value < 1) ||
-        (value === 0 && velocity >= 0) ||
-        (value === 1 && velocity <= 0);
       pHat = p;
       vHat = visibleVelocity(value, velocity);
-      springBasis._valueV0 = basisVisible ? q : 0;
-      springBasis._velocityV0 = basisVisible ? qVelocity : 0;
+      // Векторный перенос включается только без clamp; иначе q и qVelocity уже нули.
+      springBasis._valueV0 = q;
+      springBasis._velocityV0 = qVelocity;
       emit(projector, p);
       // Callback мог синхронно перехватить run — не оставляем даже один stale request.
       if (gen === generation && phase === 'active') schedule(tick);
@@ -544,11 +533,7 @@ export function createProjection(options?: ProjectionOptions): ProjectionControl
 
     cancel(): void {
       if (flight === null || phase === 'rest' || phase === 'canceled') return;
-      generation++;
-      clearPendingTick();
-      phase = 'canceled';
-      vHat = 0;
-      springBasis._velocityV0 = 0;
+      stop('canceled');
     },
 
     /**
@@ -559,16 +544,10 @@ export function createProjection(options?: ProjectionOptions): ProjectionControl
      */
     seek(p: number): void {
       if (flight === null) return;
-      generation++; // пружина погашена
-      clearPendingTick();
+      stop('held');
       const raw = Number.isNaN(p) ? 0 : p;
-      const pp = bounded ? clamp01(raw) : raw;
-      phase = 'held'; // boxAt/pickup остаются аналитическими, автономных кадров нет
-      pHat = pp;
-      vHat = 0;
-      // Скраб гасит скорость Q, но уже накопленный позиционный базис обязан остаться в кадре.
-      springBasis._velocityV0 = 0;
-      emit(flight.projector, pp);
+      pHat = bounded ? clamp01(raw) : raw;
+      emit(flight.projector, pHat);
     },
 
     release(velocity?: number): void {

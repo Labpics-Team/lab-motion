@@ -10,11 +10,11 @@ export interface MutableSpringBasis {
   _velocityV0: number;
 }
 
-export function solveSpring(
+export function solveSpringWithBasis(
   params: SpringParams,
   t: number,
   v0: number,
-  out?: { value: number; velocity: number },
+  out: { value: number; velocity: number } = { value: 0, velocity: 0 },
   basis?: MutableSpringBasis,
 ): { value: number; velocity: number } {
   const { mass: m, stiffness: k, damping: c } = params;
@@ -31,29 +31,23 @@ export function solveSpring(
     const omega0 = Math.sqrt(k / m);
     // Сначала сократим массу. Произведение 2mω может потерять точность или переполниться.
     const zeta = c / m / (2 * omega0);
-    if (zeta < 1) {
-      const omegaD = omega0 * Math.sqrt(1 - zeta * zeta);
-      const decay = Math.exp(-zeta * omega0 * t);
-      const cosD = Math.cos(omegaD * t);
-      const sinD = Math.sin(omegaD * t);
-      const B = (v0 - zeta * omega0) / omegaD;
+    if (zeta <= 1) {
+      // При w = 0 подставляем пределы sin(wt)/w → t и cos(wt) → 1.
+      // Порядок деления B нужен для битового совпадения с springAsEasing.
+      const alpha = zeta * omega0;
+      const w = omega0 * Math.sqrt(1 - zeta * zeta);
+      const decay = Math.exp(-alpha * t);
+      const cosD = Math.cos(w * t);
+      const sinD = w ? Math.sin(w * t) : t;
+      const scale = w ? w : 1;
+      const B = (v0 - alpha) / scale;
       const mode = B * sinD - cosD;
       value = 1 + decay * mode;
-      velocity =
-        decay * (-zeta * omega0 * mode + omegaD * (sinD + B * cosD));
+      // Multiply by sin before alpha: alpha * B can overflow even with finite velocity.
+      velocity = decay * ((w ? w * (sinD + B * cosD) : B) - alpha * mode);
       if (basis !== undefined) {
-        basis._valueV0 = decay * sinD / omegaD;
-        basis._velocityV0 = decay * (cosD - zeta * omega0 * sinD / omegaD);
-      }
-    } else if (zeta === 1) {
-      const decay = Math.exp(-omega0 * t);
-      const B = v0 - omega0;
-      const mode = B * t - 1;
-      value = 1 + mode * decay;
-      velocity = decay * (B - omega0 * mode);
-      if (basis !== undefined) {
-        basis._valueV0 = t * decay;
-        basis._velocityV0 = decay * (1 - omega0 * t);
+        basis._valueV0 = decay * sinD / scale;
+        basis._velocityV0 = decay * (cosD - alpha * sinD / scale);
       }
     } else {
       // Две огромные модальные амплитуды при |v0|≈MAX взаимно уничтожаются у
@@ -94,10 +88,20 @@ export function solveSpring(
     basis._velocity = t <= 0 ? -0 : velocity;
   }
 
-  if (!out) return { value, velocity };
   out.value = value;
   out.velocity = velocity;
   return out;
+}
+
+// Only projection and multi-channel animation need derivatives with respect to v0.
+// Keep that output private to their imports even in a shared ESM chunk.
+export function solveSpring(
+  params: SpringParams,
+  t: number,
+  v0: number,
+  out?: { value: number; velocity: number },
+): { value: number; velocity: number } {
+  return solveSpringWithBasis(params, t, v0, out);
 }
 
 const basisSample = { value: 0, velocity: 0 };
@@ -112,7 +116,7 @@ export function sampleSpringBasisUnchecked(
   t: number,
   out: MutableSpringBasis,
 ): MutableSpringBasis {
-  solveSpring(params, t, 0, basisSample, out);
+  solveSpringWithBasis(params, t, 0, basisSample, out);
   return out;
 }
 

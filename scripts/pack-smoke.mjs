@@ -152,6 +152,9 @@ try {
     const { createCompositorFollow } = ${kind === 'esm'
       ? `await import('${pkg.name}/compositor/follow')`
       : `require('${pkg.name}/compositor/follow')`};
+    const { MotionValue, drive } = ${kind === 'esm'
+      ? `await import('${pkg.name}/driver')`
+      : `require('${pkg.name}/driver')`};
     const animations = [];
     let frames = 0;
     let written;
@@ -169,9 +172,24 @@ try {
       owner.settle(100 * (turn + 1), turn + 0.02);
     }
     if (animations.length !== 3 || frames !== 0) throw new Error('native repeat became live');
+    const live = owner.handoffToLive(0);
+    if (!(live instanceof MotionValue) || !Number.isFinite(live.velocity)) throw new Error('incompatible numeric handoff');
     owner.destroy();
     if (animations.some((a) => !a.cancelled)) throw new Error('follow owner leaked');
-    console.log('follow ${kind}: native repeat + terminal cleanup OK');
+    const callbacks = [];
+    let last;
+    const completion = drive({
+      from: 0, to: 100, spring: { response: 320, bounce: .2 },
+      onStep(value) { last = value; }, requestFrame: cb => callbacks.push(cb),
+    });
+    for (let ms = 0; callbacks.length && ms < 3000; ms += 16) callbacks.shift()(ms);
+    if (last !== 100 || callbacks.length) throw new Error('driver did not converge');
+    let settled = false;
+    completion.then(() => { settled = true; });
+    queueMicrotask(() => {
+      if (!settled) throw new Error('driver completion pending after convergence');
+      console.log('follow ${kind}: native repeat, driver handoff and cleanup OK');
+    });
   `;
   for (const kind of ['esm', 'cjs']) {
     const file = kind === 'esm' ? 'follow.mjs' : 'follow.cjs';

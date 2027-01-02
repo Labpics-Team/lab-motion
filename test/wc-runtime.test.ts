@@ -42,6 +42,22 @@ function make(): HTMLElement & LabSpringHost {
 afterEach(() => { for (const el of els) el.remove(); els = []; });
 
 describe('web-component биндинг в реальном customElements-рантайме', () => {
+  it.each([undefined, true])('отскок в пикселях при clamp=%s', clamp => {
+    const clock = makeClock();
+    const el = make();
+    el.requestFrame = clock.requestFrame;
+    el.spring = { response: 360, bounce: 0.5, clamp };
+    el.property = 'left';
+    el.template = '{v}px';
+    document.body.appendChild(el);
+    el.setAttribute('target', '100');
+    clock.drain(12);
+    if (clamp) expect(el.style.left).toBe('100px');
+    else expect(parseFloat(el.style.left)).toBeGreaterThan(116);
+    clock.drain();
+    expect(el.style.left).toBe('100px');
+  });
+
   it('setAttribute(target) анимирует el.style через connectedCallback+клок', () => {
     const clock = makeClock();
     const el = make();

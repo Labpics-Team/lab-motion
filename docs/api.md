@@ -1,5 +1,9 @@
 # API
 
+Версия **0.7.0**. [Выбрать импорт по размеру](https://github.com/Labpics-Team/lab-motion/tree/v0.7.0#что-импортировать)
+· [Справочник 0.6.0](https://github.com/Labpics-Team/lab-motion/blob/v0.6.0/docs/api.md)
+· [Коды ошибок](errors.md)
+
 ## `animate(target, properties, options?)`
 
 ```typescript
@@ -67,6 +71,12 @@ animate('.hint', { opacity: 1 }, {
 от скорости в момент смены цели. Если задана только `ease`, переход длится 200 мс.
 
 ### Управление и завершение
+
+Команды контроллера работают сразу. В браузере Motion читает исходные позы
+и передаёт эффекты текущей группы браузеру в микрозадаче до отрисовки.
+Если вы вызываете `element.getAnimations()` сразу после `animate()`, дождитесь
+`await Promise.resolve()`. Для синхронного доступа к самим объектам
+`Animation` используйте `@labpics/motion/native`.
 
 `animate`, `sequence`, `layout` и `value.animate` возвращают `Playback`.
 
@@ -285,11 +295,89 @@ total.animate(120);
 сразу меняет значение и останавливает переход. `dispose()` снимает все подписки
 и останавливает анимацию.
 
+## Число со своими часами
+
+В `@labpics/motion` имя `MotionValue` обозначает тип результата `value()`.
+Если нужны скорость, свой `requestFrame` или начальный импульс, импортируйте
+класс `MotionValue` из `@labpics/motion/driver`.
+
+```js
+import { MotionValue } from '@labpics/motion/driver'
+
+const y = new MotionValue({
+  initial: 100,
+  initialVelocity: -1000,
+  spring: { response: 360, bounce: 0.5 },
+})
+y.onChange(value => console.log(value))
+y.setTarget(0)
+const { status } = await y.finished
+y.destroy()
+```
+
+Скорость задаётся в единицах значения за секунду, `response` — в миллисекундах.
+В обработчике отпускания можно передать `y.setTarget(0, event.timeStamp)`.
+Для собственных часов можно задать `requestFrame.now()`. Возвращайте время
+в миллисекундах от того же начала отсчёта, что и у кадров.
+У `createDriver` задайте `timeUnit: 'ms'`, чтобы `seek(t)` и `time` тоже
+использовали миллисекунды. По умолчанию оба используют секунды.
+
+Повтор той же цели сохраняет `finished`. Смена цели, `stop()`, `cancel()` или
+`destroy()` завершают прежнее ожидание со статусом `'stopped'`. Достижение цели
+даёт `'finished'`. Для ограничения значений диапазоном от старта до цели
+передайте `clamp: true` рядом с `initial`.
+
+[Общие часы для нескольких значений](recipes.md#слежение-за-указателем) · [Пружина в Solid](recipes.md#solid)
+
 ## Нативные контролы
 
-Если нужны сами объекты браузера, `animate` из `@labpics/motion/native`
-возвращает `Animation[]` с общим `finished` для первого запуска. После повтора
-через `play()` читайте `finished` у каждого `Animation`.
+```js
+import { animate } from '@labpics/motion/native'
+
+const cards = animate('.card', { translate: '240px' })
+await cards.finished
+```
+
+Здесь `animate` принимает конечные CSS-значения и возвращает `Animation[]`.
+Пружина стартует из покоя. Задайте `mass`, `stiffness` и `damping` в `spring`
+или оставьте настройки по умолчанию. Нужна поддержка Web Animations,
+копирования `KeyframeEffect` и `linear()` для пружины.
+
+Если дизайн-система хранит `response` в миллисекундах, преобразуйте токен
+один раз. Одну и ту же пружину можно передать в `/native` и во все входы,
+которые принимают физические параметры.
+
+```js
+import { fromBounce } from '@labpics/motion/spring'
+import { animate } from '@labpics/motion/native'
+
+const spring = fromBounce({ response: 360, bounce: 0.2 })
+await animate('.card', { translate: '240px' }, { spring }).finished
+```
+
+Общий `finished` относится к первому запуску. После повтора через `play()`
+читайте `finished` у каждого `Animation`. Чтобы менять `x` и `y` независимо
+и подхватывать скорость на ходу, возьмите `animate` из `@labpics/motion`.
+
+## Параллакс на общей плоскости
+
+Когда слои следуют за одним указателем, достаточно одного значения на всю сцену.
+Разместите слои непосредственно в отдельном контейнере с `position: relative`.
+Задайте слоям `position: absolute`. Чем выше коэффициент, тем ближе слой.
+
+```ts
+import { createParallax } from '@labpics/motion/behaviors'
+
+const scene = createParallax(plane, [[sky, 0.2], [hills, 0.6], [trees, 1]])
+scene.move(80, 20) // деревья сместятся на 80 и 20 px, небо на 16 и 4 px
+scene.dispose()    // при размонтировании
+```
+
+Для управления по горизонтали можно передать `scene.move` в `value.onChange`.
+При размонтировании сначала отпишитесь. До `dispose()` плоскость владеет
+`transform` контейнера и слоёв, а в плоском режиме ещё и порядком наложения.
+Вынесите обрезку, прозрачность, перспективу и фильтры во внешнюю обёртку.
+Если у элементов разные цели или часы, задайте каждому собственное движение.
 
 <a id="управляемая-перестановка-behaviorsreorder"></a>
 

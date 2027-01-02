@@ -8,9 +8,9 @@ export {
   validateSpringParams,
 } from './spring.js';
 export { tween } from './tween.js';
-export { type DriveOptions, drive } from './drive.js';
+export { type PhysicalDriveOptions as DriveOptions, drivePhysical as drive } from './drive.js';
 export {
   type RequestFrameFn,
-  type MotionValueOptions,
-  MotionValue,
+  type PhysicalValueOptions as MotionValueOptions,
+  PhysicalMotionValue as MotionValue,
 } from './motion-value.js';

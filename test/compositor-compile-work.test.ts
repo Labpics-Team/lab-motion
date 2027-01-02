@@ -34,9 +34,9 @@ vi.mock('../src/compositor/segmenter.js', async (importOriginal) => {
 
 import {
   compileSpringPlan,
+  CompositorSpring,
   CompositorStaggerGroup,
 } from '../src/compositor/stagger/index.js';
-import { roundShortest } from '../src/compositor/format.js';
 import type { SpringNode } from '../src/compositor/segmenter.js';
 
 function target(): {
@@ -73,10 +73,10 @@ function emit(nodes: readonly SpringNode[], tolerance = 1 / 400): string {
     const node = nodes[i]!;
     const progress = i === 1 || progressDigits > 100
       ? String(node.progress)
-      : roundShortest(node.progress, progressDigits);
+      : String(+node.progress.toFixed(progressDigits));
     const percent = i === 1 || percentDigits > 100
       ? String(node.percent)
-      : roundShortest(node.percent, percentDigits);
+      : String(+node.percent.toFixed(percentDigits));
     out += `${progress} ${percent}%`;
     if (i < nodes.length - 1) out += ', ';
   }
@@ -101,6 +101,17 @@ describe('compositor: бюджет компиляции curve', () => {
 
     expect(work.builds - before).toBe(1);
     expect(emit(plan.nodes, 0.008828559996560216)).toBe(plan.easing);
+  });
+
+  it('отказ по бюджету без живого пути не запускает компиляцию повторно', () => {
+    const motion = new CompositorSpring({
+      spring: { mass: 1, stiffness: 170, damping: 26 },
+      property: 'opacity', from: 0, to: 1, tolerance: 1e-12, target: target(),
+    });
+    const before = work.builds;
+    expect(() => motion.start()).toThrowError(expect.objectContaining({ code: 'LM016' }));
+    expect(work.builds - before).toBe(1);
+    motion.destroy();
   });
 
   it('группа строит общие nodes один раз, start N детей не строит diagnostics', () => {

@@ -1,5 +1,5 @@
 import { FINISHED, STOPPED, failMotion, number, timing } from './model.js';
-import { program, nativeEase } from './program.js';
+import { segment, nativeEase } from './program.js';
 import type { MotionEase, MotionOptions, MotionResult, MotionSpring, Playback, PlaybackState } from './types.js';
 
 interface LayoutCommon { readonly delay?: number; readonly reducedMotion?: 'user' | 'always' }
@@ -38,23 +38,25 @@ const owners = new WeakMap<Document, LayoutRun>();
 let serial = 0;
 
 class LayoutRun implements Playback {
-  private _session: Session | undefined;
-  private _mutate: (() => void | Promise<void>) | undefined;
+  declare private _session: Session | undefined;
+  declare private _mutate: (() => void | Promise<void>) | undefined;
   private _status: PlaybackState = 'running';
-  private _resolve!: (result: MotionResult) => void;
-  private _reject!: (error: unknown) => void;
-  private _terminal: MotionResult | undefined;
+  declare private _resolve: (result: MotionResult) => void;
+  declare private _reject: (error: unknown) => void;
+  declare private _terminal: MotionResult | undefined;
   private _settled = false;
-  private _requestedTime: number | undefined;
+  declare private _requestedTime: number | undefined;
   readonly duration: number;
   readonly finished: Promise<MotionResult>;
   constructor(root: Element, mutate: () => void | Promise<void>, options?: LayoutOptions) {
     const config = timing(options as MotionOptions | undefined);
-    if (!config._cssEase) failMotion('layout использует CSS easing');
+    if (!config._cssEase) failMotion('layout: нужен CSS easing');
     const win = root.ownerDocument.defaultView;
     const reduced = config._reduced || win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-    const path = program('--lab-motion-progress', { _coordinates: [0], _unit: '' }, [1], false, config, [0]);
-    this.duration = reduced ? 0 : path._duration;
+    // Layout already owns normalized progress. It needs timing, not a CSS parser.
+    const progress = segment({ _coordinates: [0], _unit: '' }, { _coordinates: [1], _unit: '' },
+      [], config, config._delay, config._duration ?? 0);
+    this.duration = reduced ? 0 : progress._end;
     this.finished = new Promise((yes, no) => { this._resolve = yes; this._reject = no; });
     void this.finished.catch(() => {});
     this._mutate = mutate;
@@ -68,7 +70,7 @@ class LayoutRun implements Playback {
     const css = win?.CSS;
     const property = 'animation-timing-function';
     const easing = this.duration && typeof native === 'function' && css &&
-      (!config._spring || css.supports(property, 'linear(0, 1)')) && nativeEase(path);
+      (!config._spring || css.supports(property, 'linear(0, 1)')) && nativeEase(progress);
     if (!easing || !css.supports(property, easing)) {
       void this._commit().then(() => this._complete(), error => this._complete({ _error: error }));
       return;
@@ -143,7 +145,7 @@ class LayoutRun implements Playback {
 /** Обновляет приложение один раз; временные снимки принадлежат браузеру. */
 export function layout(root: Element, mutate: () => void | Promise<void>, options?: LayoutOptions): Playback {
   if (!root?.ownerDocument || typeof root.getBoundingClientRect !== 'function' || !(root as HTMLElement).style)
-    failMotion('layout ожидает DOM-элемент');
-  if (typeof mutate !== 'function') failMotion('layout ожидает функцию изменения DOM');
+    failMotion('layout: нужен Element');
+  if (typeof mutate !== 'function') failMotion('layout: нужна функция');
   return new LayoutRun(root, mutate, options);
 }

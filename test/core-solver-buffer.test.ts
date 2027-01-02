@@ -99,6 +99,18 @@ describe('ядро переиспользует result-buffer солвера', (
     }
   });
 
+  it('скорость остаётся конечной, когда α·B отдельно переполняется', () => {
+    const spring = { mass: 1, stiffness: 100, damping: 19.8 };
+    const velocity = Number.MAX_VALUE / 2;
+    // У меньшего импульса промежуточные произведения представимы.
+    // На этом масштабе добавочный единичный отклик меньше одного ULP.
+    const reference = solveSpring(spring, .001, velocity / 16);
+    const point = solveSpring(spring, .001, velocity);
+    expect(Number.isFinite(point.velocity)).toBe(true);
+    expect(point.velocity).toBe(reference.velocity * 16);
+    expect(point.value).toBe(reference.value * 16);
+  });
+
   it('hostile IEEE-754 pickup сохраняет finite-гард нормализованной скорости', () => {
     const buffer = new ArrayBuffer(8);
     const view = new DataView(buffer);

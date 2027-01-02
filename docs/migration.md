@@ -52,6 +52,16 @@ animate('.card', { x: 100 }, { duration: 300 })
   подписки и останавливает анимации в текущем положении. Если элемент
   остаётся на странице, верните нужные стили в самом компоненте.
 
+## С версии 0.6.0
+
+В 0.7.0 доступны `reveal`, `snap` и `bindPointer` из корня пакета.
+Для проекта на 0.6.0 используйте [справочник 0.6.0](https://github.com/Labpics-Team/lab-motion/blob/v0.6.0/docs/api.md).
+
+- У [`createSpring` и `createMotionValue` в Solid](recipes.md#solid) отскок теперь виден по умолчанию. Чтобы сохранить прежние границы, добавьте `clamp: true` во второй аргумент.
+- У [`MotionValue` из `./driver`](api.md#число-со-своими-часами) с `mass`, `stiffness` и `damping` прежние границы сохраняются. Чтобы увидеть отскок, задайте `clamp: false` рядом с `initial` или перейдите на `spring: { response: 360, bounce: 0.5 }`.
+- Для [перехода в CSS](compositor.md#пружина-для-css-и-web-animations) замените вручную подобранное время и `compileSpringLinear` одним вызовом `springCSS`.
+- Для [закрытия шторки](compositor.md#шторка-с-прерываемым-закрытием) верните сам контроллер в `createPresenceTransition`. Подменять `element.animate` больше не нужно.
+
 ## С ранних версий Lab Motion
 
 | Раньше | Сейчас |

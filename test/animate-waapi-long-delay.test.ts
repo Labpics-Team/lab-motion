@@ -184,7 +184,7 @@ describe('animate WAAPI: точный long-delay timer', () => {
   it('не принимает потерянный ULP-tail за natural completion', async () => {
     const target = fakeEl({}, true);
     const timer = controlledTimers();
-    const delay = 2 ** 60;
+    const delay = 2 ** 62; // ULP = 1024, округление вниз при длительности в (1024, 1536).
     let currentTime = 0;
     target.el.animate = (keyframes, timing) => {
       target.animateCalls.push({ keyframes, timing });
@@ -195,7 +195,7 @@ describe('animate WAAPI: точный long-delay timer', () => {
     };
     const onComplete = vi.fn();
     const controls = animate(target.el, { opacity: [0, 1] }, {
-      spring: SPRING,
+      spring: { ...SPRING, stiffness: 125 },
       delay,
       setTimer: timer.setTimer,
       onComplete,
@@ -208,7 +208,7 @@ describe('animate WAAPI: точный long-delay timer', () => {
     expect(timer.jobs).toHaveLength(2);
     expect(onComplete).not.toHaveBeenCalled();
 
-    // 2048 кратно ULP(2^60)=256 и превышает новый unified-горизонт (#223).
+    // 2048 кратно ULP(2^62) и превышает фактическую длительность.
     currentTime = delay + 2048;
     timer.jobs[1]!.callback();
     await controls.finished;
@@ -218,7 +218,7 @@ describe('animate WAAPI: точный long-delay timer', () => {
   it('native finished не обходит проверку потерянного ULP-tail', async () => {
     const target = fakeEl({}, true);
     const timer = controlledTimers();
-    const delay = 2 ** 60;
+    const delay = 2 ** 62; // ULP = 1024, округление вниз при длительности в (1024, 1536).
     let currentTime = 0;
     let resolveNative!: () => void;
     const finished = new Promise<void>((resolve) => { resolveNative = resolve; });
@@ -232,7 +232,7 @@ describe('animate WAAPI: точный long-delay timer', () => {
     };
     const onComplete = vi.fn();
     const controls = animate(target.el, { opacity: [0, 1] }, {
-      spring: SPRING,
+      spring: { ...SPRING, stiffness: 125 },
       delay,
       setTimer: timer.setTimer,
       onComplete,
@@ -247,7 +247,7 @@ describe('animate WAAPI: точный long-delay timer', () => {
 
     expect(onComplete).not.toHaveBeenCalled();
     expect(timer.jobs).toHaveLength(1);
-    // 2048 кратно ULP(2^60)=256 и превышает новый unified-горизонт (#223).
+    // 2048 кратно ULP(2^62) и превышает фактическую длительность.
     currentTime = delay + 2048;
     timer.jobs[0]!.callback();
     await controls.finished;

@@ -176,7 +176,35 @@ export function SolidScopedCard(): HTMLElement {
 }
 ```
 
+Для числа в компоненте Solid можно взять `createSpring`. Нажмите кнопку,
+чтобы увидеть, как метка пройдёт чуть дальше цели и вернётся.
+
+```tsx
+import { createSpring } from '@labpics/motion/solid'
+
+export function Marker() {
+  const [x, setX] = createSpring(0, { response: 360, bounce: 0.5 })
+  let target = 0
+  function move(event: MouseEvent) {
+    target = 100 - target
+    setX(target, event.timeStamp)
+  }
+  return <>
+    <button type="button" onClick={move}>Сдвинуть метку</button>
+    <span aria-hidden="true" style={{ display: 'inline-block', transform: `translateX(${x()}px)` }}>●</span>
+  </>
+}
+```
+
+В Solid пружина может пройти дальше цели. Для чисел с жёсткими границами
+добавьте `clamp: true` рядом с `bounce`. Если нужны `velocity` или `finished`,
+используйте `createMotionValue` из того же модуля. Вне компонента вызовите
+функцию очистки из возвращённого массива.
+
 ## Слежение за указателем
+
+Вызов `asRequestFrame()` из `@labpics/motion/frame` подключает значение
+к общим часам. Несколько таких значений получат один и тот же момент кадра.
 
 Чтобы метка догоняла указатель по горизонтали, закрепите её в левом краю
 окна через `position: fixed` и `left: 0`. Задайте `pointer-events: none`,

@@ -4,6 +4,7 @@ import { validateSpringPhysics, type SpringParams } from '../spring.js';
 export { validateSpringPhysics, validateSpringForFrameLoop } from '../spring.js';
 import { CONVERGENCE_THRESHOLD } from '../internal/constants.js';
 import { makeSpringValueSampler } from '../internal/solver.js';
+import { springParams } from '../internal/resolve-spring.js';
 import { MotionParamError } from '../errors.js';
 
 /** ln(100): множитель времени затухания огибающей до 1%. */
@@ -77,7 +78,7 @@ function easingHorizon(z: number): number {
   const CEILING = 1e12;
   let hi = 1;
   while (deviation(hi) > CONVERGENCE_THRESHOLD && hi < CEILING) hi *= 2;
-  if (deviation(hi) > CONVERGENCE_THRESHOLD) throw new MotionParamError('LM169');
+  if (deviation(hi) > CONVERGENCE_THRESHOLD) throw new MotionParamError('LM169: spring must settle');
   let lo = 0;
   // 53 — предел представимости binary64; 60 оставляет семь запасных шагов и
   // сохраняет фактический gzip/Brotli artifact, удаляя 20 пустых итераций.
@@ -93,13 +94,13 @@ function easingHorizon(z: number): number {
 
 function checkBounce(bounce: number): void {
   if (!Number.isFinite(bounce) || bounce < -1 || bounce > 1) {
-    throw new MotionParamError('LM092');
+    throw new MotionParamError('LM092: -1 <= bounce <= 1');
   }
 }
 
 function checkPositive(v: number): void {
   if (!Number.isFinite(v) || v <= 0) {
-    throw new MotionParamError('LM093');
+    throw new MotionParamError('LM093: positive value required');
   }
 }
 
@@ -107,22 +108,13 @@ function massOf(mass: number | undefined): number {
   if (mass === undefined) return 1;
   // Явно переданный невалидный mass — отказ (LM088), не тихая подмена единицей:
   // конструкторы #230 — точные биекции без коэрсии намерения (контракт шапки).
-  if (!Number.isFinite(mass) || mass <= 0) throw new MotionParamError('LM088');
+  if (!Number.isFinite(mass) || mass <= 0) throw new MotionParamError('LM088: mass > 0');
   return mass;
 }
 
-/**
- * Точная сборка {m, k, c} из канонических координат (ω₀, ζ, m):
- * k = m·ω₀², c = 2m·ζ·ω₀ — БЕЗ коэрсии (#218). Скейл (m,k,c)→(λm,λk,λc)
- * не меняет ω₀/ζ/траекторию, поэтому mass — не перцептивная ручка, а
- * нормировка. Композиция с физическим валидатором — страж конечности.
- */
+/** Конструкторы допускают незатухающие колебания, в отличие от кадрового цикла. */
 function exactParams(omega0: number, zeta: number, mass: number): SpringParams {
-  const params: SpringParams = {
-    mass,
-    stiffness: mass * omega0 * omega0,
-    damping: 2 * mass * zeta * omega0,
-  };
+  const params = springParams(omega0, zeta, mass);
   validateSpringPhysics(params);
   return params;
 }
@@ -145,7 +137,20 @@ export interface FromBounceOptions {
  * duration=100, bounce=0, mass=1 → ω₀=2π/100, ζ=1, k≈0.0039478, c≈0.1256637;
  * bounce=1 → damping=0 (незатухающая — математический факт, не ошибка).
  */
-export function fromBounce(options: FromBounceOptions): SpringParams {
+export function fromBounce(options: FromBounceOptions | {
+  /** Период в миллисекундах, как у animate и MotionValue. */
+  readonly response: number;
+  readonly bounce?: number;
+  readonly mass?: number;
+  readonly duration?: never;
+}): SpringParams {
+  if ('response' in options) {
+    if ('duration' in options) throw new MotionParamError('LM093: use response in ms or duration in seconds');
+    const { response, bounce = 0, mass } = options;
+    checkPositive(response);
+    checkBounce(bounce);
+    return exactParams(2000 * Math.PI / response, 1 - bounce, massOf(mass));
+  }
   checkPositive(options.duration);
   checkBounce(options.bounce);
   const omega0 = (2 * Math.PI) / options.duration;
@@ -225,7 +230,7 @@ export function springFromPeak(options: FromPeakOptions): SpringParams {
   if (typeof options.dampingRatio === 'number') {
     const zeta = options.dampingRatio;
     if (!Number.isFinite(zeta) || zeta <= 0 || zeta >= 1) {
-      throw new MotionParamError('LM092');
+      throw new MotionParamError('LM092: 0 < dampingRatio < 1');
     }
     const omega0 = Math.PI / (options.timeToPeak * Math.sqrt(1 - zeta * zeta));
     return exactParams(omega0, zeta, mass);
@@ -237,10 +242,10 @@ export function springFromPeak(options: FromPeakOptions): SpringParams {
   } else if (typeof options.peak === 'number') {
     mp = options.peak > 1 ? options.peak - 1 : options.peak;
   } else {
-    throw new MotionParamError('LM092');
+    throw new MotionParamError('LM092: set peak, overshoot or dampingRatio');
   }
   if (!Number.isFinite(mp) || mp <= 0 || mp >= 1) {
-    throw new MotionParamError('LM092');
+    throw new MotionParamError('LM092: 0 < overshoot < 1');
   }
 
   const L = -Math.log(mp);
@@ -284,7 +289,7 @@ export function springFromOscillation(options: FromOscillationOptions): SpringPa
     checkPositive(options.frequency);
     period = 1 / options.frequency;
   } else {
-    throw new MotionParamError('LM093');
+    throw new MotionParamError('LM093: positive value required');
   }
   checkPositive(period);
   const omegaD = (2 * Math.PI) / period;
@@ -299,11 +304,11 @@ export function springFromOscillation(options: FromOscillationOptions): SpringPa
   } else if (typeof options.dampingRatio === 'number') {
     const z = options.dampingRatio;
     if (!Number.isFinite(z) || z <= 0 || z >= 1) {
-      throw new MotionParamError('LM092');
+      throw new MotionParamError('LM092: 0 < dampingRatio < 1');
     }
     alpha = (omegaD * z) / Math.sqrt(1 - z * z);
   } else {
-    throw new MotionParamError('LM093');
+    throw new MotionParamError('LM093: positive value required');
   }
 
   const omega0 = Math.hypot(omegaD, alpha);
@@ -334,7 +339,7 @@ export function springAsEasing(params: SpringParams): (t: number) => number {
   validateSpringPhysics(params);
   const omega0 = Math.sqrt(params.stiffness / params.mass);
   const zeta = params.damping / params.mass / (2 * omega0);
-  if (!(zeta > 0 && zeta < Infinity)) throw new MotionParamError('LM169');
+  if (!(zeta > 0 && zeta < Infinity)) throw new MotionParamError('LM169: spring must settle');
 
   const horizon = easingHorizon(zeta);
   const settle = horizon / omega0;

@@ -1,10 +1,6 @@
 import { MotionParamError } from '../errors.js';
-import { CONVERGENCE_THRESHOLD } from '../internal/constants.js';
 import { solveSpring } from '../internal/solver.js';
-import {
-  settleTimeUpperBound,
-  type SpringParams,
-} from '../spring.js';
+import type { SpringParams } from '../spring.js';
 
 /** Один узел linear(): нормализованный прогресс + доля времени в процентах. */
 export interface SpringNode {
@@ -14,10 +10,12 @@ export interface SpringNode {
   readonly percent: number;
 }
 
+// Внутренняя рабочая точка. Считываем оба числа до следующего вызова пользовательского кода.
+export const scratch = { value: 0, velocity: 0 };
+
 // N ограничивает стоимость и задаёт первую касательную. Для τ=t/T
 // берём ту же границу ускорения, что и при выборе шага, в точке τ=0.
 // При N ≥ √(M/(2ε)) шаг 1/N даёт ошибку хорды ≤ ε/4.
-const BASE_GRID_FLOOR = 24;
 const BASE_GRID_MIN = 32;
 export const BASE_GRID_MAX = 4096;
 
@@ -28,15 +26,25 @@ function springCompileHorizon(
   v0: number,
   tolerance: number,
 ): number {
-  const settle = settleTimeUpperBound(params, v0);
+  // После выноса e⁻ʳᵗ вклад скорости ограничен |v₀−r|·min(t, 1/d),
+  // где d — частота колебаний или половина расстояния между корнями.
   const omega2 = params.stiffness / params.mass;
   const alpha = params.damping / params.mass / 2;
   const delta = omega2 - alpha * alpha;
-  const rate = delta >= 0 ? alpha : omega2 / (alpha + Math.sqrt(-delta));
-  return settle + Math.max(0, Math.log(CONVERGENCE_THRESHOLD * 16 / tolerance)) / rate;
+  const d = Math.sqrt(Math.abs(delta));
+  const rate = delta >= 0 ? alpha : omega2 / (alpha + d);
+  // t·exp(-rt/16) ≤ 16/(er) < 6/r. При v₀=0 та же граница нужна и
+  // для ω·q — отклика на единичный импульс в общей сетке root:
+  // ω ≤ r+d, поэтому ω·min(1/d, 6/r) ≤ 1+r·min(1/d, 6/r).
+  const amplitude = 1 + Math.abs(v0 - rate) * Math.min(1 / d, 6 / rate);
+  return Math.log(4 * amplitude / tolerance) / (15 / 16 * rate);
 }
 
-function requiredGridSize(
+export function restingHorizon(params: SpringParams, tolerance: number): number {
+  return springCompileHorizon(params, 0, tolerance);
+}
+
+export function requiredGridSize(
   params: SpringParams,
   settle: number,
   tolerance: number,
@@ -46,7 +54,8 @@ function requiredGridSize(
   const v = v0 * settle;
   const curvature = Math.hypot(w * v, w * w - params.damping / params.mass * settle * v);
   const raw = Math.sqrt(curvature / (2 * tolerance));
-  return Math.max(BASE_GRID_MIN, Math.ceil(raw) + BASE_GRID_FLOOR);
+  // Целое ≥ BASE_GRID_MIN, NaN или Infinity: сравнение с пределом отсекает оба сбоя.
+  return Math.max(BASE_GRID_MIN, Math.ceil(raw));
 }
 
 /** Консервативное число интервалов до учёта затухания. */
@@ -57,8 +66,8 @@ export function baseGridSize(
   v0 = 0,
 ): number {
   const required = requiredGridSize(params, settle, tolerance, v0);
-  if (!Number.isSafeInteger(required) || required > BASE_GRID_MAX) {
-    throw new MotionParamError('LM016');
+  if (!(required <= BASE_GRID_MAX)) {
+    failSpringCurveBudget();
   }
   return required;
 }
@@ -71,15 +80,12 @@ export function fitsSpringCurveBudget(
 ): boolean {
   const settle = springCompileHorizon(params, v0, tolerance);
   const required = requiredGridSize(params, settle, tolerance, v0);
-  return Number.isSafeInteger(required) && required <= BASE_GRID_MAX;
+  return required <= BASE_GRID_MAX;
 }
 
-export function assertSpringCurveBudget(
-  params: SpringParams,
-  v0: number,
-  tolerance: number,
-): void {
-  baseGridSize(params, springCompileHorizon(params, v0, tolerance), tolerance, v0);
+/** Компилятор отказал до выборки узлов; пересчитывать бюджет для ошибки не нужно. */
+export function failSpringCurveBudget(): never {
+  throw new MotionParamError('LM016: increase tolerance');
 }
 
 export function buildSpringNodes(
@@ -104,38 +110,19 @@ export function buildSpringNodesWithHorizon(
   return [nodes, settle];
 }
 
-/** При расчёте только длительности узлы не нужны. */
 export function tryBuildSpringNodes(
-  params: SpringParams,
-  v0: number,
-  tolerance: number,
-  terminal?: boolean,
-): [nodes: Float64Array | undefined, horizon: number] | undefined {
+  params: SpringParams, v0: number, tolerance: number,
+): [nodes: Float64Array, horizon: number] | undefined {
   const settle = springCompileHorizon(params, v0, tolerance);
   const intervals = requiredGridSize(params, settle, tolerance, v0);
-  if (!Number.isSafeInteger(intervals) || intervals > BASE_GRID_MAX) return undefined;
-  return [
-    terminal ? undefined : buildSpringNodesAtHorizon(params, v0, tolerance, settle, intervals),
-    settle,
-  ];
+  if (intervals <= BASE_GRID_MAX) return [buildSpringNodesAtHorizon(params, v0, tolerance, settle, intervals), settle];
 }
 
-/** Пружина из покоя использует тот же горизонт. */
-export function buildRestingSpringNodesWithHorizon(
-  params: SpringParams,
-  tolerance: number,
-): [nodes: Float64Array, horizon: number] {
-  const settle = springCompileHorizon(params, 0, tolerance);
-  return [
-    buildSpringNodesAtHorizon(
-      params,
-      0,
-      tolerance,
-      settle,
-      baseGridSize(params, settle, tolerance),
-    ),
-    settle,
-  ];
+// Работает как в секундах, так и на [0,1] при соответствующих w, c, v.
+export function springStep(w: number, c: number, x: number, v: number, tolerance: number, target = 1): number {
+  const a = w * w * (target - x) - c * v;
+  const bound = Math.hypot(a, Math.min(Math.abs(w * v), Math.abs(w * v + c / w * a)));
+  return 2 * Math.sqrt(tolerance / bound);
 }
 
 // Время нормировано на [0,1]. И скорость, и ускорение пружины решают
@@ -155,16 +142,12 @@ function buildSpringNodesAtHorizon(
 
   // Первая хорда передаёт исходную скорость даже при смене направления.
   // Повторяем перевод процентов в долю времени, который сделает браузер.
-  const anchor = .5 / intervals * 100;
+  const anchor = 50 / intervals;
   const samples = [0, 0, anchor, v0 * (anchor / 100 * T)];
-  const point = { value: 0, velocity: 0 };
   for (let t = 1 / intervals; t < 1;) {
-    solveSpring(params, t * T, v0, point);
-    samples.push(t * 100, point.value);
-    const v = point.velocity * T;
-    const a = w * w * (1 - point.value) - c * v;
-    const bound = Math.min(Math.hypot(w * v, a), Math.hypot(a, w * v + c / w * a));
-    const step = Math.max(1 / intervals, 2 * Math.sqrt(tolerance / bound));
+    solveSpring(params, t * T, v0, scratch);
+    samples.push(t * 100, scratch.value);
+    const step = Math.max(1 / intervals, springStep(w, c, scratch.value, scratch.velocity * T, tolerance));
     if (step >= 1 - t) break;
     // Два последних отрезка поровну, чтобы CSS не склеил почти совпавшие точки.
     t += Math.min(step, (1 - t) / 2);

@@ -23,16 +23,16 @@
  */
 
 /** Узел интрузивного LRU. Поля мутабельны ради переиспользования при вытеснении. */
-interface CacheNode<T> {
-  _hash: number;
-  a: number;
-  b: number;
-  c: number;
-  d: number;
-  e: number;
-  _value: T;
-  _prev: CacheNode<T> | undefined;
-  _next: CacheNode<T> | undefined;
+class CacheNode<T> {
+  declare _hash: number;
+  declare a: number;
+  declare b: number;
+  declare c: number;
+  declare d: number;
+  declare e: number;
+  declare _value: T;
+  _prev: CacheNode<T> = this;
+  _next: CacheNode<T> = this;
 }
 
 /**
@@ -55,8 +55,7 @@ export const DEFAULT_CACHE_CAPACITY = 256;
 export interface SpringLinearCache<T = string> {
   readonly _capacity: number;
   readonly _map: Map<number, CacheNode<T>>;
-  _head: CacheNode<T> | undefined;
-  _tail: CacheNode<T> | undefined;
+  _head?: CacheNode<T> | undefined;
 }
 
 export function createSpringLinearCacheState<T = string>(capacity: number): SpringLinearCache<T> {
@@ -66,20 +65,21 @@ export function createSpringLinearCacheState<T = string>(capacity: number): Spri
   const parsed = typeof capacity === 'number' && capacity > 0 && capacity % 1 === 0
     ? capacity
     : DEFAULT_CACHE_CAPACITY;
-  return { _capacity: parsed, _map: new Map(), _head: undefined, _tail: undefined };
+  return { _capacity: parsed, _map: new Map() };
 }
 
-/** Переносит существующий узел в MRU-голову без аллокаций. */
+/** Кольцо: перед головой всегда самый старый узел. */
 function touch<T>(cache: SpringLinearCache<T>, node: CacheNode<T>): void {
-  if (cache._head === node) return;
-  const prev = node._prev;
-  const next = node._next;
-  if (prev) prev._next = next;
-  if (next) next._prev = prev;
-  else cache._tail = prev;
-  node._prev = undefined;
-  node._next = cache._head;
-  cache._head!._prev = node;
+  const head = cache._head;
+  if (head === node) return;
+  if (head) {
+    node._prev._next = node._next;
+    node._next._prev = node._prev;
+    node._prev = head._prev;
+    node._next = head;
+    node._prev._next = node;
+    head._prev = node;
+  }
   cache._head = node;
 }
 
@@ -95,14 +95,12 @@ export function lookupSpringLinearCache<T>(
   d: number,
   e: number,
 ): T | undefined {
-  const hash = hash5(a, b, c, d, e);
-  const node = cache._map.get(hash);
+  const node = cache._map.get(hash5(a, b, c, d, e));
   // Сверка исходных чисел отсекает коллизию хеша (промах, не чужой план).
   if (node && node.a === a && node.b === b && node.c === c && node.d === d && node.e === e) {
     touch(cache, node);
     return node._value;
   }
-  return undefined;
 }
 
 /**
@@ -121,34 +119,15 @@ export function storeSpringLinearCache<T>(
 ): void {
   const hash = hash5(a, b, c, d, e);
   let node = cache._map.get(hash);
-  if (node !== undefined) {
-    // Тот же хеш: либо повторный store того же ключа, либо коллизия — в обоих
-    // случаях перезаписываем узел на месте (реассайн, без аллокации).
-    touch(cache, node);
-  } else {
-    if (cache._map.size >= cache._capacity) {
-      node = cache._tail!;
+  if (!node) {
+    if (cache._map.size === cache._capacity) {
+      node = cache._head!._prev;
       cache._map.delete(node._hash);
-      touch(cache, node);
-      node._hash = hash;
-    } else {
-      node = {
-        _hash: hash,
-        a,
-        b,
-        c,
-        d,
-        e,
-        _value: value,
-        _prev: undefined,
-        _next: cache._head,
-      };
-      if (cache._head) cache._head._prev = node;
-      else cache._tail = node;
-      cache._head = node;
-    }
+    } else node = new CacheNode<T>();
+    node._hash = hash;
     cache._map.set(hash, node);
   }
+  touch(cache, node);
   node.a = a;
   node.b = b;
   node.c = c;
@@ -170,5 +149,4 @@ export function springLinearCacheCapacity(cache: SpringLinearCache<unknown>): nu
 export function clearSpringLinearCache(cache: SpringLinearCache<unknown>): void {
   cache._map.clear();
   cache._head = undefined;
-  cache._tail = undefined;
 }

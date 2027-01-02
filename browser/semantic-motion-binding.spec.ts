@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs';
 import { buildSync, transformSync } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from './fixtures/harness';
+import { typescriptRecipe } from './fixtures/recipe';
 
 const docs = readFileSync(new URL('../docs/recipes.md', import.meta.url), 'utf8');
-const recipe = docs.match(/```typescript\n([^`]*?export function bindUploadMotion[^]*?)\n```/)?.[1];
-if (!recipe) throw new Error('Отсутствует исполняемый рецепт bindUploadMotion');
+const recipe = typescriptRecipe(docs, 'bindUploadMotion');
 const code = transformSync(recipe, { loader: 'ts', format: 'esm', target: 'es2022' }).code;
 
 async function mount(page: import('@playwright/test').Page) {
@@ -184,8 +184,7 @@ test('Solid: штатные signal/batch/cleanup без второго store и�
     destroyed:{writes:[2,2],cancels:4,state:'destroyed'},late:[2,2]});
 });
 
-const navigationRecipe = docs.match(/```typescript\n([^`]*?export function bindNavigationMotion[^]*?)\n```/)?.[1];
-if (!navigationRecipe) throw new Error('Отсутствует исполняемый рецепт bindNavigationMotion');
+const navigationRecipe = typescriptRecipe(docs, 'bindNavigationMotion');
 const navigationCode = transformSync(navigationRecipe, { loader: 'ts', format: 'esm', target: 'es2022' }).code;
 
 for (const direction of ['ltr', 'rtl']) test(`навигация: фокус не перезапускает выбор, геометрия обновляется (${direction})`, async ({ page }) => {
@@ -272,8 +271,7 @@ for (const direction of ['ltr', 'rtl']) test(`навигация: фокус н�
 
 
 const bindingDocs = readFileSync(new URL('../docs/bindings.md', import.meta.url), 'utf8');
-const startRecipe = bindingDocs.match(/```typescript\n([^`]*?export function bindProgressMotion[^]*?)\n```/)?.[1];
-if (!startRecipe) throw new Error('Отсутствует пример bindProgressMotion');
+const startRecipe = typescriptRecipe(bindingDocs, 'bindProgressMotion');
 const startCode = transformSync(startRecipe, { loader: 'ts', format: 'esm', target: 'es2022' }).code;
 
 for (const reduced of [false, true]) test(`первое подключение: повтор, новая цель и очистка (reduce=${reduced})`, async ({ page }) => {

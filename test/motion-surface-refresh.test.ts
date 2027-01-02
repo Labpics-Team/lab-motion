@@ -76,3 +76,24 @@ for (const native of [false, true]) it('a completed scalar surface reads the cur
     expect(h.pose('opacity')).toBeCloseTo(.5);
   } finally { next.stop(); }
 });
+
+it('paused scrubbing uses the sampled pose until release, then respects external CSS', () => {
+  const h = harness();
+  const run = h.runtime.animate(h.element, { x: 100 }, options);
+  run.pause();
+  const style = h.element.style;
+  const read = style.getPropertyValue.bind(style);
+  let reads = 0;
+  style.getPropertyValue = key => { reads++; return read(key); };
+  for (const ms of [260, 850, 1, 320]) {
+    run.seek(ms);
+    expect(h.x()).toBeCloseTo(ms / 10);
+  }
+  expect(reads).toBe(0);
+  run.stop();
+  expect(h.x()).toBe(32);
+  h.values.set('transform', 'translateX(60px)');
+  const next = h.runtime.animate(h.element, { x: 100 }, options);
+  try { next.seek(500); expect(h.x()).toBe(80); }
+  finally { next.stop(); }
+});

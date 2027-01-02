@@ -273,19 +273,19 @@ describe('T8 snapTo: конъюнкты guard-а идемпотентности 
   });
 });
 
-// ─── T9 — единый code-only страж числовых входов ────────────────────────────────
+// ─── T9 — единая проверка числовых входов ────────────────────────────────
 
 describe('T9 не-конечные входы MotionValue → LM045', () => {
   it('constructor: не-конечный initial', () => {
-    expect(() => new MotionValue({ initial: NaN, spring: STD_SPRING })).toThrow(/^LM045$/);
+    expect(() => new MotionValue({ initial: NaN, spring: STD_SPRING })).toThrow(expect.objectContaining({ code: 'LM045' }));
   });
   it('setTarget: не-конечный target', () => {
     const mv = new MotionValue({ initial: 0, spring: STD_SPRING, requestFrame: makeClock().requestFrame });
-    expect(() => mv.setTarget(Infinity)).toThrow(/^LM045$/);
+    expect(() => mv.setTarget(Infinity)).toThrow(expect.objectContaining({ code: 'LM045' }));
   });
   it('snapTo: не-конечный target', () => {
     const mv = new MotionValue({ initial: 0, spring: STD_SPRING, requestFrame: makeClock().requestFrame });
-    expect(() => mv.snapTo(NaN)).toThrow(/^LM045$/);
+    expect(() => mv.snapTo(NaN)).toThrow(expect.objectContaining({ code: 'LM045' }));
   });
 });
 

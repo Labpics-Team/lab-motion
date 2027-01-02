@@ -32,7 +32,7 @@ let states: { val: unknown }[] = [];
 let stateIdx = 0;
 let effects: EffectEntry[] = [];
 let effectIdx = 0;
-let refs: { current: unknown }[] = [];
+let refs: { current: unknown; deps?: unknown[] }[] = [];
 let refIdx = 0;
 
 vi.mock('preact/hooks', () => ({
@@ -61,6 +61,14 @@ vi.mock('preact/hooks', () => ({
       const cleanup = fn();
       effects[idx] = { fn, deps, cleanup: cleanup ?? undefined };
     }
+  },
+  useMemo: (create: () => unknown, deps: unknown[]) => {
+    const i = refIdx++;
+    const previous = refs[i]?.deps;
+    if (!previous || previous.length !== deps.length || deps.some((d, j) => !Object.is(d, previous[j]))) {
+      refs[i] = { current: create(), deps };
+    }
+    return refs[i].current;
   },
   useRef: (init: unknown) => {
     const idx = refIdx++;

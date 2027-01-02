@@ -160,6 +160,10 @@ const isCLI = process.argv[1] && import.meta.url === pathToFileURL(process.argv[
 
 if (isCLI) {
   const { errors, inv } = auditRepo(ROOT);
+  if (existsSync(join(ROOT, 'dist/index.js'))) {
+    const { importSizes } = await import('./import-sizes.mjs');
+    try { await importSizes(ROOT); } catch (error) { errors.push(error.message); }
+  }
   console.info(
     `check-docs-drift: факт ФС — субпутей ${inv.subpaths.length}, ` +
       `биндингов ${inv.bindings.length}, --lab-motion-* ${inv.labMotionVars.length}, ` +

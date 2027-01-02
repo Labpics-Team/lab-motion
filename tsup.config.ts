@@ -1,4 +1,4 @@
-import { defineConfig } from 'tsup';
+import { build, defineConfig } from 'tsup';
 import { minify } from 'terser';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -128,8 +128,18 @@ export function entriesFromPackageExports(): Record<string, string> {
 // и упирался в heap (двухфазная сборка была временным ответом). Теперь их
 // эмитит scripts/emit-declarations.mjs по-файлово через ts.transpileDeclaration
 // под контрактом isolatedDeclarations — память O(файла), воркеров нет.
+// Панель и числовой драйвер используют один и тот же MotionValue. Между
+// этими входами разделяем и физику, и код подписок. Остальные входы остаются
+// самостоятельными, чтобы одиночный импорт не загружал чужие модули.
+const entries = entriesFromPackageExports();
+const interactive: Record<string, string> = {};
+for (const name of ['driver/index', 'compositor/follow/index']) {
+  interactive[name] = entries[name]!;
+  delete entries[name];
+}
+
 export default defineConfig({
-  entry: entriesFromPackageExports(),
+  entry: entries,
   format: ['cjs', 'esm'],
   dts: false,
   splitting: false,
@@ -148,5 +158,30 @@ export default defineConfig({
   },
   treeshake: true,
   esbuildPlugins: [sharedFramePlugin],
-  onSuccess: makeSharedFrameBrowserNative,
+  async onSuccess() {
+    await build({
+      entry: interactive, config: false, format: ['esm', 'cjs'],
+      splitting: true, clean: false, treeshake: true, sourcemap: false,
+      minify: false, esbuildPlugins: [sharedFramePlugin],
+    });
+    // Terser назначает имена полям по порядку обхода. У параллельных
+    // чанков этого порядка нет. Делим словарь в пределах одного формата.
+    const cache = { esm: {}, cjs: {} };
+    const parts = [
+      ...readdirSync('dist').filter(name => /^chunk-.+\.c?js$/.test(name)),
+      ...Object.keys(interactive).flatMap(name => [name + '.js', name + '.cjs']),
+    ];
+    for (const name of parts.sort()) {
+      const file = join('dist', name);
+      const esm = name.endsWith('.js');
+      const { code } = await minify(readFileSync(file, 'utf8'), {
+        module: esm, toplevel: true, nameCache: esm ? cache.esm : cache.cjs,
+        compress: { passes: 3, pure_getters: true, reduce_funcs: false },
+        mangle: { properties: { regex: /^_/ } },
+      });
+      if (!code) throw new Error('Empty output: ' + file);
+      writeFileSync(file, code);
+    }
+    await makeSharedFrameBrowserNative();
+  },
 });

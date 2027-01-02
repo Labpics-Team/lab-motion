@@ -48,7 +48,7 @@ export function parseErrorCatalog(markdown) {
 
 function staticCode(argument) {
   return argument !== undefined && ts.isStringLiteral(argument)
-    ? argument.text
+    ? argument.text.split(': ', 1)[0]
     : undefined;
 }
 

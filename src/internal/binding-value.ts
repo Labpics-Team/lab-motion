@@ -16,10 +16,20 @@
 import { asRequestFrame } from '../frame/index.js';
 import { MotionValue, type MotionValueOptions } from '../motion-value.js';
 
-/** Создаёт MotionValue на общем кадре, если requestFrame не инжектирован. */
-export function createBoundValue(opts: MotionValueOptions): MotionValue {
+/** response в мс и bounce либо физические параметры. Для opacity укажите clamp: true. */
+export type SpringOptions = MotionValueOptions['spring'] & Pick<MotionValueOptions, 'clamp'>;
+export const DEFAULT_SPRING: SpringOptions = { mass: 1, stiffness: 200, damping: 20 };
+
+/** Рендер с новой ссылкой и теми же числами не прерывает движение. */
+export function springInputs(spring: SpringOptions): readonly (number | boolean | undefined)[] {
+  return [spring.response, spring.bounce, spring.clamp, spring.mass, spring.stiffness, spring.damping];
+}
+
+/** Если собственные часы не заданы, все значения делят кадр приложения. */
+export function createBoundValue(opts: MotionValueOptions & { spring: SpringOptions }): MotionValue {
   return new MotionValue({
     ...opts,
+    clamp: opts.clamp ?? opts.spring.clamp,
     requestFrame: opts.requestFrame ?? asRequestFrame(),
   });
 }

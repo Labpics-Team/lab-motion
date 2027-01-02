@@ -45,6 +45,9 @@ describe('driver: один вызов солвера на прямой кадр'
     probe.times.length = 0;
     queue.shift()!(1000 / 60);
 
+    expect(controls.velocity).toBeGreaterThan(0);
+    expect(controls.progress).toBeGreaterThan(0);
+    expect(steps[0]).toBe(100 * controls.progress);
     expect(probe.calls).toBe(1);
     expect(probe.times).toEqual([1 / 60]);
     expect(steps).toHaveLength(1);

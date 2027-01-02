@@ -4,14 +4,13 @@ export const SETTLE_MS: number = 10_000 / RATE;
 
 /** Общая сетка в безразмерном времени, с точными значениями на обоих краях. */
 export function curve(from: number, to: number, lead = 0): string {
-  const points = [from];
+  let points = `linear(${from}`;
   for (let i = 1; i < 256; i++) {
     const t = i * 10 / 256;
     const value = to + ((from - to) * (1 + t) + lead * t) * Math.exp(-t);
-    points.push(Math.round(value * 1e5) / 1e5);
+    points += ',' + Math.round(value * 1e5) / 1e5;
   }
-  points.push(to);
-  return `linear(${points})`;
+  return `${points},${to})`;
 }
 
 /**

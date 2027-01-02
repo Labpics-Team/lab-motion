@@ -310,6 +310,7 @@ describe('compositor stagger: группа compositor-путь', () => {
       } catch (error) {
         expect(error).toBeInstanceOf(MotionParamError);
         expect((error as MotionParamError).code).toBe('LM020');
+        expect((error as MotionParamError).message).toContain('index outside group');
       }
     }
     expect(() => g.retarget(0, 10)).not.toThrow(); // живой индекс делегирует инертному ребёнку

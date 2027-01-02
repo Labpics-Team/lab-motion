@@ -5,25 +5,18 @@ export function makeSpringValueSampler(params: SpringParams, v0: number): (t: nu
   const { mass: m, stiffness: k, damping: c } = params;
   const omega0 = Math.sqrt(k / m);
   const zeta = c / m / (2 * omega0);
-  if (zeta < 1) {
-    const omegaD = omega0 * Math.sqrt(1 - zeta * zeta);
-    const B = (v0 - zeta * omega0) / omegaD;
+  if (zeta <= 1) {
+    const alpha = zeta * omega0;
+    const w = omega0 * Math.sqrt(1 - zeta * zeta);
+    const scale = w ? w : 1;
+    const B = (v0 - alpha) / scale;
     return t => {
       if (t <= 0) return 0;
-      const decay = Math.exp(-zeta * omega0 * t);
-      const cosD = Math.cos(omegaD * t);
-      const sinD = Math.sin(omegaD * t);
+      const decay = Math.exp(-alpha * t);
+      const cosD = Math.cos(w * t);
+      const sinD = w ? Math.sin(w * t) : t;
       const mode = B * sinD - cosD;
       return 1 + decay * mode;
-    };
-  }
-  if (zeta === 1) {
-    const B = v0 - omega0;
-    return t => {
-      if (t <= 0) return 0;
-      const decay = Math.exp(-omega0 * t);
-      const mode = B * t - 1;
-      return 1 + mode * decay;
     };
   }
   const sqrtTerm = Math.sqrt(zeta * zeta - 1);

@@ -198,3 +198,64 @@ test('production-план выбирает residency-safe форму для ка
     expect(String(result.easing).startsWith('linear(')).toBe(true);
   }
 });
+
+test('шторка сохраняет импульс при развороте и остаётся до конца повторного закрытия', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { createCompositorFollow } = await import('/dist/compositor/follow/index.js');
+    const { createPresenceTransition } = await import('/dist/presence/index.js');
+    const { springCSS } = await import('/dist/compositor/index.js');
+    const el = document.body.appendChild(document.createElement('div'));
+    const spring = { response: 420, bounce: .2 };
+    const sheet = createCompositorFollow({
+      spring, property: 'transform', target: el, from: 400, to: 0,
+      format: (y: number) => `translateY(${y}px)`,
+      apply: (value: string | number) => { el.style.transform = String(value); },
+    });
+    let gone = 0;
+    const visibility = createPresenceTransition({
+      enter() { sheet.retarget(0); return sheet; },
+      exit() { sheet.retarget(400); return sheet; },
+      onGone() { gone++; },
+    });
+    const read = () => new DOMMatrix(getComputedStyle(el).transform).m42;
+    // Take the input on a real document frame. During initial navigation the
+    // timeline may still be unresolved, particularly in a new Firefox tab.
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const opening = visibility.setPresent(true);
+    const first = el.getAnimations()[0]!;
+    first.currentTime = 70;
+    const before = read();
+    const now = document.timeline.currentTime;
+    const closing = visibility.setPresent(false);
+    const replacement = el.getAnimations()[0]!;
+    const after = read();
+    // Время старта задано до возврата из retarget. Без этого браузер
+    // примет следующий кадр за нулевой и повторит старое положение.
+    const start = replacement.startTime;
+    // Firefox округляет два чтения часов независимо (319.86 и 319.84 мс).
+    // Ждущий play() — реальная ошибка даже при одинаковых отсчётах.
+    const anchored = !replacement.pending && replacement.timeline === document.timeline
+      && start != null && now != null && Math.abs(Number(start) - Number(now)) < .1;
+    replacement.currentTime = 16;
+    const next = read();
+    const held = sheet.beginFollow({ timeStamp: 86 });
+    const interrupted = [(await opening).status, (await closing).status, gone];
+    sheet.follow(160, { timeStamp: 130 });
+    const final = visibility.setPresent(false);
+    el.getAnimations()[0]!.finish();
+    const closed = [(await final).status, sheet.value, read(), gone];
+    visibility.destroy();
+    sheet.destroy();
+    el.remove();
+    return { before, after, next, held, interrupted, closed,
+      now, start, anchored,
+      css: CSS.supports('transition', 'transform ' + springCSS(spring)) };
+  });
+  expect(result.css).toBe(true);
+  expect(result.anchored, JSON.stringify(result)).toBe(true);
+  expect(result.after).toBeCloseTo(result.before, 1);
+  expect(result.next).toBeLessThan(result.after);
+  expect(result.held).toBeCloseTo(result.next, 1);
+  expect(result.interrupted).toEqual(['superseded', 'superseded', 0]);
+  expect(result.closed).toEqual(['finished', 400, 400, 1]);
+});

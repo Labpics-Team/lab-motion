@@ -39,8 +39,6 @@
  * публичную поверхность ./compositor НЕ входит).
  */
 
-import { supportsWaapi } from '../waapi/index.js';
-
 /** Диагностический тир пути деградации. */
 export type CompositorTier =
   | 'compositor'
@@ -82,23 +80,14 @@ let _explicitKeyframesMemo: boolean | undefined;
 /**
  * Поддерживает ли среда CSS linear()-easing (Baseline 12.2023). Мемоизируется:
  * CSS.supports парсит строку — на реалм результат стабилен. SSR/нет CSS-API →
- * true (при живом WAAPI linear() практически всегда есть; итог решает supportsWaapi).
+ * true (при живом WAAPI linear() практически всегда есть; итог решает наличие .animate у цели).
  */
 export function supportsLinearEasing(): boolean {
-  if (_linearMemo !== undefined) return _linearMemo;
-  const css = (globalThis as { CSS?: { supports?: (p: string, v: string) => boolean } }).CSS;
-  let result: boolean;
-  if (css !== undefined && typeof css.supports === 'function') {
-    try {
-      result = css.supports('transition-timing-function', 'linear(0, 1)');
-    } catch {
-      result = false;
-    }
-  } else {
-    result = true;
+  try {
+    return _linearMemo ??= globalThis.CSS?.supports?.('transition-timing-function', 'linear(0, 1)') ?? true;
+  } catch {
+    return _linearMemo = false;
   }
-  _linearMemo = result;
-  return result;
 }
 
 /**
@@ -107,8 +96,7 @@ export function supportsLinearEasing(): boolean {
  */
 export function requiresExplicitSpringKeyframesFor(identity: EngineIdentity | undefined): boolean {
   return (
-    (identity?.vendor ?? '').includes('Apple') &&
-    (identity?.userAgent ?? '').includes('AppleWebKit')
+    !!identity?.vendor?.includes('Apple') && !!identity.userAgent?.includes('AppleWebKit')
   );
 }
 
@@ -118,14 +106,11 @@ export function requiresExplicitSpringKeyframesFor(identity: EngineIdentity | un
  * отделена выше и вытряхивается из публичных сборок.
  */
 export function requiresExplicitSpringKeyframes(): boolean {
-  if (_explicitKeyframesMemo !== undefined) return _explicitKeyframesMemo;
   try {
-    const nav = (globalThis as { navigator?: EngineIdentity }).navigator;
-    _explicitKeyframesMemo = requiresExplicitSpringKeyframesFor(nav);
+    return _explicitKeyframesMemo ??= requiresExplicitSpringKeyframesFor(globalThis.navigator);
   } catch {
-    _explicitKeyframesMemo = false;
+    return _explicitKeyframesMemo = false;
   }
-  return _explicitKeyframesMemo;
 }
 
 /**
@@ -142,11 +127,10 @@ export function __resetDetectionCache(): void {
 
 /** Активно ли предпочтение reduce (guard: нет matchMedia или бросок → false). */
 export function prefersReduced(matchMedia: MatchMediaLike | undefined): boolean {
-  if (typeof matchMedia !== 'function') return false;
   try {
     // Window.matchMedia — host-метод с receiver-проверкой в части движков.
     // call убирает bind-замыкание из каждого animate-вызова.
-    return matchMedia.call(globalThis, '(prefers-reduced-motion: reduce)').matches === true;
+    return matchMedia?.call(globalThis, '(prefers-reduced-motion: reduce)').matches === true;
   } catch {
     return false;
   }
@@ -159,28 +143,9 @@ export function prefersReduced(matchMedia: MatchMediaLike | undefined): boolean 
  * конструкторе CompositorSpring). Чистая относительно входов; читает globals
  * (WAAPI/linear/DOM) через кэшированные/дешёвые швы. SSR-safe: без побочек.
  */
-function resolveCompositorTierCode(inputs: TierInputs): CompositorTierCode {
-  // Делегация в positional-вариант невозможна: она читала бы inputs.target до
-  // policy-проверки, а property-read сам по себе — наблюдаемое чтение hostile
-  // capability (пин: fallback-matrix «reduce решается до чтения…»).
-  if (prefersReduced(inputs.matchMedia)) return 3;
+export function resolveCompositorTierCode(target: unknown, requestFrame: unknown): CompositorTierCode {
   return resolveCompositorTierCodeFromCapability(
-    supportsWaapi(inputs.target),
-    inputs.requestFrame,
-  );
-}
-
-/** Positional hot seam: групповой compositor не создаёт N временных TierInputs. */
-export function resolveCompositorTierCodeFromInputs(
-  target: unknown,
-  matchMedia: MatchMediaLike | undefined,
-  requestFrame: unknown,
-): CompositorTierCode {
-  // Сначала policy: reduced не должен читать даже hostile target capability.
-  if (prefersReduced(matchMedia)) return 3;
-  return resolveCompositorTierCodeFromCapability(
-    supportsWaapi(target),
-    requestFrame,
+    typeof (target as { animate?: unknown } | undefined)?.animate === 'function', requestFrame,
   );
 }
 
@@ -196,8 +161,8 @@ export function resolveCompositorTierCodeFromCapability(
   }
   // 3. WAAPI нет → живой rAF-движок. SSR-ярлык, если нет ни DOM, ни планировщика.
   return requestFrame !== undefined ||
-    typeof document !== 'undefined' ||
-    typeof window !== 'undefined'
+    globalThis.document !== undefined ||
+    globalThis.window !== undefined
       ? 2
       : 4;
 }
@@ -213,5 +178,7 @@ export const COMPOSITOR_TIERS: readonly CompositorTier[] = [
 
 /** Публичный диагностический resolver сохраняет точные строковые ярлыки. */
 export function resolveCompositorTier(inputs: TierInputs): CompositorTier {
-  return COMPOSITOR_TIERS[resolveCompositorTierCode(inputs)]!;
+  // При reduce не трогаем DOM. Без цели доступный Element.prototype не выполнит анимацию.
+  return prefersReduced(inputs.matchMedia) ? 'reduced' :
+    COMPOSITOR_TIERS[resolveCompositorTierCode(inputs.target, inputs.requestFrame)]!;
 }

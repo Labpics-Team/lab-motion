@@ -9,26 +9,31 @@ for (const spring of [false, true]) test(`единый animate: геометри
     const el = document.createElement('div'); el.style.cssText = 'width:40px;height:20px;transform-origin:0 0;opacity:0'; document.body.append(el);
     const options = spring ? { spring: { mass: 1, stiffness: 170, damping: 26 } } : { duration: 1000, ease: 'linear' as const };
     const c = animate(el, { x: [0, 200], rotate: [0, 720], opacity: [0, 1] }, options);
-    const initial = el.getAnimations().length;
-    const samples: Array<{ fraction: number; x: number; held: number; resumed: number }> = [];
+    await Promise.resolve();
+    const initial = el.getAnimations().map(a => (a.effect as KeyframeEffect).getKeyframes().length);
+    const samples: Array<{ fraction: number; x: number; held: number; resumed: number; cosine: number; sine: number }> = [];
     const x = () => new DOMMatrixReadOnly(getComputedStyle(el).transform).m41;
     try {
       for (const fraction of [.12, .7, .3, .85]) {
         c.seek(c.duration * fraction);
         for (const effect of el.getAnimations()) effect.pause();
-        const before = x(); c.pause(); const held = x(); c.play();
+        const before = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+        c.pause(); const held = x(); c.play();
         for (const effect of el.getAnimations()) effect.pause();
-        samples.push({ fraction, x: before, held, resumed: x() });
+        samples.push({ fraction, x: before.e, cosine: before.a, sine: before.b, held, resumed: x() });
       }
       c.finish(); const outcome = await c.finished;
       const final = { x: x(), opacity: Number(getComputedStyle(el).opacity), effects: el.getAnimations().length };
       return { initial, samples, outcome, final };
     } finally { c.stop(); el.remove(); }
   }, spring);
-  // Разная допустимая точность translation/rotation оставляет их общей JS-группой.
-  expect(result.initial).toBe(spring ? 1 : 2);
+  // Сдвиг и два оборота делят одну кривую; opacity имеет собственную.
+  expect(result.initial).toEqual([2, 2]);
   expect(result.samples[0]!.x).toBeGreaterThan(0);
   for (const row of result.samples) {
+    const angle = row.x / 200 * 4 * Math.PI;
+    expect(row.cosine).toBeCloseTo(Math.cos(angle), 3);
+    expect(row.sine).toBeCloseTo(Math.sin(angle), 3);
     expect(Math.abs(row.x - row.held)).toBeLessThanOrEqual(.25);
     expect(Math.abs(row.x - row.resumed)).toBeLessThanOrEqual(.25);
     if (!spring) expect(row.x).toBeCloseTo(row.fraction * 200, 2);
@@ -76,9 +81,11 @@ test('перехват одной оси сохраняет другую; ста
     const { animate } = await import('/browser/.artifacts/motion-root.js');
     const el = document.createElement('div'); el.style.cssText = 'width:30px;height:30px'; document.body.append(el);
     const first = animate(el, { x: [0, 100], opacity: [0, 1] }, { duration: 1000, ease: 'linear' });
+    await Promise.resolve();
     for (const effect of el.getAnimations()) { effect.pause(); effect.currentTime = 300; }
     const opacity = el.getAnimations().find(effect => (effect.effect as KeyframeEffect).getKeyframes()[0]!.opacity !== undefined)!;
     const second = animate(el, { x: 200 }, { duration: 1000, ease: 'linear' });
+    await Promise.resolve();
     for (const effect of el.getAnimations()) effect.pause();
     const atStart = new DOMMatrixReadOnly(getComputedStyle(el).transform).m41;
     first.stop();
@@ -94,6 +101,44 @@ test('перехват одной оси сохраняет другую; ста
   expect(result.cancelledOpacity).toBe(true); expect(result.remaining).toBe(0);
 });
 
+test('одна настройка движения для всех карточек, включая смену режима в открытой вкладке', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const media = await page.evaluateHandle(() => {
+    const query = window.matchMedia.bind(window);
+    const current = query('(prefers-reduced-motion: reduce)');
+    let count = 0;
+    window.matchMedia = input => {
+      if (input.includes('prefers-reduced-motion')) count++;
+      return query(input);
+    };
+    return {
+      count: () => count,
+      until: (reduce: boolean) => current.matches === reduce ? Promise.resolve() :
+        new Promise<void>(resolve => current.addEventListener('change', () => resolve(), { once: true })),
+    };
+  });
+  for (const mode of ['no-preference', 'reduce', 'no-preference'] as const) {
+    const ready = await media.evaluateHandle((m, reduce) => ({ applied: m.until(reduce) }), mode === 'reduce');
+    await page.emulateMedia({ reducedMotion: mode });
+    await ready.evaluate(r => r.applied);
+    await ready.dispose();
+    const status = await page.evaluate(async () => {
+      const { animate } = await import('/browser/.artifacts/motion-root.js');
+      return Array.from({ length: 4 }, () => {
+        const el = document.body.appendChild(document.createElement('div'));
+        const run = animate(el, { x: 42 }, { duration: 600 });
+        const state = run.state;
+        run.finish();
+        el.remove();
+        return state;
+      });
+    });
+    expect(status).toEqual(Array(4).fill(mode === 'reduce' ? 'finished' : 'running'));
+  }
+  expect(await media.evaluate(m => m.count())).toBe(1);
+  await media.dispose();
+});
+
 for (const reduce of [false, true]) test(`компонент: список, события, значения и очистка (reduce=${reduce})`, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: reduce ? 'reduce' : 'no-preference' });
   const result = await page.evaluate(async reduce => {
@@ -104,6 +149,7 @@ for (const reduce of [false, true]) test(`компонент: список, со
     const v = area.value(0); const scalar = v.animate(100, { duration: 1000 });
     const c = area.animate('.item', { x: [0, 100], opacity: [0, 1] }, { duration: 1000, stagger: 2 });
     root.querySelector('button')!.click();
+    await Promise.resolve();
     const initial = root.getAnimations({ subtree: true }).length;
     area.dispose(); root.querySelector('button')!.click();
     await Promise.all([scalar.finished, c.finished]); await Promise.resolve();
@@ -267,6 +313,103 @@ test('sequence: авторские массивы, относительное п
   expect(result.rows[0]!.width).toBe(300); expect(result.rows[3]!.width).toBe(360);
   expect(result.rows[0]!.opacity).toBeCloseTo(1 / 3, 3);
   expect(result.outcome).toEqual({ status: 'finished' }); expect(result.remaining).toBe(0);
+});
+
+test('sequence: 100 overlapping steps retain their own ends on the same native clock', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { sequence } = await import('/browser/.artifacts/motion-root.js');
+    const nodes = Array.from({ length: 100 }, () => document.body.appendChild(document.createElement('div')));
+    const steps = nodes.map((el, i) => [el, { x: [0, 100] }, { at: `start+=${i}`, duration: 200 + i, ease: 'linear' }] as const);
+    const raf = window.requestAnimationFrame;
+    let requests = 0;
+    window.requestAnimationFrame = cb => { requests++; return raf.call(window, cb); };
+    const run = sequence(['start', ...steps]);
+    try {
+      await Promise.resolve();
+      const active = document.getAnimations().length;
+      const errors: number[] = [];
+      const check = (time: number) => errors.push(Math.max(...nodes.map((el, i) =>
+        Math.abs(new DOMMatrixReadOnly(getComputedStyle(el).transform).m41 -
+          100 * Math.max(0, Math.min(1, (time - i) / (200 + i)))))));
+      for (const time of [350, 75, 300, 0]) {
+        run.seek(time);
+        check(time);
+        run.pause();
+        check(time);
+        run.play();
+      }
+      return { active, errors, requests, result: await run.finished, remaining: document.getAnimations().length };
+    } finally { window.requestAnimationFrame = raf; run.stop(); for (const node of nodes) node.remove(); }
+  });
+  expect(result).toMatchObject({ active: 100, requests: 0, result: { status: 'finished' }, remaining: 0 });
+  expect(Math.max(...result.errors)).toBeLessThan(.1);
+});
+
+test('sequence: the same clock drives native motion and layout on different elements', async ({ page }) => {
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(60_000);
+  const scene = await page.evaluateHandle(async () => {
+    const { scope, playhead } = await import('/browser/.artifacts/motion-root.js');
+    const root = document.body.appendChild(document.createElement('section'));
+    const card = root.appendChild(document.createElement('div'));
+    const bar = root.appendChild(document.createElement('div'));
+    const area = scope(root, { duration: 1000, ease: 'linear' });
+    const run = playhead(area.sequence([
+      [card, { x: [0, 100] }], 'ready',
+      [bar, { width: [10, 110] }, { at: 'ready-=900' }],
+    ]));
+    await Promise.resolve();
+    const effect = card.getAnimations()[0]!;
+    effect.pause(); await effect.ready; effect.currentTime = 520;
+    return { root, area, run, pose: () => [run.time, new DOMMatrixReadOnly(getComputedStyle(card).transform).m41,
+      Number.parseFloat(getComputedStyle(bar).width)] };
+  });
+  await page.clock.runFor(32);
+  const result = await scene.evaluate(async ({ root, area, run, pose }) => {
+    const moving = pose();
+    run.pause(); const held = pose();
+    run.seek(50); const before = pose();
+    run.play(); area.dispose();
+    return { moving, held, before, status: await run.finished, remaining: root.getAnimations({ subtree: true }).length };
+  });
+  expect(result).toEqual({ moving: [520, 52, 52], held: [520, 52, 52], before: [50, 5, 10],
+    status: { status: 'stopped' }, remaining: 0 });
+});
+
+for (const oneAxis of [false, true]) test(`sequence: losing a native clock keeps the other channels together (one axis=${oneAxis})`, async ({ page }) => {
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(60_000);
+  const scene = await page.evaluateHandle(async oneAxis => {
+    const { animate, sequence, playhead } = await import('/browser/.artifacts/motion-root.js');
+    const card = () => document.body.appendChild(document.createElement('div'));
+    const a = card(), bar = card(), b = card();
+    const opts = { duration: 1000, ease: 'linear' } as const;
+    const at = { ...opts, at: 0 };
+    const run = playhead(sequence([
+      [a, { x: [0, 100] }, at], [bar, { width: [0, 100] }, at],
+      [b, oneAxis ? { x: [0, 100], y: [0, 100] } : { x: [0, 100] }, at],
+    ]));
+    await Promise.resolve();
+    const effects = [a, b].map(node => node.getAnimations()[0]!);
+    for (const effect of effects) effect.pause();
+    await Promise.all(effects.map(effect => effect.ready));
+    for (const effect of effects) effect.currentTime = 500;
+    const pose = () => [run.time, new DOMMatrixReadOnly(getComputedStyle(a).transform).m41,
+      parseFloat(getComputedStyle(bar).width), new DOMMatrixReadOnly(getComputedStyle(b).transform).m42];
+    return { run, pose, replace: () => animate(b, { x: 200 }, opts) };
+  }, oneAxis);
+  await page.clock.runFor(32);
+  const next = await scene.evaluateHandle(({ replace }) => replace());
+  await page.clock.runFor(80);
+  const result = await scene.evaluate(({ run, pose }, next) => {
+    run.pause(); const paused = pose();
+    run.timeScale = 2; next.seek(250); const moved = pose();
+    run.seek(300); const rewound = pose();
+    run.stop(); next.stop();
+    return { paused, moved, rewound, remaining: document.getAnimations().length };
+  }, next);
+  const held = [500, 50, 50, oneAxis ? 50 : 0];
+  expect(result).toEqual({ paused: held, moved: held, rewound: [300, 30, 30, oneAxis ? 30 : 0], remaining: 0 });
 });
 
 test('layout: изменение приложения выполняется один раз и служебные эффекты уходят', async ({ page }) => {

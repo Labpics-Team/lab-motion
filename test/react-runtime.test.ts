@@ -16,6 +16,7 @@ import { act, createElement, useState, StrictMode, type Dispatch, type SetStateA
 import { createRoot, type Root } from 'react-dom/client';
 import { useSpring, useMotionValue, useMotionStyle, useReducedMotion } from '../src/react/index.js';
 import { MotionValue } from '../src/motion-value.js';
+import { fromBounce } from '../src/spring/index.js';
 
 // React 18 требует этот флаг для act() вне test-renderer.
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -56,6 +57,75 @@ afterEach(() => {
 });
 
 describe('react-биндинг в реальном React-рантайме', () => {
+  it('useSpring и useMotionStyle подхватывают новые настройки без скачка или лишнего цикла', () => {
+    const clock = makeClock();
+    const styles = makeClock();
+    let update!: Dispatch<SetStateAction<{ target: number; bounce: number; clamp?: boolean }>>;
+    function Box() {
+      const [opts, set] = useState<{ target: number; bounce: number; clamp?: boolean }>({ target: 0, bounce: 0 });
+      update = set;
+      const { target, bounce, clamp } = opts;
+      const spring = { response: 360, bounce, clamp };
+      const x = useSpring(target, spring, 'instant', clock.requestFrame);
+      const ref = useMotionStyle({ target, spring, property: 'left', template: '{v}px', requestFrame: styles.requestFrame });
+      return createElement('div', { ref }, x);
+    }
+    const el = mount(createElement(StrictMode, null, createElement(Box))).querySelector('div')!;
+    const advance = (n?: number) => act(() => { clock.drain(n); styles.drain(n); });
+    act(() => update({ target: 100, bounce: 0.5 }));
+    advance(4);
+    const x = Number(el.textContent);
+    expect(x).toBeGreaterThan(0);
+    expect(x).toBeLessThan(100);
+    const expected = document.createElement('div').style;
+    expected.left = x + 'px';
+    expect(el.style.left).toBe(expected.left);
+    expect([clock.pending(), styles.pending()]).toEqual([1, 1]);
+    advance(8);
+    expect(Number(el.textContent)).toBeGreaterThan(116);
+    expect(parseFloat(el.style.left)).toBeGreaterThan(116);
+    advance();
+    act(() => update({ target: 0, bounce: 0.5, clamp: true }));
+    advance(12);
+    expect(Number(el.textContent)).toBe(0);
+    expect(el.style.left).toBe('0px');
+    advance();
+    expect([clock.pending(), styles.pending()]).toEqual([0, 0]);
+  });
+
+  it('useMotionValue меняет response на лету, сохраняя позу и скорость, а старый кадр гасит', async () => {
+    const clock = makeClock();
+    let setResponse!: Dispatch<SetStateAction<number>>;
+    let mv!: MotionValue;
+    function Box() {
+      const [response, set] = useState(720);
+      setResponse = set;
+      mv = useMotionValue(0, { response, bounce: 0.5 }, clock.requestFrame);
+      return null;
+    }
+    mount(createElement(Box));
+    const first = mv;
+    first.setTarget(100);
+    const finished = first.finished;
+    clock.drain(3);
+    expect(first.velocity).toBeGreaterThan(0);
+    act(() => setResponse(360));
+    expect([mv.value, mv.velocity]).toEqual([first.value, first.velocity]);
+    expect(await finished).toEqual({ status: 'stopped' });
+    clock.drain();
+    expect(clock.pending()).toBe(0);
+    const reference = new MotionValue({
+      initial: first.value, initialVelocity: first.velocity,
+      spring: fromBounce({ duration: 0.36, bounce: 0.5 }), clamp: false, requestFrame: clock.requestFrame,
+    });
+    mv.setTarget(100);
+    reference.setTarget(100);
+    clock.drain(24);
+    expect(mv.value).toBeGreaterThan(100);
+    expect(mv.value).toBeCloseTo(reference.value, 9);
+    reference.destroy();
+  });
+
   it('useSpring: живой ре-рендер обновляет DOM при setTarget через клок', () => {
     const clock = makeClock();
     let setTarget!: Dispatch<SetStateAction<number>>;
@@ -473,7 +543,7 @@ describe('useMotionStyle — effect binding без render на кадр (#104)',
     // opacity пустой после появления → тест краснеет.
     const clock = makeClock();
     let setShown!: Dispatch<SetStateAction<boolean>>;
-    function Box(): ReturnType<typeof createElement> {
+    function Box(): ReturnType<typeof createElement> | null {
       const [shown, setS] = useState(false);
       setShown = setS;
       const ref = useMotionStyle({

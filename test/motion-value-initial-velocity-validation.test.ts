@@ -11,7 +11,7 @@
  *
  * Контракт:
  *   (1) NaN/±Infinity → MotionParamError синхронно, requestFrame не тронут;
- *   (2) ошибка имеет стабильный code-only контракт LM045;
+ *   (2) ошибка имеет стабильный код LM045;
  *   (3) отсутствие опции ≡ 0: рождение в покое, velocity === 0 (прежнее);
  *   (4) конечный сид любых величин/знаков принимается и читается геттером;
  *   (5) соседние входы сохраняют единый код LM045.
@@ -54,7 +54,7 @@ describe('MotionValue initialVelocity — non-finite → MotionParamError син
     }
     expect(caught).toBeInstanceOf(MotionParamError);
     expect(caught).toBeInstanceOf(Error);
-    expect((caught as Error).message).toBe('LM045');
+    expect((caught as MotionParamError).code).toBe('LM045');
   });
 
   it('валидация initial идёт раньше и сохраняет LM045', () => {
@@ -65,7 +65,7 @@ describe('MotionValue initialVelocity — non-finite → MotionParamError син
       caught = e;
     }
     expect(caught).toBeInstanceOf(MotionParamError);
-    expect((caught as Error).message).toBe('LM045');
+    expect((caught as MotionParamError).code).toBe('LM045');
   });
 });
 
@@ -95,7 +95,7 @@ describe('MotionValue initialVelocity — characterization валидных вх
       try {
         fn();
       } catch (e) {
-        return (e as Error).message;
+        return (e as MotionParamError).code;
       }
       return '';
     };
