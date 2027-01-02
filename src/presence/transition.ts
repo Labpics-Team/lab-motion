@@ -1,8 +1,9 @@
 import { MotionParamError } from '../errors.js';
-import { createPresence, type PresenceState } from './machine.js';
+import type { PresenceState } from './machine.js';
 
 /** Структурный контракт существующего исполнителя; подходит также native Animation. */
 export interface PresenceAnimation {
+  /** У контроллера с retarget/setTarget один Promise на цель. Новая цель отзывает старую фазу. */
   readonly finished: PromiseLike<unknown>;
   cancel(): void;
 }
@@ -53,8 +54,9 @@ interface Phase {
   ended: boolean;
   ready: boolean;
   destroyed: boolean;
-  done?: () => void;
   effects: Map<PresenceAnimation, Effect>;
+  // Уже завершившаяся шторка может снова оказаться под пальцем, пока гаснет фон.
+  targets?: Map<PresenceAnimation, PromiseLike<unknown>>;
   resolve: (result: PresenceTransitionResult) => void;
 }
 type PromiseThen = PromiseLike<unknown>['then'];
@@ -64,7 +66,7 @@ function observe(finished: PromiseLike<unknown>, then: PromiseThen, sink: Sink):
   void new Promise<unknown>((resolve, reject) => {
     void then.call(finished, resolve, reject);
   }).then(
-    () => sink.notify?.(false),
+    result => sink.notify?.(false, result),
     error => sink.notify?.(true, error),
   );
 }
@@ -73,7 +75,7 @@ function combine(errors: unknown[]): unknown {
 }
 
 /**
- * Управляемый переход поверх createPresence, без второго animator или часов.
+ * У каждой группы движений один исход. Захват пальцем отзывает прежнюю цель.
  * Повторное открытие запускает преемника ДО отмены прежних исполнителей:
  * animate успевает передать ему текущие положение и скорость.
  */
@@ -81,24 +83,23 @@ export function createPresenceTransition(options: PresenceTransitionOptions = {}
   let config: PresenceTransitionOptions | undefined = options;
   let terminal: 'failed' | 'destroyed' | undefined;
   let current: Phase | undefined;
-  let wanted = options.initiallyPresent === true;
+  let wanted: boolean | undefined = options.initiallyPresent === true;
   let finished = Promise.resolve<PresenceTransitionResult>(Object.freeze({ status: 'finished', present: wanted }));
-  const machine = createPresence({
-    initiallyPresent: wanted,
-    onEnterStart: done => start(true, done),
-    onExitStart: done => start(false, done),
-    onPresent: () => config?.onPresent?.(),
-    onGone: () => config?.onGone?.(),
-  });
   // После destroy конфигурация не остаётся захваченной исходным аргументом.
   options = {};
 
   function end(phase: Phase, result: PresenceTransitionResult): void {
     if (phase.ended) return;
     phase.ended = true;
-    phase.done = undefined;
     for (const effect of phase.effects.values()) effect.sink.notify = undefined;
     phase.resolve(Object.freeze(result));
+  }
+
+  function changed(phase: Phase): boolean {
+    if (phase.targets) for (const [controller, accepted] of phase.targets) {
+      if (controller.finished !== accepted) return true;
+    }
+    return false;
   }
 
   function cancel(phase: Phase): unknown[] {
@@ -108,8 +109,12 @@ export function createPresenceTransition(options: PresenceTransitionOptions = {}
       effect.sink.notify = undefined;
       // Явная передача одного handle новой фазе сохраняет его нового владельца.
       if (current !== phase && current?.effects.has(animation)) continue;
-      try { effect.cancel(); } catch (error) { errors.push(error); }
+      try {
+        const accepted = phase.targets?.get(animation);
+        if (!accepted || accepted === animation.finished) effect.cancel();
+      } catch (error) { errors.push(error); }
     }
+    phase.targets = undefined;
     return errors;
   }
 
@@ -118,21 +123,31 @@ export function createPresenceTransition(options: PresenceTransitionOptions = {}
     if (current === phase) { terminal = 'failed'; config = undefined; }
     // Отзыв до пользовательского cancel исключает реентрантное воскрешение.
     phase.ended = true;
-    phase.done = undefined;
     const cleanupErrors = cancel(phase);
     phase.resolve(Object.freeze({ status: 'failed', present: phase.present,
       error: cleanupErrors.length ? combine([error, ...cleanupErrors]) : error }));
   }
 
+  function interrupted(phase: Phase): void {
+    if (phase.ended) return;
+    wanted = undefined;
+    const errors = cancel(phase);
+    if (errors.length) fail(phase, combine(errors));
+    else end(phase, { status: 'superseded', present: phase.present });
+  }
+
   function complete(phase: Phase): void {
     if (!phase.ready || phase.ended || current !== phase || phase.effects.size !== 0) return;
-    const done = phase.done;
+    try { if (changed(phase)) return interrupted(phase); }
+    catch (error) { fail(phase, error); return; }
+    if (phase.ended) return;
+    phase.targets = undefined;
     // Терминальный callback может тут же открыть встречную фазу: завершённая
     // фаза при этом не становится superseded задним числом.
     phase.ended = true;
-    phase.done = undefined;
     try {
-      done?.();
+      if (phase.present) config?.onPresent?.();
+      else config?.onGone?.();
       if (phase.destroyed) {
         phase.resolve(Object.freeze({ status: 'destroyed', present: phase.present }));
         return;
@@ -150,35 +165,39 @@ export function createPresenceTransition(options: PresenceTransitionOptions = {}
     }
   }
 
-  function start(present: boolean, done: () => void): void {
-    const phase = current!;
-    phase.done = done;
+  function start(phase: Phase): void {
     try {
-      const factory = present ? config?.enter : config?.exit;
+      const factory = phase.present ? config?.enter : config?.exit;
       if (phase.ended) return;
       const returned = factory?.();
       const list = returned === undefined ? [] : Array.isArray(returned) ? returned : [returned];
       const length = list.length;
-      if (length > 10_000) throw new MotionParamError('LM174');
+      if (length > 10_000) throw new MotionParamError('LM174: too many controls');
       const admissionErrors: unknown[] = [];
       for (let i = 0; i < length; i++) {
         try {
-          if (!Object.hasOwn(list, i)) throw new MotionParamError('LM175');
+          if (!Object.hasOwn(list, i)) throw new MotionParamError('LM175: missing control');
           const animation: PresenceAnimation = list[i];
-          if (!animation || typeof animation !== 'object') throw new MotionParamError('LM176');
+          if (!animation || typeof animation !== 'object') throw new MotionParamError('LM176: expected animation');
           if (phase.effects.has(animation)) continue;
           const stop = animation.cancel;
-          if (typeof stop !== 'function') throw new MotionParamError('LM177');
+          if (typeof stop !== 'function') throw new MotionParamError('LM177: cancel() required');
           const sink: Sink = {};
           phase.effects.set(animation, { cancel: () => stop.call(animation), sink });
           const completion = animation.finished;
-          if (!completion) throw new MotionParamError('LM178');
+          if (!completion) throw new MotionParamError('LM178: finished promise required');
           const then = completion.then;
-          if (typeof then !== 'function') throw new MotionParamError('LM178');
-          if (!phase.ended) sink.notify = (failed, error) => {
-            if (failed) { fail(phase, error); return; }
+          if (typeof then !== 'function') throw new MotionParamError('LM178: finished promise required');
+          if ('retarget' in animation || 'setTarget' in animation) {
+            (phase.targets ??= new Map()).set(animation, completion);
+          }
+          if (!phase.ended) sink.notify = (failed, result) => {
+            if (failed) { fail(phase, result); return; }
             phase.effects.delete(animation);
             sink.notify = undefined;
+            try {
+              if ((result as { status?: unknown } | null)?.status === 'stopped') return interrupted(phase);
+            } catch (error) { fail(phase, error); return; }
             complete(phase);
           };
           observe(completion, then, sink);
@@ -202,8 +221,8 @@ export function createPresenceTransition(options: PresenceTransitionOptions = {}
   return {
     setPresent(present): Promise<PresenceTransitionResult> {
       if (terminal) return finished;
-      if (typeof present !== 'boolean') throw new MotionParamError('LM173');
-      if (present === wanted) return finished;
+      if (typeof present !== 'boolean') throw new MotionParamError('LM173: present must be boolean');
+      if (present === wanted && (!current || !changed(current))) return finished;
       wanted = present;
       const previous = current;
       if (previous) end(previous, { status: 'superseded', present: previous.present });
@@ -213,7 +232,7 @@ export function createPresenceTransition(options: PresenceTransitionOptions = {}
       current = phase;
       finished = promise;
       const errors: unknown[] = [];
-      try { present ? machine.enter() : machine.exit(); } catch (error) { errors.push(error); }
+      try { start(phase); } catch (error) { errors.push(error); }
       if (previous) errors.push(...cancel(previous));
       if (errors.length) { const error = combine(errors); fail(phase, error); throw error; }
       // Даже пустая фаза завершается только после регистрации и отмены предшественника.
@@ -230,9 +249,13 @@ export function createPresenceTransition(options: PresenceTransitionOptions = {}
         end(current, { status: 'destroyed', present: current.present });
         const errors = cancel(current);
         if (errors.length) throw combine(errors);
-      } else finished = Promise.resolve(Object.freeze({ status: 'destroyed', present: wanted }));
+      } else finished = Promise.resolve(Object.freeze({ status: 'destroyed', present: !!wanted }));
     },
-    get state() { return terminal ?? machine.state; },
+    get state() {
+      if (terminal) return terminal;
+      if (current && !current.ended) return current.present ? 'entering' : 'exiting';
+      return wanted === false ? 'gone' : 'present';
+    },
     get finished() { return finished; },
   };
 }

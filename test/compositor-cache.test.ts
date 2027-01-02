@@ -12,7 +12,8 @@ import {
   springLinearCacheSize,
   storeSpringLinearCache,
 } from '../src/compositor/cache.js';
-import { createSpringLinearCache, compileSpringLinear } from '../src/compositor/index.js';
+import { createSpringLinearCache, compileSpringLinear, compileSpringPlan, readCompositorSpring } from '../src/compositor/index.js';
+import { springFromDurationBounce } from '../src/tokens/index.js';
 import type { SpringParams } from '../src/spring.js';
 
 // ─── SpringLinearCache state: прямой юнит bounded cache ──────────────────────
@@ -201,6 +202,19 @@ const B: SpringParams = { mass: 1, stiffness: 180, damping: 8 };
 const C: SpringParams = { mass: 1, stiffness: 120, damping: 30 };
 
 describe('compositor cache: компилятор поверх кэша', () => {
+  it('response в мс и физика дают одну кривую, длительность, скорость и запись кэша', () => {
+    const spring = { response: 500, bounce: 0.3 };
+    const params = springFromDurationBounce(0.5, 0.3);
+    const options = { property: 'opacity', from: 0.2, to: 1, v0: -2, t: 0.125 };
+    const plan = compileSpringPlan({ ...options, spring: params });
+    expect(compileSpringPlan({ ...options, spring })).toEqual(plan);
+    expect(readCompositorSpring(spring, options)).toEqual(readCompositorSpring(params, options));
+    const compiler = createSpringLinearCache(4);
+    expect(compileSpringLinear(spring, options)).toBe(plan.easing);
+    expect(compiler.compile(spring, options)).toBe(compiler.compile(params, options));
+    expect(compiler.size).toBe(1);
+  });
+
   it('изолированный кэш: одинаковая пружина не растит size (путь попадания)', () => {
     const compiler = createSpringLinearCache(8);
     const s1 = compiler.compile(A);

@@ -23,12 +23,14 @@
  */
 
 import { MotionValue, type RequestFrameFn } from '../motion-value.js';
-import { validateSpringForFrameLoop, type SpringParams } from '../spring.js';
+import type { MotionSpring } from '../internal/types.js';
 import { MotionParamError } from '../errors.js';
 
 /** Опции хендоффа compositor→live. */
 export interface HandoffToLiveOptions {
-  readonly spring: SpringParams;
+  readonly spring: MotionSpring;
+  /** Метка отпускания в миллисекундах в шкале requestFrame. */
+  readonly timeStamp?: number;
   /** Позиция в момент хендоффа (обычно значение execution-снимка). */
   readonly value: number;
   /** Скорость units/s в момент хендоффа (обычно скорость execution-снимка). */
@@ -57,21 +59,20 @@ export interface HandoffToLiveOptions {
  * вызывающий дальше (setTarget для нового ретаргета, stop/destroy для уборки).
  */
 export function handoffToLive(opts: HandoffToLiveOptions): MotionValue {
-  validateSpringForFrameLoop(opts.spring);
-  const target = opts.target ?? opts.value;
-  if (!Number.isFinite(opts.value) || !Number.isFinite(opts.velocity) || !Number.isFinite(target)) {
-    throw new MotionParamError('LM015');
+  const { value, velocity } = opts;
+  const target = opts.target ?? value;
+  if (!Number.isFinite(value) || !Number.isFinite(velocity) || !Number.isFinite(target)) {
+    throw new MotionParamError('LM015: finite value, velocity and target required');
   }
-
   const mv = new MotionValue({
-    initial: opts.value,
-    initialVelocity: opts.velocity,
+    initial: value,
+    initialVelocity: velocity,
     spring: opts.spring,
     clamp: opts.clamp ?? false,
     requestFrame: opts.requestFrame,
   });
-  if (opts.onChange !== undefined) mv.onChange(opts.onChange);
-  // Первый setTarget подхватывает засеянную скорость (C¹) через smooth-pickup.
-  mv.setTarget(target);
+  const onChange = opts.onChange;
+  if (onChange !== undefined) mv.onChange(onChange);
+  mv.setTarget(target, opts.timeStamp);
   return mv;
 }

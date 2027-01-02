@@ -16,6 +16,7 @@ describe('compositor: api-surface-pin', () => {
       'handoffToLive',
       'readCompositorSpring',
       'resolveCompositorTier',
+      'springCSS',
       'supportsCompositor',
       'supportsLinearEasing',
     ]);
