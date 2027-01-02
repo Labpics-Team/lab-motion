@@ -16,7 +16,10 @@ export function toPhysics(input: MotionSpring): SpringParams {
   if (input && typeof input === 'object' && !Array.isArray(input)) {
     if ('mass' in input) {
       if (!('response' in input || 'bounce' in input || 'duration' in input)) return input as SpringParams;
-    } else if (Object.keys(input).every(key => /^(response|bounce|clamp)$/.test(key))) {
+    } else {
+      for (const key in input) {
+        if (!/^(response|bounce|clamp)$/.test(key)) throw new MotionParamError('LM088: mass/stiffness/damping or response/bounce');
+      }
       const { response = 320, bounce = 0 } = input;
       if (!Number.isFinite(response) || response <= 0) throw new MotionParamError('LM108: response > 0 ms');
       if (!Number.isFinite(bounce) || bounce < 0 || bounce >= 1) throw new MotionParamError('LM109: bounce in [0,1)');

@@ -10,7 +10,7 @@
  *      остаются будущим расширением без изменения математики;
  *   4) пер-канальные пружины уже есть в ./animate — дублировать нечего.
  *
- * Сердце — канон solveSpring(params, t, v0) (src/internal/solver.ts:15): v0 ЖИВОЙ.
+ * Сердце — канон solveSpringWithBasis в src/internal/solver.ts: v0 ЖИВОЙ.
  * springUnchecked НЕ используется — у него v0 жёстко 0 (src/spring.ts:141-150),
  * это корень отсутствия velocity continuity в ./flip.
  *
@@ -53,7 +53,7 @@
 
 import { MotionParamError } from '../errors.js';
 import type { FlipRect } from '../flip/index.js';
-import { solveSpring, type MutableSpringBasis } from '../internal/solver.js';
+import { solveSpringWithBasis, type MutableSpringBasis } from '../internal/solver.js';
 import type { RequestFrameFn } from '../motion-value.js';
 import { type SpringParams, validateSpringForFrameLoop } from '../spring.js';
 import {
@@ -393,7 +393,7 @@ export function createProjection(options?: ProjectionOptions): ProjectionControl
 
       // Солвер отдаёт сырые числа — политика стражей на стороне вызывающего
       // (докблок solver.ts); зеркалим clampFinite-политику spring.ts.
-      solveSpring(params, elapsed, v0, solved, springBasis);
+      solveSpringWithBasis(params, elapsed, v0, solved, springBasis);
       const value = finite(solved.value);
       const velocity = finite(solved.velocity);
       const q = vector ? finite(springBasis._valueV0) : 0;

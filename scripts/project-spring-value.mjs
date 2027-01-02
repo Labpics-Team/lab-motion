@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 const input = new URL('../src/internal/solver.ts', import.meta.url);
 const output = new URL('../src/internal/spring-value.generated.ts', import.meta.url);
 const source = ts.createSourceFile(fileURLToPath(input), readFileSync(input, 'utf8'), ts.ScriptTarget.Latest, true);
-const solver = source.statements.find(s => ts.isFunctionDeclaration(s) && s.name?.text === 'solveSpring');
-assert(solver?.body, 'canonical solveSpring body required');
+const solver = source.statements.find(s => ts.isFunctionDeclaration(s) && s.name?.text === 'solveSpringWithBasis');
+assert(solver?.body, 'canonical solveSpringWithBasis body required');
 const text = n => n.getText(source);
 const block = n => { assert(ts.isBlock(n), 'expected explicit block'); return [...n.statements]; };
 const declarations = s => {

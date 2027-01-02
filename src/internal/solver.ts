@@ -10,7 +10,7 @@ export interface MutableSpringBasis {
   _velocityV0: number;
 }
 
-export function solveSpring(
+export function solveSpringWithBasis(
   params: SpringParams,
   t: number,
   v0: number,
@@ -43,8 +43,8 @@ export function solveSpring(
       const B = (v0 - alpha) / scale;
       const mode = B * sinD - cosD;
       value = 1 + decay * mode;
-      // d/dt, с учётом B·w + α = v0. При w=0 sinD=t, B=v0−α.
-      velocity = decay * (v0 * cosD + (w - alpha * B) * sinD);
+      // Multiply by sin before alpha: alpha * B can overflow even with finite velocity.
+      velocity = decay * ((w ? w * (sinD + B * cosD) : B) - alpha * mode);
       if (basis !== undefined) {
         basis._valueV0 = decay * sinD / scale;
         basis._velocityV0 = decay * (cosD - alpha * sinD / scale);
@@ -93,6 +93,17 @@ export function solveSpring(
   return out;
 }
 
+// Only projection and multi-channel animation need derivatives with respect to v0.
+// Keep that output private to their imports even in a shared ESM chunk.
+export function solveSpring(
+  params: SpringParams,
+  t: number,
+  v0: number,
+  out?: { value: number; velocity: number },
+): { value: number; velocity: number } {
+  return solveSpringWithBasis(params, t, v0, out);
+}
+
 const basisSample = { value: 0, velocity: 0 };
 
 /**
@@ -105,7 +116,7 @@ export function sampleSpringBasisUnchecked(
   t: number,
   out: MutableSpringBasis,
 ): MutableSpringBasis {
-  solveSpring(params, t, 0, basisSample, out);
+  solveSpringWithBasis(params, t, 0, basisSample, out);
   return out;
 }
 
