@@ -1,5 +1,6 @@
 import { defaultRequestFrame } from './internal/request-frame.js';
-import { resolveSpring } from './internal/resolve-spring.js';
+import { validateSpringForFrameLoop } from './spring.js';
+import { toPhysics } from './internal/resolve-spring.js';
 import { finite, releaseTime, schedule, type SpringLoop } from './internal/spring-loop.js';
 import type { MotionResult, MotionSpring, SpringParams } from './internal/types.js';
 
@@ -26,13 +27,15 @@ const EPSILON = 1e-10;
 const noop = () => {};
 
 /** A numeric spring. Retargeting keeps the last position and velocity. */
-export class MotionValue {
+export type PhysicalValueOptions = Omit<MotionValueOptions, 'spring'> & { readonly spring: SpringParams };
+
+export class PhysicalMotionValue {
   declare private _value: number;
   declare private _velocity: number;
   declare private readonly _clamp: boolean;
   declare private _listeners?: Map<(value: number) => void, () => void>;
-  declare private _pending?: Promise<MotionResult>;
-  declare private _resolve?: (result: MotionResult) => void;
+  /** @internal */ protected _release?(): number | undefined;
+  /** @internal */ protected _settle?(stopped: boolean, reset?: boolean): void;
   declare private _target: number;
   declare private _from: number;
   declare private _range: number;
@@ -48,29 +51,18 @@ export class MotionValue {
   /** @internal Invalidate a read if a getter or listener replaced this movement. */
   _epoch: number = 0;
 
-  constructor({ initial, initialVelocity = 0, spring, requestFrame = defaultRequestFrame, clamp }: MotionValueOptions) {
+  constructor({ initial, initialVelocity = 0, spring, requestFrame = defaultRequestFrame, clamp = true }: PhysicalValueOptions) {
     this._value = this._target = finite(initial);
-    this._spring = resolveSpring(spring);
-    this._clamp = clamp ?? !spring.bounce;
+    validateSpringForFrameLoop(spring);
+    this._spring = spring;
+    this._clamp = clamp;
     this._velocity = finite(initialVelocity);
     this._requestFrame = requestFrame;
   }
 
   get value(): number { return this._value; }
+  /** Analytical velocity in units/s, including when the output is clamped. */
   get velocity(): number { return this._velocity; }
-
-  /** Resolves for this target, including interruption by a new target. */
-  get finished(): Promise<MotionResult> {
-    return this._pending ??= new Promise(resolve => {
-      this._resolve = resolve;
-      if (!this._run) this._settle(this._run === null);
-    });
-  }
-
-  private _settle(stopped: boolean): void {
-    this._resolve?.({ status: stopped ? 'stopped' : 'finished' });
-    this._resolve = undefined;
-  }
 
   /** Immediately delivers the current value. Call the returned function to unsubscribe. */
   onChange(cb: (value: number) => void): () => void {
@@ -88,20 +80,21 @@ export class MotionValue {
     return off;
   }
 
+  /** Stop permanently and release listeners and clock. */
   destroy(): void {
     this.stop();
     this._spring = this._requestFrame = null;
     this._listeners?.forEach(off => off());
   }
 
+  /** Hold the displayed pose and velocity. A later setTarget() can resume from them. */
   stop(): void {
     if (this._run) {
       this._epoch++;
       this._run = null;
-      this._settle(true);
+      this._settle?.(true);
     }
   }
-  cancel(): void { this.stop(); }
 
   /** @internal */
   _fail(error: unknown): never {
@@ -109,12 +102,12 @@ export class MotionValue {
     throw error;
   }
 
+  /** Immediately reach the requested value with zero velocity. */
   snapTo(target: number): void {
     if (!this._spring) return;
     const changed = finite(target) !== this._target;
     if (!changed && !this._run && this._value === target && !this._velocity) return;
-    this._settle(changed);
-    if (changed || this._run === null) this._pending = undefined;
+    this._settle?.(changed, changed || this._run === null);
     this._run = undefined;
     const failure = this._emit(this._target = target, 0);
     if (failure) throw failure[0];
@@ -132,27 +125,27 @@ export class MotionValue {
     return failure;
   }
 
-  /** Start from the displayed pose. With a custom clock, pass the release timestamp in ms. */
+  /**
+   * Retarget from the displayed position and velocity. An identical active target is a no-op.
+   * To continue a gesture, pass the release timestamp in milliseconds on the requestFrame clock.
+   */
   setTarget(target: number, time?: number): void {
     if (!this._spring) return;
     const revision = this._epoch, from = this._value, speed = this._velocity;
     const idle = target === from && Math.abs(speed) < EPSILON;
     if (finite(target) === this._target && (this._run || idle)) return;
-    time ??= this._run ? this._last : releaseTime(this._requestFrame!);
+    time ??= this._run ? this._last : this._release?.();
     if (revision !== this._epoch || !this._spring) return;
-    if (time !== undefined) finite(time);
+    finite(time ?? 0);
     this._epoch++;
-    this._settle(true);
-    this._pending = undefined;
+    this._settle?.(true, true);
     this._target = target;
     if (idle) { this._run = undefined; this._velocity = 0; return; }
     this._start = this._last = time;
     this._count = this._elapsed = 0;
     this._from = from;
-    // При броске вдоль второй оси скорость есть даже при нулевом остатке пути.
-    let range = target - from;
-    if (speed && Math.abs(range) <= EPSILON)
-      range = Math.sign(speed) * Math.max(EPSILON, Math.abs(from) * Number.EPSILON);
+    // A nonzero release velocity still needs a solver scale when target equals from.
+    const range = target - from || EPSILON;
     this._range = range;
     const normalized = speed / range;
     this._v0 = Number.isFinite(normalized) ? normalized : 0;
@@ -164,7 +157,45 @@ export class MotionValue {
     const from = this._from, range = this._range, clamp = this._clamp, target = this._target;
     const next = clamp && (value <= 0 || from === target) ? from : clamp && value >= 1 ? target : from + value * range;
     const speed = velocity * range;
-    if (done || Math.abs(range) < EPSILON || !Number.isFinite(next) || !Number.isFinite(speed)) this.snapTo(target);
+    if (done || Math.abs(range) < EPSILON && !this._v0 || !Number.isFinite(next) || !Number.isFinite(speed)) this.snapTo(target);
     else return this._emit(next, speed);
+  }
+}
+
+/**
+ * An observable numeric spring. The physical core owns the clock and trajectory.
+ * This public entry also accepts response in ms and supports createPresenceTransition.
+ */
+export class MotionValue extends PhysicalMotionValue {
+  constructor({ initial, initialVelocity, spring, clamp, requestFrame }: MotionValueOptions) {
+    super({ initial: finite(initial), spring: toPhysics(spring), clamp: clamp ?? !spring.bounce, initialVelocity, requestFrame });
+  }
+
+  declare private _pending?: Promise<MotionResult>;
+  declare private _resolve?: (result: MotionResult) => void;
+
+  /** @internal */
+  protected override _release(): number | undefined { return releaseTime(this._requestFrame!); }
+
+  /** @internal */
+  protected override _settle(stopped: boolean, reset?: boolean): void {
+    this._resolve?.({ status: stopped ? 'stopped' : 'finished' });
+    this._resolve = undefined;
+    if (reset) this._pending = undefined;
+  }
+
+  /** Stop this target and preserve velocity for the next one. */
+  cancel(): void { this.stop(); }
+
+  /**
+   * Resolves to { status: 'finished' } on arrival or snapTo the same target.
+   * Replacing the target, stopping, cancelling or destroying yields { status: 'stopped' }.
+   * The same active target keeps the same promise. No promise is allocated until read.
+   */
+  get finished(): Promise<MotionResult> {
+    return this._pending ??= new Promise(resolve => {
+      this._resolve = resolve;
+      if (!this._run) this._settle(this._run === null);
+    });
   }
 }

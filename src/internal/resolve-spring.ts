@@ -12,7 +12,7 @@ export function responseSpring(response: number, bounce: number): SpringParams {
 }
 
 /** Физические параметры остаются живыми. Короткая запись пересчитывается один раз. */
-export function resolveSpring(input: MotionSpring): SpringParams {
+export function toPhysics(input: MotionSpring): SpringParams {
   // Физические параметры могут нести данные приложения. Не читаем лишние поля.
   const physical = input?.mass !== undefined;
   if (!input || typeof input !== 'object' || Array.isArray(input) || (physical
@@ -28,6 +28,11 @@ export function resolveSpring(input: MotionSpring): SpringParams {
     if (!Number.isFinite(bounce) || bounce < 0 || bounce >= 1) throw new MotionParamError('LM109: bounce in [0,1)');
     spring = responseSpring(response, bounce);
   }
+  return spring;
+}
+
+export function resolveSpring(input: MotionSpring): SpringParams {
+  const spring = toPhysics(input);
   validateSpringForFrameLoop(spring);
   return spring;
 }

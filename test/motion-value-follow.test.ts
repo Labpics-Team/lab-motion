@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MotionValue, type SpringParams } from '../src/index.js';
+import { MotionValue as DriverValue } from '../src/driver/index.js';
 
 const critical = { mass: 1, stiffness: 100, damping: 20 };
 
@@ -122,7 +123,7 @@ describe('MotionValue: непрерывное слежение без потер
 
   it('возврат к той же цели в одной пачке начинает движение от последнего броска', async () => {
     const host = clock();
-    const value = new MotionValue({ initial: 0, spring: critical, clamp: false, requestFrame: host.requestFrame });
+    const value = new DriverValue({ initial: 0, spring: critical, clamp: false, requestFrame: host.requestFrame });
     value.setTarget(100, 0);
     host.step(80);
     const { value: x, velocity: v, finished: previous } = value;

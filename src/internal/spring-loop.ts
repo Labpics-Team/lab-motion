@@ -6,7 +6,7 @@ import { solveSpring } from './solver.js';
 import type { SpringParams } from './types.js';
 
 export function finite(value: number): number {
-  if (!Number.isFinite(value)) throw new MotionParamError('LM045: finite number required');
+  if (!Number.isFinite(value)) throw new MotionParamError('LM045: must be finite');
   return value;
 }
 
@@ -41,11 +41,14 @@ export function schedule(loop: SpringLoop, timer?: boolean): void {
     if (!ready) return;
     ready = false;
     const revision = loop._epoch;
-    const elapsed = loop._elapsed = ts === undefined ? loop._elapsed + FIXED_DT_S
+    const elapsed = ts === undefined ? loop._elapsed + FIXED_DT_S
       : ((loop._last = ts) - (loop._start ??= ts)) / 1000;
+    // Only a stalled clock is capped. A fast display or a large release velocity can need more frames.
+    if (elapsed > loop._elapsed) loop._count = 0;
+    loop._elapsed = elapsed;
     const { value, velocity } = solveSpring(loop._spring!, elapsed, loop._v0, sample);
     const failure = revision === loop._epoch && loop._step(value, velocity,
-      (++loop._count >= MAX_FRAMES && elapsed <= 0) || Math.max(Math.abs(1 - value), Math.abs(velocity)) < CONVERGENCE_THRESHOLD);
+      ++loop._count >= MAX_FRAMES || Math.max(Math.abs(1 - value), Math.abs(velocity)) < CONVERGENCE_THRESHOLD);
     try { if (tick === loop._run) schedule(loop, timer); }
     finally { if (failure) throw failure[0]; }
   };
