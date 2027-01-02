@@ -74,6 +74,14 @@ it('copies an exact label before interpreting its name as an offset', () => {
   tl.label('copy', 'part+=5');
   tl.seek('copy');
   expect(tl.time).toBe(7);
+  tl.label('padded', ' part+=5 ');
+  tl.seek(0);
+  tl.seek('padded');
+  expect(tl.time).toBe(7);
+  tl.label(' part+=5 ', 8);
+  tl.label('literal', ' part+=5 ');
+  tl.seek('literal');
+  expect(tl.time).toBe(8);
   tl.label('relative', 'part+=3');
   tl.seek('relative');
   expect(tl.time).toBe(4);

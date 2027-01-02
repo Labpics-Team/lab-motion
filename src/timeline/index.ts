@@ -409,7 +409,8 @@ export function createTimeline(opts: TimelineOptions | ExternalTimelineOptions):
     } else if (typeof at === 'number') {
       t = Number.isFinite(at) ? Math.max(0, at) : _vt;
     } else if (typeof at === 'string') {
-      t = _labels.get(at) ?? resolvePosition(at, _labels, _vt, _vt);
+      // Keep literal names, including spaces, ahead of the offset grammar.
+      t = _labels.get(at) ?? _labels.get(at.trim()) ?? resolvePosition(at, _labels, _vt, _vt);
       if (!Number.isFinite(t) || t < 0) return;
     } else {
       t = _vt;

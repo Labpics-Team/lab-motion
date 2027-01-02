@@ -21,7 +21,7 @@ pnpm add @labpics/motion@0.7.0
 | Подключить свой жест | `import { bindPointer } from '@labpics/motion'` | 890 |
 | Сдвинуть элемент один раз и получить `Animation[]` | `import { animate } from '@labpics/motion/native'` | 974 |
 | Анимировать число со своими часами | `import { MotionValue } from '@labpics/motion/driver'` | 2064 |
-| Сдвигать связанные слои одной записью | `import { createParallax } from '@labpics/motion/behaviors'` | 1027 |
+| Сдвигать связанные слои одной записью | `import { createParallax } from '@labpics/motion/behaviors'` | 1035 |
 | Получить длительность и кривую для CSS | `import { springCSS } from '@labpics/motion/compositor'` | 1767 |
 | Перетаскивать панель между двумя позициями | `import { snap } from '@labpics/motion'` | 3018 |
 | Перехватить шторку и дождаться закрытия | `import { createCompositorFollow } from '@labpics/motion/compositor/follow'` | 6410 |
