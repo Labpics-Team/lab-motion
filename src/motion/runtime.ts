@@ -403,7 +403,8 @@ class Surface {
       const path = track._program;
       // A target-only transform starts at the displayed pose. Rewriting it before
       // launch would invalidate style for every sibling. Custom clocks can resample it.
-      const current = this._transforms && path._identity && this._engine._host === defaultHost;
+      const current = this._transforms && path._identity &&
+        (path._segments[0]!._timing._spring || this._engine._host === defaultHost);
       if (track._elapsed >= track._duration || !track._live && !current) write = true;
       else if (track._live) promote = true;
     }
