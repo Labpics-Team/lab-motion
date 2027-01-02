@@ -18,22 +18,20 @@
  */
 
 import { createSignal, getOwner, onCleanup } from 'solid-js';
+import { finite } from '../internal/spring-loop.js';
 import type { MotionValue, MotionValueOptions } from '../motion-value.js';
-import { createBoundValue } from '../internal/binding-value.js';
-import { type SpringParams } from '../spring.js';
-
-const DEFAULT_SPRING: SpringParams = { mass: 1, stiffness: 200, damping: 20 };
+import { createBoundValue, DEFAULT_SPRING, type SpringOptions } from '../internal/binding-value.js';
 
 /**
- * Живой MotionValue + dispose. Для продвинутого управления (velocity,
- * onChange-подписки); в компоненте уборка автоматическая через onCleanup.
+ * Живой MotionValue с velocity, finished и подписками. Отскок по умолчанию виден.
+ * В компоненте уборка автоматическая через onCleanup, вне компонента вызовите dispose().
  */
 export function createMotionValue(
   initial: number,
-  spring: SpringParams = DEFAULT_SPRING,
+  spring: SpringOptions = DEFAULT_SPRING,
   requestFrame?: MotionValueOptions['requestFrame'],
 ): [MotionValue, () => void] {
-  const mv = createBoundValue({ initial, spring, requestFrame });
+  const mv = createBoundValue({ initial, spring, clamp: spring.clamp ?? false, requestFrame });
   const dispose = (): void => {
     mv.destroy();
   };
@@ -42,29 +40,26 @@ export function createMotionValue(
 }
 
 /**
- * Числовой сигнал, анимируемый пружиной к цели.
+ * Пружина для числового сигнала. Для opacity укажите clamp: true.
  *
  * @returns [value, setTarget, destroy] — аксессор значения, установка цели
- *   (mid-flight подхватывает скорость), явная уборка для ownerless-кода.
+ *   (второй аргумент — время события в мс), явная уборка вне компонента.
  *
  * @example
  * ```tsx
- * const [x, setX] = createSpring(0, { mass: 1, stiffness: 300, damping: 30 });
+ * const [x, setX] = createSpring(0, { response: 360, bounce: 0.3 });
  * <div style={{ transform: `translateX(${x()}px)` }} onClick={() => setX(100)} />
  * ```
  */
 export function createSpring(
   initial: number,
-  spring: SpringParams = DEFAULT_SPRING,
+  spring: SpringOptions = DEFAULT_SPRING,
   reducedMotionMode: 'instant' | 'fade' = 'instant',
   requestFrame?: MotionValueOptions['requestFrame'],
-): [() => number, (target: number) => void, () => void] {
+): [() => number, (target: number, time?: number) => void, () => void] {
   const [value, setValue] = createSignal(initial);
-  const [mv, disposeMv] = createMotionValue(initial, spring, requestFrame);
-
-  mv.onChange((v) => {
-    setValue(v);
-  });
+  const mv = createBoundValue({ initial, spring, clamp: spring.clamp ?? false, requestFrame });
+  mv.onChange(setValue);
 
   let destroyed = false;
   let target = initial;
@@ -75,29 +70,26 @@ export function createSpring(
     if (!destroyed && media?.matches) mv.snapTo(target);
   };
   media?.addEventListener?.('change', settleReduced);
-  // Слушателей чистит mv.destroy() (listeners.clear в ядре) — отдельная
-  // отписка была бы эквивалентным мутантом. Флаг не даёт адаптеру
-  // опрашивать среду и диспетчить в уже разрушенное ядро. Двойной destroy безопасен.
   const destroy = (): void => {
     if (destroyed) return;
     destroyed = true;
     media?.removeEventListener?.('change', settleReduced);
-    disposeMv();
+    mv.destroy();
   };
   if (getOwner() !== null) onCleanup(destroy);
 
-  const setTarget = (next: number): void => {
+  const setTarget = (next: number, time?: number): void => {
     if (destroyed) return;
-    // Некорректная попытка не должна перезаписывать последнюю принятую цель.
-    // Ядро сообщит об ошибке в обеих ветках.
-    if (Number.isFinite(next)) target = next;
+    // Сохраняем только корректную цель, в том числе при мгновенном переходе.
+    if (time !== undefined) finite(time);
+    target = finite(next);
     if (media?.matches) {
       // Сигнал уже подписан на MotionValue: доменный снап закрывает
       // валидацию, сброс скорости и инвалидацию stale-кадра.
       mv.snapTo(next);
       void reducedMotionMode;
     } else {
-      mv.setTarget(next);
+      mv.setTarget(next, time);
     }
   };
 

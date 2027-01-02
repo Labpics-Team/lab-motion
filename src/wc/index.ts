@@ -27,16 +27,13 @@
  */
 
 import type { MotionValue, MotionValueOptions, RequestFrameFn } from '../motion-value.js';
-import { createBoundValue } from '../internal/binding-value.js';
+import { createBoundValue, DEFAULT_SPRING, type SpringOptions } from '../internal/binding-value.js';
 import { renderTemplateValue } from '../internal/template.js';
-import { type SpringParams } from '../spring.js';
 
 export { renderTemplateValue } from '../internal/template.js';
 
 /** Тег custom element'а. */
 export const LAB_SPRING_TAG = 'lab-spring';
-
-const DEFAULT_SPRING: SpringParams = { mass: 1, stiffness: 200, damping: 20 };
 
 /** Структурный минимум прото-хоста (реальный HTMLElement соответствует). */
 export interface SpringHostBase {
@@ -54,7 +51,7 @@ export interface LabSpringHost extends SpringHostBase {
   target: number;
   property: string;
   template: string;
-  spring: SpringParams | undefined;
+  spring: SpringOptions | undefined;
   requestFrame: RequestFrameFn | undefined;
   matchMedia: MatchMediaFn | undefined;
   connectedCallback(): void;
@@ -90,7 +87,7 @@ export function createLabSpringElementClass(
     template = '{v}';
 
     /** JS-only, применяются при первом connectedCallback (как в ./lit). */
-    spring: SpringParams | undefined;
+    spring: SpringOptions | undefined;
     requestFrame: MotionValueOptions['requestFrame'];
     matchMedia: MatchMediaFn | undefined;
 

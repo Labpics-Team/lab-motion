@@ -11,12 +11,9 @@
  * CSS-переходом.
  */
 
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { MotionValue, MotionValueOptions } from '../motion-value.js';
-import { createBoundValue } from '../internal/binding-value.js';
-import { type SpringParams } from '../spring.js';
-
-const DEFAULT_SPRING: SpringParams = { mass: 1, stiffness: 200, damping: 20 };
+import { createBoundValue, DEFAULT_SPRING, springInputs, type SpringOptions } from '../internal/binding-value.js';
 
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -24,43 +21,44 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * Стабильный MotionValue: создаётся один раз, разрушается на unmount.
- * Анимация — через mv.setTarget(value).
+ * MotionValue стабилен при тех же параметрах пружины и часах.
+ * Новая пружина наследует положение и скорость. Цель задаёт mv.setTarget(value).
  */
 export function useMotionValue(
   initial: number,
-  spring: SpringParams = DEFAULT_SPRING,
+  spring: SpringOptions = DEFAULT_SPRING,
   requestFrame?: MotionValueOptions['requestFrame'],
 ): MotionValue {
-  const mvRef = useRef<MotionValue | null>(null);
-
-  if (mvRef.current === null) {
-    mvRef.current = createBoundValue({ initial, spring, requestFrame });
-  }
+  const current = useRef<MotionValue | null>(null);
+  // initial задаёт лишь первую позу. Новый объект с теми же числами не прерывает полёт.
+  const mv = useMemo(() => createBoundValue({
+    initial: current.current?.value ?? initial,
+    initialVelocity: current.current?.velocity,
+    spring,
+    requestFrame,
+  }), [...springInputs(spring), requestFrame]);
 
   useEffect(() => {
-    return () => {
-      mvRef.current?.destroy();
-      mvRef.current = null;
-    };
-  }, []);
+    current.current = mv;
+    return () => mv.destroy();
+  }, [mv]);
 
-  return mvRef.current;
+  return mv;
 }
 
 /**
  * Числовое значение, анимируемое пружиной к `target`; ре-таргет mid-flight
- * подхватывает скорость.
+ * подхватывает скорость. response в мс, для opacity укажите clamp: true.
  *
  * @example
  * ```tsx
- * const x = useSpring(open ? 100 : 0, { mass: 1, stiffness: 300, damping: 30 });
+ * const x = useSpring(open ? 100 : 0, { response: 360, bounce: 0.3 });
  * <div style={{ transform: `translateX(${x}px)` }} />
  * ```
  */
 export function useSpring(
   target: number,
-  spring: SpringParams = DEFAULT_SPRING,
+  spring: SpringOptions = DEFAULT_SPRING,
   reducedMotionMode: 'instant' | 'fade' = 'instant',
   requestFrame?: MotionValueOptions['requestFrame'],
 ): number {

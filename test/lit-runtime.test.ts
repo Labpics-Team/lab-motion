@@ -33,6 +33,26 @@ function make(): LabMotionSpringElement {
 afterEach(() => { for (const el of els) el.remove(); els = []; });
 
 describe('Lit-биндинг в реальном LitElement-рантайме', () => {
+  it.each([undefined, true])('элемент передаёт response, bounce и clamp=%s контроллеру', async clamp => {
+    const clock = makeClock();
+    const el = make();
+    el.requestFrame = clock.requestFrame;
+    el.spring = { response: 360, bounce: 0.5, clamp };
+    el.property = 'left';
+    el.template = '{v}px';
+    document.body.appendChild(el);
+    await el.updateComplete;
+    el.target = 100;
+    await el.updateComplete;
+    clock.drain(12);
+    await el.updateComplete;
+    if (clamp) expect(el.style.left).toBe('100px');
+    else expect(parseFloat(el.style.left)).toBeGreaterThan(116);
+    el.remove();
+    clock.drain(1);
+    expect(clock.pending()).toBe(0);
+  });
+
   it('target-property анимирует el.style через ReactiveController+клок', async () => {
     const clock = makeClock();
     const el = make();

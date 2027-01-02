@@ -88,6 +88,21 @@ afterEach(() => {
 const SPRING = { mass: 1, stiffness: 200, damping: 26 };
 
 describe('qwik: useSpring — управление через сигнал-цель', () => {
+  it.each([undefined, true])('отскок на клиенте после resume с clamp=%s', async clamp => {
+    const { useSpring } = await import('../src/qwik/index.js');
+    const clock = makeVirtualClock(100);
+    const spring = useSpring(0, { response: 360, bounce: 0.5, clamp }, 'instant', clock.requestFrame);
+    spring.target.value = 100;
+    fireTrackedTasks();
+    clock.drainAll(3); // t = 0, 100, 200 мс от первого кадра.
+    if (clamp) expect(spring.value.value).toBe(100);
+    else expect(spring.value.value).toBeGreaterThan(116);
+    const before = spring.value.value;
+    unmountAll();
+    clock.drainAll();
+    expect(spring.value.value).toBe(before);
+  });
+
   it('присваивание target.value анимирует до цели по кадрам', async () => {
     const { useSpring } = await import('../src/qwik/index.js');
     const vc = makeVirtualClock();

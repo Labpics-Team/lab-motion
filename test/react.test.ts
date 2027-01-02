@@ -59,7 +59,7 @@ let _stateRegistry: StateEntry[] = [];
 let _stateIdx = 0;
 let _effectsRan: EffectEntry[] = []; // effects that have run (track cleanups here)
 let _effectsPending: EffectEntry[] = []; // effects queued but not yet run
-let _refs: Array<{ current: unknown }> = [];
+let _refs: Array<{ current: unknown; deps?: unknown[] }> = [];
 let _refIdx = 0;
 
 vi.mock('react', () => {
@@ -87,6 +87,15 @@ vi.mock('react', () => {
       }
       return _refs[idx];
     },
+    useMemo: (create: () => unknown, deps: unknown[]) => {
+      const i = _refIdx++;
+      const previous = _refs[i]?.deps;
+      if (!previous || previous.length !== deps.length || deps.some((d, j) => !Object.is(d, previous[j]))) {
+        _refs[i] = { current: create(), deps };
+      }
+      return _refs[i].current;
+    },
+    useSyncExternalStore: (_subscribe: unknown, read: () => boolean) => read(),
     useEffect: enqueueEffect,
     useInsertionEffect: enqueueEffect,
     useCallback: (fn: unknown) => fn,
