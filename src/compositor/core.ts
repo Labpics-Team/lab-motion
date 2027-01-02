@@ -16,7 +16,7 @@ import {
 } from '../spring.js';
 import type { WaapiAnimatable } from '../waapi/index.js';
 import { MotionValue, type RequestFrameFn } from '../motion-value.js';
-import { failSpringCurveBudget, type SpringNode } from './segmenter.js';
+import { failSpringCurveBudget, scratch, type SpringNode } from './segmenter.js';
 import {
   DEFAULT_CACHE_CAPACITY,
   clearSpringLinearCache,
@@ -46,6 +46,7 @@ import {
   COMPOSITOR_TIERS,
   requiresExplicitSpringKeyframes,
   resolveCompositorTierCode,
+  prefersReduced,
 } from './detect.js';
 
 export { type SpringNode } from './segmenter.js';
@@ -68,8 +69,6 @@ export { DEFAULT_TOLERANCE } from './curve.js';
 
 /** Порог вырожденного диапазона (деление на ~0 дало бы ±∞/NaN). */
 const RANGE_EPSILON = 1e-10;
-// После чтения часов и до копирования обоих полей нет вызовов пользовательского кода.
-const snapshot = { value: 0, velocity: 0 };
 
 // ─── compileSpringLinear (общий кэш) ─────────────────────────────────────────
 
@@ -97,7 +96,7 @@ function compileLinear(
 ): string {
   const spring = resolveSpring(input);
   const v0 = options?.v0 ?? 0;
-  if (!Number.isFinite(v0)) throw new MotionParamError('LM008: finite v0 required');
+  if (!Number.isFinite(v0)) throw new MotionParamError('LM008: finite v0');
   const tolerance = validateTolerance(options?.tolerance ?? DEFAULT_TOLERANCE);
   return compileSpringExecutionArtifactTupleUnchecked(spring, v0, tolerance, cache)[0];
 }
@@ -175,12 +174,13 @@ export interface CompositorPlanOptions {
 }
 
 export function validateFinite(value: number): number {
-  if (!Number.isFinite(value)) throw new MotionParamError('LM009: finite value required');
+  if (!Number.isFinite(value)) throw new MotionParamError('LM009: finite value');
   return value;
 }
 
 function validateProperty(property: string): string {
   if (typeof property !== 'string' || !property) throw new MotionParamError('LM010: property required');
+  if (/^(offset|easing|composite)$/.test(property)) throw new MotionParamError('LM011: reserved WAAPI property');
   return property;
 }
 
@@ -197,9 +197,6 @@ export function compileSpringPlan(options: CompositorPlanOptions): CompositorPla
 export function compilePlan(options: CompositorPlanOptions, maxValueError?: number): CompositorPlan {
   const spring = resolveSpring(options.spring);
   const property = validateProperty(options.property);
-  if (/^(offset|easing|composite)$/.test(property)) {
-    throw new MotionParamError('LM011: reserved WAAPI property');
-  }
   const from = validateFinite(options.from);
   const to = validateFinite(options.to);
   const v0 = validateFinite(options.v0 ?? 0);
@@ -261,7 +258,7 @@ export function readCompositorSpring(
   const to = validateFinite(options.to ?? 1);
   const v0 = validateFinite(options.v0 ?? 0);
   const t = options.t;
-  if (!Number.isFinite(t)) throw new MotionParamError('LM012: finite time required');
+  if (!Number.isFinite(t)) throw new MotionParamError('LM012: finite time');
   return readSpringUnchecked(spring, from, to, v0, t, out);
 }
 
@@ -274,7 +271,8 @@ export function readCompositorSpring(
  * проверяется Element.prototype.animate. Оба решения мемоизированы в detect.ts.
  */
 export function supportsCompositor(target?: unknown): boolean {
-  return resolveCompositorTierCode({ target }) === 0;
+  if (target === undefined && typeof Element !== 'undefined') target = Element.prototype;
+  return resolveCompositorTierCode(target, undefined) === 0;
 }
 
 // ─── CompositorSpring (контроллер: ретаргет + байт-паритетный fallback) ──────
@@ -406,6 +404,8 @@ export class CompositorSpring {
   declare protected _from: number;
   /** @internal */
   declare protected _to: number;
+  // Запущенный диапазон сохраняется даже после finished: часы могут перемотать назад.
+  declare private _origin: number;
   private _v0Norm = 0;
   declare private _startTime: number;
   /** Задержка ТЕКУЩЕГО прогона (мс): _delay на первичном start, 0 на retarget/handoff. */
@@ -452,7 +452,6 @@ export class CompositorSpring {
     this._fill = opts.fill;
     this._composite = opts.composite;
     this._format = opts.format ?? Number;
-    this._target = opts.target;
     this._apply = opts.apply;
     this._requestFrame = opts.requestFrame;
     this._delay = delay;
@@ -460,7 +459,8 @@ export class CompositorSpring {
     this._now = opts.now ?? defaultNow;
     // Детекция тира — единственное обращение к среде в конструкторе (SSR-safe),
     // один раз. matchMedia (reduce) имеет высший precedence над WAAPI/linear().
-    this._tier = resolveCompositorTierCode(opts);
+    this._tier = prefersReduced(opts.matchMedia) ? 3 :
+      resolveCompositorTierCode(this._target = opts.target, this._requestFrame);
   }
 
   /**
@@ -488,11 +488,14 @@ export class CompositorSpring {
   /** Завершение текущей цели. При отмене или замене результат — stopped. */
   get finished(): Promise<MotionResult> {
     const done = this._completion;
-    if (this._linked && this._mv && this._linked !== this._mv.finished) return this._mv.finished;
-    if (done) return done;
     const host = this._host;
+    // После handoffToLive цель можно сменить напрямую через возвращённый MotionValue.
+    if (this._mv && host === undefined) {
+      const current = this._mv.finished;
+      if (current !== this._linked) return current;
+    }
+    if (done) return done;
     if (host === undefined) {
-      if (done === undefined && this._mv) return this._mv.finished;
       return this._completion = Promise.resolve({ status: done === null ? 'stopped' : 'finished' });
     }
     // Публикуем ожидание до чтения host.finished: getter может сменить цель.
@@ -507,13 +510,13 @@ export class CompositorSpring {
         resolve({ status: 'finished' });
       };
       const stopped = () => resolve({ status: 'stopped' });
+      const end = this._startDelay + this._artifact![2];
       let completion: CompositorAnimation['finished'];
       try { completion = host.finished; }
       catch (error) { stopped(); throw error; }
       if (completion) void Promise.resolve(completion).then(finish, stopped);
-      else if (this._resolve === resolve) {
+      else {
         // У упрощённой цели таймер лишь будит: остановленные часы не означают конец.
-        const end = this._startDelay + this._artifact![2];
         let clear: (() => void) | undefined;
         const check = () => {
           if (this._resolve !== resolve) return;
@@ -737,14 +740,15 @@ export class CompositorSpring {
     }
   }
 
-  private _resetCompletion(stopped = false): void {
+  private _resetCompletion(stopped?: boolean): void {
     this._resolve?.({ status: 'stopped' });
-    this._resolve = this._linked = undefined;
+    this._resolve = undefined;
+    this._linked = stopped && this._host !== undefined ? this._mv?.finished : undefined;
     this._completion = stopped ? null : undefined;
   }
 
   /** @internal Слот снимается до первого недоверенного host-вызова. */
-  protected _releaseHost(stopped = false): void {
+  protected _releaseHost(stopped?: boolean): void {
     this._resetCompletion(stopped);
     const host = this._host;
     this._host = undefined;
@@ -757,7 +761,7 @@ export class CompositorSpring {
     this._cleaning = true;
     try {
       if (typeof host === 'function') host();
-      else host?.cancel?.();
+      else host.cancel?.();
     } catch {
       // Логический owner уже снят.
     }
@@ -779,12 +783,12 @@ export class CompositorSpring {
       this._artifact![2],
       currentTime ?? -1,
       this._startDelay,
-      snapshot,
+      scratch,
     );
-    sample.value = springValue(sample.value, this._from, this._to);
+    sample.value = springValue(sample.value, this._origin, this._to);
     // Pending local-time ещё не исполняет serialized slope: сохраняем prior
     // handoff вместо потери скорости при немедленном новом вводе.
-    sample.velocity = scaleSerializedVelocity(currentTime === null ? this._v0Norm : sample.velocity, this._from, this._to);
+    sample.velocity = scaleSerializedVelocity(currentTime === null ? this._v0Norm : sample.velocity, this._origin, this._to);
     return sample;
   }
 
@@ -817,7 +821,7 @@ export class CompositorSpring {
     const donor = this._host;
     const timing = springTiming(artifact, explicit, this._fill, this._composite);
     // Только первичный старт несёт задержку. Перехват начинает движение сразу.
-    if (delayMs > 0) timing.delay = delayMs;
+    if (delayMs) timing.delay = delayMs;
     const host = this._target!.animate(frames, timing) as CompositorAnimation ?? {};
     // У документа в iframe собственная шкала. Не ждём следующего кадра play().
     try {
@@ -830,7 +834,7 @@ export class CompositorSpring {
       if (this._host !== host) this._cancelHost(host);
     }
     this._resetCompletion();
-    this._from = from;
+    this._from = this._origin = from;
     this._to = to;
     this._v0Norm = v0Norm;
     this._startDelay = delayMs;

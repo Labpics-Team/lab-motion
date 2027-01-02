@@ -4,7 +4,7 @@ import { resolveSpring } from '../internal/resolve-spring.js';
 import { MotionParamError } from '../errors.js';
 import type { MotionSpring } from '../internal/types.js';
 import { DEFAULT_TOLERANCE } from './curve.js';
-import { baseGridSize, restingHorizon, springStep } from './segmenter.js';
+import { failSpringCurveBudget, scratch, tryBuildSpringNodes } from './segmenter.js';
 
 const fields: readonly (keyof MotionSpring)[] = ['mass', 'stiffness', 'damping', 'response', 'bounce'];
 
@@ -29,31 +29,26 @@ function cssSpring(input: MotionSpring = DEFAULT_SPRING) {
  */
 export function springCSS(input?: MotionSpring): string {
   const params = cssSpring(input);
-  const w = Math.sqrt(params.stiffness / params.mass), c = params.damping / params.mass;
-  const tolerance = DEFAULT_TOLERANCE;
-  const horizon = restingHorizon(params, tolerance);
-  const intervals = baseGridSize(params, horizon, tolerance);
-  const sample = { value: 0, velocity: 0 };
+  const w = Math.sqrt(params.stiffness / params.mass);
+  const [samples, horizon] = tryBuildSpringNodes(params, 0, DEFAULT_TOLERANCE) ?? failSpringCurveBudget();
   // Энергия убывает даже при перелёте. Любой следующий отскок укладывается в допуск.
   let lo = 0, hi = horizon;
   for (let i = 0; i < 16; i++) {
     const t = (lo + hi) / 2;
-    const { value, velocity } = solveSpring(params, t, 0, sample);
-    if (Math.hypot(1 - value, velocity / w) > tolerance / 2) lo = t;
+    const { value, velocity } = solveSpring(params, t, 0, scratch);
+    if (Math.hypot(1 - value, velocity / w) > DEFAULT_TOLERANCE / 2) lo = t;
     else hi = t;
   }
   const time = hi * 1000;
   const ms = time < 100 ? +time.toPrecision(3) : Math.ceil(time);
-  // У CSS нет перехвата: не нужны ни касательная для передачи скорости,
-  // ни массив точек. Пишем до видимого конца сразу в шкале напечатанных мс.
+  // Используем ту же сетку, что и у WAAPI. Для CSS можно пропустить начальную
+  // касательную и обрезать невидимый хвост в шкале напечатанных миллисекунд.
   const digits = Math.ceil(Math.log10(w * ms / 100));
   let stops = '0';
-  for (let t = horizon / intervals; t * 1000 < ms;) {
-    const percent = +(t * 100000 / ms).toFixed(digits);
+  for (let i = 4; i < samples.length - 2; i += 2) {
+    const percent = +(samples[i]! * horizon * 1000 / ms).toFixed(digits);
     if (percent >= 100) break;
-    const { value, velocity } = solveSpring(params, t, 0, sample);
-    stops += `,${+value.toFixed(3)} ${percent}%`;
-    t += Math.max(horizon / intervals, springStep(w, c, value, velocity, tolerance));
+    stops += `,${+samples[i + 1]!.toFixed(3)} ${percent}%`;
   }
   return `${ms}ms linear(${stops.replace(/\b0\./g, '.')},1)`;
 }

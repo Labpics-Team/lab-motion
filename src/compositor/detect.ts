@@ -39,8 +39,6 @@
  * публичную поверхность ./compositor НЕ входит).
  */
 
-import { supportsWaapi } from '../waapi/index.js';
-
 /** Диагностический тир пути деградации. */
 export type CompositorTier =
   | 'compositor'
@@ -82,13 +80,11 @@ let _explicitKeyframesMemo: boolean | undefined;
 /**
  * Поддерживает ли среда CSS linear()-easing (Baseline 12.2023). Мемоизируется:
  * CSS.supports парсит строку — на реалм результат стабилен. SSR/нет CSS-API →
- * true (при живом WAAPI linear() практически всегда есть; итог решает supportsWaapi).
+ * true (при живом WAAPI linear() практически всегда есть; итог решает наличие .animate у цели).
  */
 export function supportsLinearEasing(): boolean {
-  if (_linearMemo !== undefined) return _linearMemo;
   try {
-    const css = globalThis.CSS;
-    return _linearMemo = typeof css?.supports !== 'function' || css.supports('transition-timing-function', 'linear(0, 1)');
+    return _linearMemo ??= globalThis.CSS?.supports?.('transition-timing-function', 'linear(0, 1)') ?? true;
   } catch {
     return _linearMemo = false;
   }
@@ -134,7 +130,7 @@ export function prefersReduced(matchMedia: MatchMediaLike | undefined): boolean 
   try {
     // Window.matchMedia — host-метод с receiver-проверкой в части движков.
     // call убирает bind-замыкание из каждого animate-вызова.
-    return typeof matchMedia === 'function' && matchMedia.call(globalThis, '(prefers-reduced-motion: reduce)').matches === true;
+    return matchMedia?.call(globalThis, '(prefers-reduced-motion: reduce)').matches === true;
   } catch {
     return false;
   }
@@ -147,12 +143,9 @@ export function prefersReduced(matchMedia: MatchMediaLike | undefined): boolean 
  * конструкторе CompositorSpring). Чистая относительно входов; читает globals
  * (WAAPI/linear/DOM) через кэшированные/дешёвые швы. SSR-safe: без побочек.
  */
-export function resolveCompositorTierCode(inputs: TierInputs): CompositorTierCode {
-  // Проверяем предпочтение до чтения target: getter может обращаться к недоступному DOM.
-  if (prefersReduced(inputs.matchMedia)) return 3;
+export function resolveCompositorTierCode(target: unknown, requestFrame: unknown): CompositorTierCode {
   return resolveCompositorTierCodeFromCapability(
-    supportsWaapi(inputs.target),
-    inputs.requestFrame,
+    typeof (target as { animate?: unknown } | undefined)?.animate === 'function', requestFrame,
   );
 }
 
@@ -185,5 +178,7 @@ export const COMPOSITOR_TIERS: readonly CompositorTier[] = [
 
 /** Публичный диагностический resolver сохраняет точные строковые ярлыки. */
 export function resolveCompositorTier(inputs: TierInputs): CompositorTier {
-  return COMPOSITOR_TIERS[resolveCompositorTierCode(inputs)]!;
+  // При reduce не трогаем DOM. Без цели доступный Element.prototype не выполнит анимацию.
+  return prefersReduced(inputs.matchMedia) ? 'reduced' :
+    COMPOSITOR_TIERS[resolveCompositorTierCode(inputs.target, inputs.requestFrame)]!;
 }

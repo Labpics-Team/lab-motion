@@ -62,7 +62,7 @@ export function handoffToLive(opts: HandoffToLiveOptions): MotionValue {
   const { value, velocity } = opts;
   const target = opts.target ?? value;
   if (!Number.isFinite(value) || !Number.isFinite(velocity) || !Number.isFinite(target)) {
-    throw new MotionParamError('LM015: finite value, velocity and target required');
+    throw new MotionParamError('LM015: finite value, velocity, target');
   }
   const mv = new MotionValue({
     initial: value,

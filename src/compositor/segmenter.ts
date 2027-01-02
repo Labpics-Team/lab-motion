@@ -17,6 +17,9 @@ export interface SpringNode {
 // N ограничивает стоимость и задаёт первую касательную. Для τ=t/T
 // берём ту же границу ускорения, что и при выборе шага, в точке τ=0.
 // При N ≥ √(M/(2ε)) шаг 1/N даёт ошибку хорды ≤ ε/4.
+// Внутренняя рабочая точка. Считываем оба числа до следующего вызова пользовательского кода.
+export const scratch = { value: 0, velocity: 0 };
+
 const BASE_GRID_FLOOR = 24;
 const BASE_GRID_MIN = 32;
 export const BASE_GRID_MAX = 4096;
@@ -89,7 +92,7 @@ export function fitsSpringCurveBudget(
 
 /** Компилятор отказал до выборки узлов; пересчитывать бюджет для ошибки не нужно. */
 export function failSpringCurveBudget(): never {
-  throw new MotionParamError('LM016: curve too large, increase tolerance');
+  throw new MotionParamError('LM016: increase tolerance');
 }
 
 export function buildSpringNodes(
@@ -125,7 +128,7 @@ export function tryBuildSpringNodes(
 // Работает как в секундах, так и на [0,1] при соответствующих w, c, v.
 export function springStep(w: number, c: number, x: number, v: number, tolerance: number, target = 1): number {
   const a = w * w * (target - x) - c * v;
-  const bound = Math.min(Math.hypot(w * v, a), Math.hypot(a, w * v + c / w * a));
+  const bound = Math.hypot(a, Math.min(Math.abs(w * v), Math.abs(w * v + c / w * a)));
   return 2 * Math.sqrt(tolerance / bound);
 }
 
@@ -148,11 +151,10 @@ function buildSpringNodesAtHorizon(
   // Повторяем перевод процентов в долю времени, который сделает браузер.
   const anchor = 50 / intervals;
   const samples = [0, 0, anchor, v0 * (anchor / 100 * T)];
-  const point = { value: 0, velocity: 0 };
   for (let t = 1 / intervals; t < 1;) {
-    solveSpring(params, t * T, v0, point);
-    samples.push(t * 100, point.value);
-    const step = Math.max(1 / intervals, springStep(w, c, point.value, point.velocity * T, tolerance));
+    solveSpring(params, t * T, v0, scratch);
+    samples.push(t * 100, scratch.value);
+    const step = Math.max(1 / intervals, springStep(w, c, scratch.value, scratch.velocity * T, tolerance));
     if (step >= 1 - t) break;
     // Два последних отрезка поровну, чтобы CSS не склеил почти совпавшие точки.
     t += Math.min(step, (1 - t) / 2);

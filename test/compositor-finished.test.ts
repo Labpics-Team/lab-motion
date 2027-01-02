@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CompositorSpring, compileSpringPlan } from '../src/compositor/index.js';
+import { CompositorSpring, compileSpringPlan, supportsCompositor, resolveCompositorTier } from '../src/compositor/index.js';
 import { createCompositorFollow } from '../src/compositor/follow/index.js';
 import { createPresenceTransition } from '../src/presence/index.js';
 
@@ -27,6 +27,116 @@ function frames() {
 }
 
 describe('CompositorSpring as a presence animation', () => {
+  it('uses the writer when the browser supports WAAPI but no animation target was supplied', async () => {
+    vi.stubGlobal('Element', class { animate() { return effect(); } });
+    try {
+      const clock = frames();
+      const write = vi.fn();
+      const panel = createCompositorFollow({ ...options, apply: write, requestFrame: clock.requestFrame });
+      expect(supportsCompositor()).toBe(true);
+      expect(resolveCompositorTier({ requestFrame: clock.requestFrame })).toBe('raf');
+      panel.beginFollow(0);
+      panel.settle(1, .1);
+      expect(panel.tier).toBe('raf');
+      clock.drain();
+      expect(await panel.finished).toEqual({ status: 'finished' });
+      expect(write).toHaveBeenLastCalledWith(1);
+      panel.destroy();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('only reads the selected WAAPI target, and leaves it alone with reduced motion', () => {
+    const animate = vi.fn(() => effect());
+    for (const matches of [true, false]) {
+      let reads = 0;
+      const panel = new CompositorSpring({ ...options, matchMedia: () => ({ matches }),
+        get target() { if (matches || reads++) throw Error('redundant DOM lookup'); return { animate }; },
+      });
+      panel.start();
+      panel.destroy();
+    }
+    expect(animate).toHaveBeenCalledOnce();
+  });
+
+  it('picks up a rewound effect at the same pose and speed whether or not its finish was observed', async () => {
+    async function rewind(observe: boolean) {
+      const host = effect();
+      const panel = new CompositorSpring({ ...options, target: { animate: () => host }, requestFrame: vi.fn() });
+      panel.start();
+      host.currentTime = compileSpringPlan(options).duration;
+      host.finish();
+      if (observe) await panel.finished;
+      host.currentTime = 87;
+      const live = panel.handoffToLive();
+      const result = [live.value, live.velocity];
+      panel.destroy();
+      return result;
+    }
+    const [value, velocity] = await rewind(false);
+    expect(value).toBeGreaterThan(0);
+    expect(velocity).toBeGreaterThan(0);
+    expect(await rewind(true)).toEqual([value, velocity]);
+  });
+
+  it('does not strand the held pointer when the native completion accessor throws', async () => {
+    const fail = Error('cannot observe finish');
+    const panel = createCompositorFollow({ ...options, target: { animate: () => ({
+      get finished() { throw fail; },
+    }) }, apply: vi.fn() });
+    panel.beginFollow(.1);
+    const held = panel.finished;
+    expect(() => panel.settle(1, .2)).toThrow(fail);
+    expect(await Promise.race([held, 'stranded'])).toEqual({ status: 'stopped' });
+    panel.destroy();
+  });
+
+  it('does not report a successful release after a reduced-motion write failed', async () => {
+    const fail = Error('cannot apply');
+    const panel = createCompositorFollow({ ...options, matchMedia: () => ({ matches: true }),
+      apply(v) { if (v === 1) throw fail; } });
+    panel.beginFollow(.1);
+    const held = panel.finished;
+    expect(() => panel.settle(1, .2)).toThrow(fail);
+    expect(await held).toEqual({ status: 'stopped' });
+    panel.destroy();
+  });
+
+  it('observes a returned live controller even when it restarts after a stop', async () => {
+    const clock = frames();
+    const panel = new CompositorSpring({ ...options, requestFrame: clock.requestFrame });
+    const live = panel.handoffToLive(1);
+    const interrupted = panel.finished;
+    panel.stop();
+    expect(await interrupted).toEqual({ status: 'stopped' });
+    expect(await panel.finished).toEqual({ status: 'stopped' });
+    live.setTarget(2);
+    const moving = panel.finished;
+    expect(moving).toBe(live.finished);
+    clock.drain();
+    expect(await moving).toEqual({ status: 'finished' });
+    expect(panel.value).toBe(2);
+    panel.destroy();
+  });
+
+  it('rejects a reserved keyframe field before launching either controller', () => {
+    for (const property of ['offset', 'easing', 'composite']) {
+      const bad = { ...options, property };
+      for (const create of [() => new CompositorSpring(bad), () => createCompositorFollow(bad)]) {
+        expect(create).toThrowError(expect.objectContaining({ code: 'LM011' }));
+      }
+    }
+  });
+
+  it('does not report the idle pose as a successful delayed release after cancellation', async () => {
+    const panel = new CompositorSpring({ ...options, requestFrame: vi.fn(), delay: 100, setTimer: () => vi.fn() });
+    panel.start();
+    const pending = panel.finished;
+    panel.cancel();
+    expect(await pending).toEqual({ status: 'stopped' });
+    expect(await panel.finished).toEqual({ status: 'stopped' });
+    panel.destroy();
+  });
+
   it('reopens the same panel without letting the obsolete exit remove it', async () => {
     const exit = effect(), enter = effect(), last = effect();
     const target = { animate: vi.fn().mockReturnValueOnce(exit).mockReturnValueOnce(enter).mockReturnValueOnce(last) };

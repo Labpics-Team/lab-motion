@@ -110,15 +110,14 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     if (!input) return super.retarget(target);
     if (this._blocked()) return;
     validateFinite(target);
-    const generation = this._epoch + 1;
-    try {
+    this._releaseInput(input, () => {
       if (this._tier === 3) {
         this._following = undefined;
         super.retarget(target);
       } else {
         this._retargetFrom(this._from, this._inputVelocity(), target, ++this._epoch, undefined, time);
       }
-    } finally { this._released(input, generation); }
+    });
   }
 
   override handoffToCompositor(target = this._to): void {
@@ -130,29 +129,37 @@ class InputSpring extends CompositorSpring implements CompositorFollow {
     const input = this._following;
     if (!input || this._blocked()) return super.handoffToLive(target);
     if (target !== undefined) validateFinite(target);
-    const generation = ++this._epoch;
     const to = target ?? this._to;
-    try {
-      return this._startLive(
-        this._tier === 3 ? to : this._from,
-        this._tier === 3 ? 0 : this._inputVelocity(),
-        to,
-        generation,
-      );
-    } finally { this._released(input, generation); }
+    return this._releaseInput(input, () => this._startLive(
+      this._tier === 3 ? to : this._from,
+      this._tier === 3 ? 0 : this._inputVelocity(),
+      to,
+      ++this._epoch,
+    ));
   }
 
-  private _released(input: NonNullable<InputSpring['_following']>, generation: number): void {
-    if (!input._release || this._following === input) return;
-    if (generation !== this._epoch) return input._release({ status: 'stopped' });
-    // От прикосновения до покоя действует одно ожидание. Само чтение
-    // finished у host тоже может передать управление новому движению.
-    const current = super.finished;
-    if (generation === this._epoch) {
-      this._completion = input.finished;
-      if (this._mv) this._linked = current;
+  private _releaseInput<T>(input: NonNullable<InputSpring['_following']>, run: () => T): T {
+    const generation = this._epoch + 1;
+    try {
+      const result = run();
+      if (input._release && this._following !== input) {
+        if (generation !== this._epoch) input._release({ status: 'stopped' });
+        else {
+          // Чтение finished у host тоже может передать управление новому движению.
+          const current = super.finished;
+          if (generation === this._epoch) {
+            this._completion = input.finished;
+            if (this._mv) this._linked = current;
+          }
+          input._release(current);
+        }
+      }
+      return result;
+    } catch (error) {
+      // До передачи жест можно повторить. После неё наблюдателю уже нечего ждать.
+      if (this._following !== input) input._release?.({ status: 'stopped' });
+      throw error;
     }
-    input._release(current);
   }
 
   override stop(): void {
