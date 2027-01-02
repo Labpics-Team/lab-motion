@@ -99,6 +99,11 @@ export const IMPORT_COST_SCENARIOS = [
     gate: 1660,
   },
   {
+    name: 'public driver MotionValue',
+    code: `import { MotionValue } from '%DIST%/../driver/index.js'; const v = new MotionValue({initial:0, spring:{response:320,bounce:.2}}); v.onChange(console.log); v.setTarget(1,performance.now()); console.log(v.finished);`,
+    gate: 2100,
+  },
+  {
     name: 'full-core',
     code: `import * as M from '%DIST%'; console.log(Object.keys(M).length, M.spring({mass:1,stiffness:200,damping:20},0.1).value);`,
     gate: FULL_CORE_CONSUMER_GATE_BYTES,

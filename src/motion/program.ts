@@ -57,7 +57,7 @@ export interface Program {
   readonly _identity: readonly unknown[] | undefined;
 }
 
-function segment(from: Point, to: Point, velocity: readonly number[], timing: Timing, at: number, duration: number, target?: MotionScalar): Segment {
+export function segment(from: Point, to: Point, velocity: readonly number[], timing: Timing, at: number, duration: number, target?: MotionScalar): Segment {
   if (from._unit !== to._unit || from._coordinates.length !== to._coordinates.length)
     failMotion('Разные единицы from/to');
   const spring = timing._spring;
@@ -158,15 +158,14 @@ function curve(flight: Flight, speed = 0, distance = 1): string {
   return text;
 }
 
-export function nativeEase(path: Program): string | undefined {
-  const seg = path._segments[0]!;
+export function nativeEase(seg: Segment): string | undefined {
   if (!seg._timing._spring) return seg._timing._cssEase;
   const flight = materialize(seg);
   if (flight) return curve(flight);
 }
 
 /** One set of transform functions for the whole effect, including zero-angle poses. */
-export function nativeFrames(tracks: readonly { _program: Program; _segment: Segment; _live: boolean }[], state?: Record<string, number>):
+export function nativeFrames(tracks: readonly { _program: Program }[], state?: Record<string, number>):
     [PropertyIndexedKeyframes, string, (Flight | undefined)[], number] | undefined {
   const first = tracks[0]!._program._segments, count = first.length, delay = first[0]!._at;
   let xy = state && translation(state);
@@ -174,47 +173,33 @@ export function nativeFrames(tracks: readonly { _program: Program; _segment: Seg
     xy &&= path._key === 'x' || path._key === 'y';
     if (path._segments.length !== count) return;
   }
-  if (!state) for (const t of tracks) for (const seg of t._program._segments) {
-    const a = seg._from[0]!, b = seg._to[0]!;
-    if (Math.min(a, b) < 0 || Math.max(a, b) > 1) return;
-  }
-  function pose(segs: readonly Segment[], p: number, q?: number): string | number {
-    for (let i = 0; i < tracks.length; i++) {
-      const seg = segs[i]!, from = seg._from[0]!, to = seg._to[0]!;
-      const value = q === undefined ? p ? to : from : from + (to - from) * p + (seg._velocity[0] ?? 0) * q;
-      if (!state) return value;
-      state[tracks[i]!._program._key] = value;
-    }
-    return transform(state!, xy);
-  }
   const times: number[] = [], values: (string | number)[] = [], eases: string[] = [], flights: (Flight | undefined)[] = [];
-  const add = (segs: readonly Segment[], time: number, p: number, q: number | undefined, ease: string): void => {
-    const value = pose(segs, p, q);
-    // Соседние шаги делят границу; в её ULP-окрестности следующая кривая
-    // стартует с того же места без дополнительного кадра.
-    if (times.length && time <= times[times.length - 1]!) {
-      values[values.length - 1] = value; eases[eases.length - 1] = ease; return;
+  let s = 0;
+  function add(time: number, p: number, q?: number, ease = 'linear'): void {
+    if (time > (times.at(-1) ?? -1)) times.push(time);
+    const index = times.length - 1;
+    eases[index] = ease;
+    for (const { _program: path } of tracks) {
+      const seg = path._segments[s]!, from = seg._from[0]!, to = seg._to[0]!;
+      const value = q === undefined ? p ? to : from : from + (to - from) * p + (seg._velocity[0] ?? 0) * q;
+      if (!state) { values[index] = value; return; }
+      state[path._key] = value;
     }
-    times.push(time); values.push(value); eases.push(ease);
-  };
-  for (let s = 0; s < count; s++) {
-    const segs = tracks.map(t => t._program._segments[s]!), start = segs[0]!;
+    values[index] = transform(state!, xy);
+  }
+  for (; s < count; s++) {
+    const start = first[s]!;
     const at = start._at - delay, spring = start._timing._spring;
-    for (const seg of segs) if (seg._at !== start._at || seg._timing._spring !== spring) return;
-    if (!spring) {
-      const ease = start._timing._cssEase;
-      if (!ease) return;
-      for (let i = 0; i < segs.length; i++) {
-        const seg = segs[i]!;
-        if (tracks[i]!._live || seg._timing._cssEase !== ease || seg._end !== start._end) return;
-      }
-      add(segs, at, 0, undefined, ease);
-      add(segs, start._end - delay, 1, undefined, 'linear');
-      flights.push(undefined);
-      continue;
-    }
+    if (!state && (Math.min(start._from[0]!, start._to[0]!) < 0 || Math.max(start._from[0]!, start._to[0]!) > 1)) return;
+    const ease = start._timing._cssEase;
     let longest = start, delta = 0, speed = 0, straight = true;
-    for (const seg of segs) {
+    for (const { _program } of tracks) {
+      const seg = _program._segments[s]!;
+      if (seg._at !== start._at || seg._timing._spring !== spring) return;
+      if (!spring) {
+        if (!ease || seg._timing._cssEase !== ease || seg._end !== start._end) return;
+        continue;
+      }
       if (seg._end > longest._end) longest = seg;
       const d = seg._to[0]! - seg._from[0]!, v = seg._velocity[0] ?? 0;
       // После умножения двух координат на общий прогресс определитель
@@ -222,15 +207,20 @@ export function nativeFrames(tracks: readonly { _program: Program; _segment: Seg
       if (delta || speed) straight &&= Math.abs(d * speed - delta * v) <= 8 * Number.EPSILON * Math.abs(delta * v);
       else { delta = d; speed = v; }
     }
+    if (!spring) {
+      add(at, 0, undefined, ease);
+      add(start._end - delay, 1);
+      continue;
+    }
     const flight = materialize(longest);
     if (!flight) return;
-    flights.push(flight);
+    flights[s] = flight;
     const end = at + flight._duration;
     if (!straight) {
       const points = flight._points;
-      add(segs, at, 0, undefined, 'linear');
-      for (let i = 3; i < points.length - 3; i += 3) add(segs, at + points[i]!, points[i + 1]!, points[i + 2]!, 'linear');
-      add(segs, end, 1, undefined, 'linear');
+      add(at, 0);
+      for (let i = 3; i < points.length - 3; i += 3) add(at + points[i]!, points[i + 1]!, points[i + 2]!);
+      add(end, 1);
       continue;
     }
     // При коротком остатке берём за ось сам импульс. linear() может
@@ -246,8 +236,8 @@ export function nativeFrames(tracks: readonly { _program: Program; _segment: Seg
         ratio = w;
       }
     }
-    add(segs, at, 0, undefined, curve(flight, ratio, distance));
-    add(segs, end, impulse ? 0 : 1, impulse, 'linear');
+    add(at, 0, undefined, curve(flight, ratio, distance));
+    add(end, impulse ? 0 : 1, impulse);
   }
   const duration = times[times.length - 1]!;
   if (!(duration > 0)) return;

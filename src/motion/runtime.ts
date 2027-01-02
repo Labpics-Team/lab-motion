@@ -19,11 +19,9 @@ function supports(easing: string): boolean {
   if (!host) return false;
   // У сгенерированных пружин одна грамматика CSS при любой длине кривой.
   if (easing.startsWith('linear(')) easing = 'linear(0,1)';
-  const check = host.supports;
-  if (cachedSupport?.[0] === host && cachedSupport[1] === check && cachedSupport[2] === easing) return cachedSupport[3];
-  const result: boolean = Reflect.apply(check, host, ['animation-timing-function', easing]);
-  cachedSupport = [host, check, easing, result];
-  return result;
+  const saved = cachedSupport;
+  if (saved && saved[0] === host && saved[1] === host.supports && saved[2] === easing) return saved[3];
+  return (cachedSupport = [host, host.supports, easing, host.supports('animation-timing-function', easing)])[3];
 }
 // Объект живой: matches обновляется и после смены настройки в открытой вкладке.
 let preference: MediaQueryList | undefined;
@@ -146,7 +144,7 @@ export class Run implements Playback {
   private _natural = true;
   declare _capture?: (track: Track) => void;
   _notifications = 0;
-  private _failure: { _error: unknown } | undefined;
+  declare private _failure: { _error: unknown } | undefined;
   private _cleaning = false;
   declare private _finished?: Promise<MotionResult>;
   declare private _resolve?: (value: MotionResult) => void;
@@ -231,11 +229,6 @@ export class Run implements Playback {
   finish(): void { this._apply('finish'); }
 }
 
-// За время запуска сотен эффектов короткий переход уже теряет первый кадр.
-// Авторские кадры, задержки и долгие движения остаются на собственных часах.
-const FRAME_BATCH = 64;
-const SHORT_MS = 500;
-
 function same(a: readonly unknown[], b: readonly unknown[]): boolean {
   return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
 }
@@ -254,21 +247,18 @@ class Surface {
   _track(key: string): Track | undefined {
     for (const track of this._tracks) if (track._program._key === key) return track;
   }
-  private _transforms: Record<string, number> | undefined;
-  private _nextTransforms: Record<string, number> | undefined;
+  declare private _transforms: Record<string, number> | undefined;
+  declare private _nextTransforms: Record<string, number> | undefined;
   _busy = false;
-  _native: Animation | undefined;
+  declare _native: Animation | undefined;
   private _promoteAfterPaint = 0;
-  private _written: string | undefined;
-  _token: Promise<Animation> | undefined;
+  declare private _written: string | undefined;
+  declare _token: Promise<Animation> | undefined;
   constructor(readonly _engine: Runtime, readonly _element: Element, readonly _key: string) {}
   _lock(busy: boolean): void {
-    if (this._busy === busy) {
-      if (busy) failMotion('Повторный вход');
-      return;
-    }
+    if (busy && this._busy) failMotion('Повторный вход');
+    if (this._busy !== busy) this._engine._operations += busy ? 1 : -1;
     this._busy = busy;
-    this._engine._operations += busy ? 1 : -1;
   }
   private _inline(): string { return (this._element as HTMLElement).style.getPropertyValue(this._key); }
   _refresh(): void {
@@ -405,24 +395,19 @@ class Surface {
       if (owner && track._owner === owner) this._end(track, false, { _error: error });
     }
   }
-  _publish(batchTime?: number): void {
+  _publish(): void {
     if (!this._tracks.length || this._token) return;
     let write = !!this._native, promote = false;
     for (const track of this._tracks) {
       const path = track._program, first = path._segments[0]!;
-      if (batchTime !== undefined && !track._elapsed && path._identity && path._duration <= SHORT_MS && !first._at) {
-        track._live = true;
-        track._stamp = batchTime;
-      }
-      const spring = this._transforms && first._timing._spring;
-      if (track._elapsed >= track._duration || !track._live && !(spring && path._identity)) write = true;
-      else if (track._live && spring) promote = true;
+      if (track._elapsed >= track._duration || !track._live && !(this._transforms && first._timing._spring && path._identity)) write = true;
+      else if (track._live) promote = true;
     }
     if (write) {
       this._render();
       for (const track of this._tracks) if (track._elapsed >= track._duration) this._end(track, true);
     }
-    // Ввод бывает и до, и после отрисовки. Строим поворот лишь для цели,
+    // И для tween, и для spring ввод бывает до и после отрисовки. Строим поворот лишь для цели,
     // пережившей целый кадр.
     if (promote && this._element.ownerDocument) {
       this._promoteAfterPaint = 2;
@@ -443,12 +428,10 @@ class Surface {
         typeof element.animate === 'function' && active.every(t => !t._paused && t._rate === first._rate &&
           t._elapsed === first._elapsed && t._stamp === first._stamp && t._duration === first._duration &&
           t._program._segments[0]!._at === delay);
-      if (!ready) return this._engine._wake(this);
-      if (!element.ownerDocument && active.some(t => t._live)) return this._engine._wake(this);
-      const plan = nativeFrames(active, this._nextTransforms);
+      const plan = ready && (element.ownerDocument || !active.some(t => t._live)) && nativeFrames(active, this._nextTransforms);
       if (!plan) return this._engine._wake(this);
-      const [frames, easing, flights, duration] = plan, keyframeEases = frames.easing;
-      const probe = Array.isArray(keyframeEases) ? keyframeEases.find(e => e.startsWith('linear(')) ?? easing : easing;
+      const [frames, easing, flights, duration] = plan;
+      const probe = (frames.easing as string[] | undefined)?.find(e => e.startsWith('linear(')) ?? easing;
       this._lock(true);
       if (!this._engine._host.supports(probe)) {
         this._lock(false);
@@ -542,7 +525,7 @@ class Surface {
       });
       if (retained) return now;
       if (overwrite) paintedSince = now;
-      this._render(seek && !this._tracks.some(ended), action === 'stop');
+      this._render(false, action === 'stop');
       for (const track of selected) {
         if (!owns(track)) continue;
         if (action === 'stop') this._end(track, false);
@@ -576,10 +559,10 @@ class Surface {
 export class Runtime {
   readonly _surfaces: WeakMap<Element, Record<string, Surface>> = new WeakMap();
   private readonly _active = new Set<Surface>();
-  private _offRender: (() => void) | true | undefined;
+  declare private _offRender: (() => void) | true | undefined;
   private readonly _pending: Array<() => void> = [];
   private readonly _dirty = new Set<Surface>();
-  private _batchTime?: number;
+  declare private _batchTime?: number;
   private _draining = false;
   _operations = 0;
   constructor(readonly _host: RuntimeHost = defaultHost) {}
@@ -592,7 +575,7 @@ export class Runtime {
     if (this._pending.push(action) === 1) queueMicrotask(() => this._flush());
   }
   _flush(): void {
-    if (this._pending.length === 0 || this._draining || this._operations) return;
+    if (!this._pending.length || this._draining || this._operations) return;
     this._draining = true;
     const failures = attemptAll(this._pending, action => action());
     this._pending.length = 0; this._draining = false;
@@ -714,33 +697,32 @@ export class Runtime {
         }
         touched.add(group);
         const track = draft as Track;
-        track._live = live;
+        // Если у браузера нет синхронных часов, резервируем первый кадр
+        // до следующего ввода. Длинные траектории запускаются автономно.
+        const first = path._segments[0]!;
+        track._live = live || (liveInput && phase._frame === undefined && !!group._element.ownerDocument &&
+          !!path._identity && !first._at && path._duration <= 500);
         track._group = group; track._value = []; track._velocity = [];
         track._owner = undefined; track._duration = path._duration;
         track._elapsed = draft._reduced ? path._duration : 0;
         track._rate = 1; track._paused = false; track._stamp = now; track._phase = phase; track._origin = 0;
         group._sample(track);
         run._own(track, draft._reduced); group._attach(track, existing);
-        if (live && path._duration) this._wake(group);
+        if (track._live && !draft._reduced && path._duration) this._wake(group);
       }
       if (!touched.size) { run._complete(); return run; }
       if (run.duration && drafts[0]!._group._element.ownerDocument) {
         if (!this._dirty.size) {
           this._batchTime = now;
           this._after(() => {
-            const batch = this._dirty.size >= FRAME_BATCH ? now : undefined;
             this._batchTime = undefined;
             for (const group of this._dirty) {
               this._dirty.delete(group);
-              try { group._publish(batch); } catch (error) { group._fail(error); }
+              try { group._publish(); } catch (error) { group._fail(error); }
             }
           });
         }
-        for (const group of touched) {
-          this._dirty.add(group);
-          // Only live input can consume the reserved frame before the next event.
-          if (liveInput && this._dirty.size === FRAME_BATCH) this._wake(group);
-        }
+        for (const group of touched) this._dirty.add(group);
       } else {
         for (const group of touched) { this._dirty.delete(group); group._publish(); }
         this._flush();

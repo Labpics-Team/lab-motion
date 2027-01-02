@@ -1,4 +1,4 @@
-import { defineConfig } from 'tsup';
+import { build, defineConfig } from 'tsup';
 import { minify } from 'terser';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -128,8 +128,18 @@ export function entriesFromPackageExports(): Record<string, string> {
 // и упирался в heap (двухфазная сборка была временным ответом). Теперь их
 // эмитит scripts/emit-declarations.mjs по-файлово через ts.transpileDeclaration
 // под контрактом isolatedDeclarations — память O(файла), воркеров нет.
+// Панель и числовой драйвер используют один и тот же MotionValue. Между
+// этими входами разделяем и физику, и код подписок. Остальные входы остаются
+// самостоятельными, чтобы одиночный импорт не загружал чужие модули.
+const entries = entriesFromPackageExports();
+const interactive: Record<string, string> = {};
+for (const name of ['driver/index', 'compositor/follow/index']) {
+  interactive[name] = entries[name]!;
+  delete entries[name];
+}
+
 export default defineConfig({
-  entry: entriesFromPackageExports(),
+  entry: entries,
   format: ['cjs', 'esm'],
   dts: false,
   splitting: false,
@@ -148,5 +158,18 @@ export default defineConfig({
   },
   treeshake: true,
   esbuildPlugins: [sharedFramePlugin],
-  onSuccess: makeSharedFrameBrowserNative,
+  async onSuccess() {
+    await build({
+      entry: interactive, config: false, format: ['esm', 'cjs'],
+      splitting: true, clean: false, treeshake: true, sourcemap: false,
+      minify: 'terser', esbuildPlugins: [sharedFramePlugin],
+      terserOptions: {
+        // Один словарь приватных имён для всех частей, включая поля кадра.
+        nameCache: {},
+        get compress() { return { passes: 3, pure_getters: true }; },
+        get mangle() { return { properties: { regex: /^_/ } }; },
+      },
+    });
+    await makeSharedFrameBrowserNative();
+  },
 });

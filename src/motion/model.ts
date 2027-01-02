@@ -5,7 +5,7 @@ import { validateSpringForFrameLoop, type SpringParams } from '../spring.js';
 import type { MotionOptions, MotionProperties, MotionScalar, MotionSpring, MotionResult } from './types.js';
 
 export class MotionError extends Error {
-  constructor(message: string) { super(message); this.name = 'MotionError'; }
+  override readonly name = 'MotionError';
 }
 export function failMotion(message: string): never { throw new MotionError(message); }
 export const MAX_CHANNELS = 100_000;

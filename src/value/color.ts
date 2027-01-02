@@ -77,14 +77,9 @@ export function parseColor(value: string): ParsedColor | null {
   if (hex) {
     const raw = hex[1]!;
     // Сначала отделяем альфа-канал. Короткий цвет повторяет каждый полубайт.
-    const hasAlpha = raw.length % 4 === 0;
-    const bits = raw.length < 5 ? 4 : 8;
-    const mask = (1 << bits) - 1;
-    const scale = 255 / mask;
-    const n = parseInt(raw, 16);
-    const rgb = hasAlpha ? n >>> bits : n;
-    return { kind: 'color', format: 'hex', r: (rgb >>> (2 * bits)) * scale,
-      g: (rgb >>> bits & mask) * scale, b: (rgb & mask) * scale, a: hasAlpha ? (n & mask) / mask : 1 };
+    // Сначала разворачиваем сокращённую запись в RRGGBBAA.
+    const n = parseInt((raw.length < 5 ? raw.replace(/./g, '$&$&') : raw).padEnd(8, 'f'), 16);
+    return { kind: 'color', format: 'hex', r: n >>> 24, g: n >>> 16 & 255, b: n >>> 8 & 255, a: (n & 255) / 255 };
   }
 
   const rgb = s[0] === 'r' || s[0] === 'R';

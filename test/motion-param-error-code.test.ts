@@ -4,7 +4,7 @@ import {
   MotionParamError,
   MotionValue,
   type MotionParamErrorCode,
-} from '../src/index.js';
+} from '../src/driver/index.js';
 import { LAST_MOTION_PARAM_ERROR_CODE } from '../src/errors.js';
 
 const code: MotionParamErrorCode = 'LM123';
