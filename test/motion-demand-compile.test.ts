@@ -7,13 +7,10 @@ import { harness } from './fixtures/motion-runtime.js';
 const work = vi.hoisted(() => ({ builds: 0 }));
 vi.mock('../src/compositor/segmenter.js', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/compositor/segmenter.js')>();
-  return { ...actual,
-    tryBuildSpringNodes(...args: Parameters<typeof actual.tryBuildSpringNodes>) {
-      const result = actual.tryBuildSpringNodes(...args);
-      if (result?.[0]) work.builds++;
-      return result;
-    },
-  };
+  return { ...actual, springStep(...args: Parameters<typeof actual.springStep>) {
+    if (args[2] === 0 && args[3] === 0) work.builds++;
+    return actual.springStep(...args);
+  } };
 });
 const spring = { mass: 1, stiffness: 173, damping: 26 };
 
@@ -25,6 +22,21 @@ it('cold playable spring actually builds a curve while terminal projection does 
   expect(work.builds).toBe(before);
   materialize(program('width', from, [17], false, clock, [])._segments[0]!);
   expect(work.builds).toBe(before + 1);
+});
+
+it('the same eight spring profiles serve starts and throws, without keeping evicted profiles', () => {
+  const flight = (i: number, speed = 0) => materialize(program('x', { _coordinates: [0], _unit: '' }, [80],
+    false, timing({ spring: { ...spring, stiffness: 152.1 + i / 100 } }), [speed])._segments[0]!);
+  const stored = Array.from({ length: 8 }, (_, i) => flight(i));
+  const builds = work.builds;
+  for (let i = 0; i < stored.length; i++) {
+    expect(stored[i]).toBeDefined();
+    expect(flight(i, 120)).toBe(stored[i]);
+  }
+  expect(work.builds).toBe(builds);
+  flight(8);
+  expect(flight(0)).not.toBe(stored[0]);
+  expect(work.builds).toBe(builds + 2);
 });
 
 it('terminal projection preserves the exact validated horizon without building or caching stops', () => {
@@ -82,11 +94,10 @@ it('globally reduced sequence validates actual spring step boundaries without ma
   expect(h.x()).toBe(600);
 });
 
-it('a reduced first step followed by a playable step still uses its serialized spring trajectory', () => {
+it('a reduced first step in a playable JS sequence still follows its spring without CSS stops', () => {
   const h = harness();
   const physics = { ...spring, stiffness: 193 };
   const reference = program('width', { _coordinates: [0], _unit: 'px' }, [100], false, timing({ spring: physics }), []);
-  materialize(reference._segments[0]!);
   const run = h.runtime.sequence([[h.element, { width: [0, 100] }, { spring: physics, reducedMotion: 'always' }], [h.element, { width: 200 }, { duration: 100, ease: 'linear' }]]);
   try {
     const t = reference._duration * .375, value: number[] = [], velocity: number[] = [];

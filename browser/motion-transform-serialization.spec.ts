@@ -43,6 +43,7 @@ for (const js of [false, true]) test(`translation сохраняет нетра�
       const before = read();
       const run = animate(el, { x: [0, 200], y: [0, -100] }, { duration: 1000, ease: js ? (t: number) => t : 'linear' });
       try {
+        await Promise.resolve();
         const effects = el.getAnimations();
         if (js) { run.pause(); run.seek(250); }
         else { effects[0]!.pause(); effects[0]!.currentTime = 250; }
@@ -75,6 +76,7 @@ for (const js of [false, true]) for (const turn of [360, 720]) {
         duration: 1000, ease: js ? (t: number) => t : 'linear',
       });
       try {
+        await Promise.resolve();
         const effects = el.getAnimations();
         if (js) run.pause(); else effects[0]!.pause();
         const rows = [.125, .25, .5, .75].map(fraction => {
@@ -110,11 +112,13 @@ test('translation retarget и native→JS reverse сохраняют матри�
     };
     const options = { duration: 1000, ease: 'linear' as const };
     const first = animate(el, { x: [0, 200], y: [0, -100] }, options);
+    await Promise.resolve();
     const previousEffect = el.getAnimations()[0]!;
     previousEffect.pause(); previousEffect.currentTime = 250;
     const before = read();
     const next = playhead(animate(el, { x: 300, y: 50 }, options));
     try {
+      await Promise.resolve();
       const handoff = read(), effect = el.getAnimations()[0]!;
       effect.pause(); effect.currentTime = 400;
       const forward = read();

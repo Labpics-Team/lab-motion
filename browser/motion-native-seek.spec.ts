@@ -9,6 +9,7 @@ test('running native seek keeps the same effects, pose, and finished lifecycle',
     document.body.append(root);
     const targets = [...root.children];
     const run = playhead(animate(targets, { x: [0, 100], opacity: [0, 1] }, { duration: 1000, delay: 100, ease: 'linear' }));
+    await Promise.resolve();
     const effects = targets.flatMap(el => el.getAnimations());
     try {
       await Promise.all(effects.map(effect => effect.ready));
@@ -49,6 +50,7 @@ test('backward seek paints the new position and opacity on every row', async ({ 
     document.body.append(strip);
     // Keep playback live. At 0.1 px/s even the test timeout allows only 3 px of drift.
     const playback = animate([...strip.children], { x: [0, 100], opacity: [0, 1] }, { duration: 1_000_000, ease: 'linear' });
+    await Promise.resolve();
     await Promise.all(document.getAnimations().map(effect => effect.ready));
     return playback;
   });
@@ -78,6 +80,7 @@ test('seek while play and rate changes are pending preserves the owned effect an
     const el = document.createElement('div');
     document.body.append(el);
     const run = animate(el, { x: [0, 100] }, { duration: 1000, ease: 'linear' });
+    await Promise.resolve();
     const effect = el.getAnimations()[0]!;
     try {
       effect.updatePlaybackRate(2);
@@ -122,9 +125,11 @@ test('rapid native seeks show the requested pose on the first frame across 100 e
       return { el, effects, seek(t: number) { for (const effect of effects) effect.currentTime = t; } };
     };
     const leading = reference(), trailing = reference();
+    const frame = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
+    // All starts in this turn are published together, before paint.
+    await Promise.resolve();
     const perTarget = targets.map(el => el.getAnimations());
     const effects = perTarget.flat();
-    const frame = () => new Promise<number>(resolve => requestAnimationFrame(resolve));
     const pose = (el: Element) => {
       const css = getComputedStyle(el);
       return [new DOMMatrixReadOnly(css.transform).m41, Number(css.opacity) * distance];
@@ -206,6 +211,7 @@ test('external native cancellation preserves the latest sought pose without over
       document.body.append(el);
       const run = animate(el, { x: [20, 120] }, { duration: 1000, ease: 'linear' });
       try {
+        await Promise.resolve();
         const effect = el.getAnimations()[0]!;
         await effect.ready;
         if (outside === 'before') el.style.transform = 'translateX(42px)';
@@ -215,6 +221,7 @@ test('external native cancellation preserves the latest sought pose without over
         const outcome = await run.finished;
         const x = new DOMMatrixReadOnly(getComputedStyle(el).transform).m41;
         const next = animate(el, { x: 100 }, { duration: 1000, ease: 'linear' });
+        await Promise.resolve();
         const from = (el.getAnimations()[0]!.effect as KeyframeEffect).getKeyframes()[0]!.transform;
         next.stop();
         rows.push({ x, from: new DOMMatrixReadOnly(String(from)).m41, outcome });
@@ -240,6 +247,7 @@ test('Paused spring scrub reverses at the next visible frame', async ({ page }) 
     card.style.cssText = 'background:#28a880;width:16px;height:16px';
     document.body.append(range, card);
     const playback = animate(card, { x: [0, 100] }, { spring: { mass: 1, stiffness: 170, damping: 26 } });
+    await Promise.resolve();
     const native = card.getAnimations().length;
     playback.pause();
     let inputIsTrusted = false;

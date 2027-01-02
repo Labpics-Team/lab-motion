@@ -1,8 +1,8 @@
 import { stoppedMotion, stoppedLayout as stopped } from './stopped.js';
 import { attemptAll, rethrow } from './attempt-all.js';
 import { failMotion, record, snapshot, timing } from './model.js';
-import { animate, targets } from './runtime.js';
-import { sequence } from './sequence.js';
+import { animate, runtime, targets } from './runtime.js';
+import { runSequence } from './sequence.js';
 import { layout, type LayoutOptions } from './layout.js';
 import { value, type MotionValue } from './value.js';
 import { listen } from './listener.js';
@@ -10,7 +10,8 @@ import type { Disposable, MotionOptions, MotionProperties, MotionTarget, Playbac
 
 
 export function snapshotOptions(input: MotionOptions | undefined): MotionOptions {
-  const result = input === undefined ? {} : { ...record(input, 'options') };
+  if (input === undefined) return {};
+  const result = { ...record(input, 'options') };
   if (result.spring !== undefined) result.spring = { ...record(result.spring, 'spring') };
   if (result.times !== undefined) result.times = snapshot(result.times as readonly number[], 'times');
   if (Array.isArray(result.ease)) result.ease = snapshot(result.ease, 'ease');
@@ -51,7 +52,7 @@ function own<T extends Disposable>(releases: Set<() => void>, resource: T, activ
 }
 
 export function scope(root: ParentNode, defaults?: MotionOptions): MotionScope {
-  if (!root || typeof root.querySelectorAll !== 'function') failMotion('scope ожидает Element, Document или ShadowRoot');
+  if (typeof root?.querySelectorAll !== 'function') failMotion('scope: нужен DOM-контейнер');
   let owner: ParentNode | undefined = root;
   let settings: MotionOptions = snapshotOptions(defaults);
   const releases = new Set<() => void>();
@@ -74,13 +75,9 @@ export function scope(root: ParentNode, defaults?: MotionOptions): MotionScope {
     },
     sequence(steps, options): Playback {
       if (!owner) return stoppedMotion;
-      const input = snapshot(steps, 'sequence').map(step => {
-        const [target, properties, opt] = snapshot(step, 'sequence step', 2) as unknown as SequenceStep;
-        const { at, ...motion } = opt ?? {};
-        return [targets(target, owner), properties, { ...mergeOptions(settings, motion), ...(at === undefined ? {} : { at }) }] as SequenceStep;
-      });
-      if (!owner) return stoppedMotion;
-      return adopt(sequence(input, options));
+      return adopt(runSequence(runtime, steps, options, {
+        _root: () => owner, _options: local => mergeOptions(settings, local),
+      }));
     },
     layout(mutate, options): Playback {
       if (!owner) return stopped;

@@ -50,34 +50,30 @@ export function animate(
   props: NativeProps,
   options: NativeOptions = {},
 ): NativeControls {
-  const source = typeof target === 'string'
-    ? document.querySelectorAll(target)
-    : 'animate' in target ? [target] : target;
+  if (typeof target === 'string') target = document.querySelectorAll(target);
   const frame: Record<string, string | number | undefined> = { ...props };
   if (frame.rotate != null) frame.rotate += 'deg';
 
   let { duration, ease: easing = 'ease' } = options;
   if (duration == null) [duration, easing] = springLinear(options.spring);
-  const reduced = options.reducedMotion
-    ?? globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const reduced = options.reducedMotion ?? globalThis.matchMedia?.('(prefers-reduced-motion)').matches;
+  const timing: KeyframeAnimationOptions = {
+    duration: reduced ? 0 : duration,
+    easing: reduced ? 'linear' : easing,
+    fill: 'both',
+  };
   let template: KeyframeEffect | undefined;
-  const animations = Array.from(source, (element, index) => {
-    const timing: KeyframeAnimationOptions = {
-      duration: reduced ? 0 : duration,
-      easing: reduced ? 'linear' : easing,
-      delay: reduced ? 0 : (options.delay ?? 0) + (options.stagger ?? 0) * index,
-      fill: 'both',
-    };
+  const animations = Array.from('animate' in target ? [target] : target, (element, index) => {
+    const delay = reduced ? 0 : (options.delay ?? 0) + (options.stagger ?? 0) * index;
     // У чужого документа своя шкала времени. Для одиночной цели копия не нужна.
     if (element === target || element.ownerDocument?.defaultView !== globalThis) {
-      return element.animate(frame, timing);
+      return element.animate(frame, { ...timing, delay });
     }
     // Браузер разбирает linear() один раз. Шаблон недоступен даже генератору
     // целей, который меняет уже запущенные эффекты между yield.
-    template ??= new KeyframeEffect(null, frame, timing);
-    const effect = new KeyframeEffect(template);
-    effect.updateTiming({ delay: timing.delay });
+    const effect = new KeyframeEffect(template ??= new KeyframeEffect(null, frame, timing));
     effect.target = element;
+    if (delay !== 0) effect.updateTiming({ delay });
     const animation = new Animation(effect);
     animation.play();
     return animation;
