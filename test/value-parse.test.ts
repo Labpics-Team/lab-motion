@@ -210,6 +210,21 @@ describe('parseColor: hex', () => {
 });
 
 describe('parseColor: rgb()', () => {
+  it('space-separated channels and slash alpha share the RGB codec without mixing grammars', () => {
+    for (const name of ['rgb', 'RGBA']) {
+      for (const separator of [' ', '  ', '\t', '\n']) {
+        const channels = [0, 103, 244].join(separator);
+        expect(parseColor(`${name}(${channels})`)).toEqual(parseColor('rgb(0,103,244)'));
+        for (const alpha of ['.5', '0.5', '50%']) {
+          expect(parseColor(`${name}(${channels}/${alpha})`)).toEqual(parseColor('rgba(0,103,244,0.5)'));
+        }
+      }
+    }
+    expect(parseColor('rgb(100% 0% 50% / 25%)')).toEqual(parseColor('rgba(255,0,127.5,0.25)'));
+    for (const text of ['0 103,244', '0, 103 244', '0 103 244,1', '0,103,244/1', '0 103 244 1', '0 103 244/', '0 103. 244'])
+      expect(parseColor(`rgb(${text})`), text).toBeNull();
+  });
+
   it('rgb(255, 0, 0)', () => {
     const c = parseColor('rgb(255, 0, 0)');
     expect(c!.r).toBe(255);

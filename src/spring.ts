@@ -107,13 +107,14 @@ export function settleTimeUpperBound(p: SpringParams, v0 = 0): number {
  * исполнителя: медленные (ω₀ → 0) и незатухающие (c = 0) системы
  * физически валидны, аналитический солвер вычисляет их точно на любом t.
  */
+function validateFields({ mass, stiffness, damping }: SpringParams): void {
+  if (!Number.isFinite(mass) || mass <= 0) throw new MotionParamError('LM088: mass > 0');
+  if (!Number.isFinite(stiffness) || stiffness <= 0) throw new MotionParamError('LM089: stiffness > 0');
+  if (!Number.isFinite(damping) || damping < 0) throw new MotionParamError('LM090: damping >= 0');
+}
+
 export function validateSpringPhysics(p: SpringParams): void {
-  if (!Number.isFinite(p.mass) || p.mass <= 0) {
-    throw new MotionParamError('LM088');
-  }
-  if (!Number.isFinite(p.stiffness) || p.stiffness <= 0) {
-    throw new MotionParamError('LM089');
-  }
+  validateFields(p);
   // Домен damping включает границу представимости (не бюджет исполнителя):
   // за ζ² > MAX_VALUE полюса вырождаются в double и солвер молча врёт нулём
   // (контрпример: m=1e-300,k=1,c=1e10, t=1e9 → 0 вместо 0.095). Раньше класс
@@ -122,7 +123,7 @@ export function validateSpringPhysics(p: SpringParams): void {
   // ζ<0; Infinity/overflow → ζ² превышает MAX. √k·√m устойчиво к переполнению.
   const zeta = p.damping / (2 * Math.sqrt(p.stiffness) * Math.sqrt(p.mass));
   if (!(zeta >= 0 && zeta * zeta < 1 / 0)) {
-    throw new MotionParamError('LM090');
+    throw new MotionParamError('LM090: damping >= 0');
   }
 }
 
@@ -139,22 +140,10 @@ export function validateSpringPhysics(p: SpringParams): void {
  * tree-shaking удалить v0-envelope из MotionValue/биндингов без компилятора.
  */
 export function validateSpringForFrameLoop(p: SpringParams): void {
-  // Полевые проверки продублированы телом (не вызовом validateSpringPhysics):
-  // esbuild инлайнит вызов IIFE-обёрткой (+24 B gz в mixed-гейте); эквивалентность
-  // пинует тест. ζ-гард здесь не нужен: вырожденные полюса дают settle=Infinity
-  // и отвергаются бюджетом ниже (LM091) — класс «молча неверно» не проходит.
-  if (!Number.isFinite(p.mass) || p.mass <= 0) {
-    throw new MotionParamError('LM088');
-  }
-  if (!Number.isFinite(p.stiffness) || p.stiffness <= 0) {
-    throw new MotionParamError('LM089');
-  }
-  if (!Number.isFinite(p.damping) || p.damping < 0) {
-    throw new MotionParamError('LM090');
-  }
+  validateFields(p);
   // SETTLE_BUDGET_S из ADR 0002. Не вычисляем его при импорте модуля.
   if (!(settleTimeAtRestUpperBound(p) <= MAX_FRAMES * FIXED_DT_S)) {
-    throw new MotionParamError('LM091');
+    throw new MotionParamError('LM091: spring must settle in 33s');
   }
 }
 
@@ -169,28 +158,22 @@ export const validateSpringParams: (p: SpringParams) => void =
 
 /**
  * Internal solver — same as spring() but skips validation.
- * Used by drive() which validates spring params once at its boundary (before any
- * Promise or frame is scheduled) so the per-frame tick loop pays zero validation cost.
- * Never call this directly from outside this module; use spring() or drive() instead.
+ * Use after validation when sampling the same spring repeatedly.
  *
  * @internal
  */
 export function springUnchecked(params: SpringParams, t: number): SpringResult {
-  // Делегат к общему солверу (internal/solver.ts, v0=0 — частный случай):
-  // формы решений символьно идентичны прежним построчным. Общий clampFinite
-  // сохраняет политику результата spring; у motion-value своя.
-  const { value, velocity } = solveSpring(params, t, 0);
-  return {
-    value: clampFinite(value),
-    velocity: clampFinite(velocity),
-  };
+  // Без внешнего буфера результат принадлежит вызову: не копируем его для clamp.
+  const sample = solveSpring(params, t, 0);
+  sample.value = clampFinite(sample.value);
+  sample.velocity = clampFinite(sample.velocity);
+  return sample;
 }
 
 /**
  * Compute normalized spring position and velocity at time `t` (seconds).
  *
  * Public entry point — validates params then delegates to the solver.
- * drive() uses springUnchecked() internally (params already validated at drive boundary).
  *
  * Analytical closed-form solution for a spring-mass-damper system:
  *   m * x'' + c * x' + k * x = k  (driving toward 1)

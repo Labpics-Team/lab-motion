@@ -55,9 +55,10 @@ export interface ParsedColor {
 
 const HEX_RE = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
-// Hue в legacy comma-синтаксисе имеет знак, но не процент;
-// angle-единицы modern space-синтаксиса здесь по-прежнему не принимаются.
-const RGB_RE = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/i;
+const RGB_RE = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*((?:\d*\.)?\d+%?))?\s*\)$/i;
+// Две грамматики CSS: пробелы требуют «/» перед alpha, запятые — запятую.
+const RGB_SPACE_RE = /^rgba?\(\s*([+-]?(?:\d*\.)?\d+%?)\s+([+-]?(?:\d*\.)?\d+%?)\s+([+-]?(?:\d*\.)?\d+%?)(?:\s*\/\s*([+-]?(?:\d*\.)?\d+%?))?\s*\)$/i;
+// Hue в legacy comma-синтаксисе имеет знак, но не процент.
 const HSL_RE = /^hsla?\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?%?)\s*,\s*(\d+(?:\.\d+)?%?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/i;
 
 /**
@@ -66,7 +67,7 @@ const HSL_RE = /^hsla?\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?%?)\s*,\s*(\d+(
  *
  * Поддержка:
  *   hex: #rgb, #rrggbb, #rgba, #rrggbbaa
- *   rgb: rgb(r, g, b), rgba(r, g, b, a) — r,g,b ∈ [0,255], a ∈ [0,1]
+ *   rgb: rgb(r, g, b), rgba(r, g, b, a), rgb(r g b / a) — числа или проценты
  *   hsl: hsl(h, s%, l%), hsla(h, s%, l%, a) — h ∈ [0,360], s/l ∈ [0,100]
  */
 export function parseColor(value: string): ParsedColor | null {
@@ -75,44 +76,27 @@ export function parseColor(value: string): ParsedColor | null {
   const hex = HEX_RE.exec(s);
   if (hex) {
     const raw = hex[1]!;
-    const short = raw.length < 5;
-    const alpha = raw.length === 4
-      ? raw[3]! + raw[3]!
-      : raw.length === 8 ? raw.slice(6) : undefined;
-    return {
-      kind: 'color',
-      format: 'hex',
-      r: parseInt(short ? raw[0]! + raw[0]! : raw.slice(0, 2), 16),
-      g: parseInt(short ? raw[1]! + raw[1]! : raw.slice(2, 4), 16),
-      b: parseInt(short ? raw[2]! + raw[2]! : raw.slice(4, 6), 16),
-      a: alpha === undefined ? 1 : parseInt(alpha, 16) / 255,
-    };
+    // Сначала отделяем альфа-канал. Короткий цвет повторяет каждый полубайт.
+    const hasAlpha = raw.length % 4 === 0;
+    const bits = raw.length < 5 ? 4 : 8;
+    const mask = (1 << bits) - 1;
+    const scale = 255 / mask;
+    const n = parseInt(raw, 16);
+    const rgb = hasAlpha ? n >>> bits : n;
+    return { kind: 'color', format: 'hex', r: (rgb >>> (2 * bits)) * scale,
+      g: (rgb >>> bits & mask) * scale, b: (rgb & mask) * scale, a: hasAlpha ? (n & mask) / mask : 1 };
   }
 
-  // rgb() / rgba()
-  const rgb = RGB_RE.exec(s);
-  if (rgb) {
-    return { kind: 'color', format: 'rgb',
-      r: clamp255(parseFloat(rgb[1])),
-      g: clamp255(parseFloat(rgb[2])),
-      b: clamp255(parseFloat(rgb[3])),
-      a: rgb[4] !== undefined ? clamp01(parseFloat(rgb[4])) : 1 };
-  }
+  const rgb = s[0] === 'r' || s[0] === 'R';
+  const match = (rgb ? s.includes(',') ? RGB_RE : RGB_SPACE_RE : HSL_RE).exec(s);
+  if (!match) return null;
+  const a = match[4] === undefined ? 1 : parsePct(match[4]);
+  if (rgb) return { kind: 'color', format: 'rgb',
+    r: channel(match[1]), g: channel(match[2]), b: channel(match[3]), a };
 
-  // hsl() / hsla()
-  const hsl = HSL_RE.exec(s);
-  if (hsl) {
-    const h = parseHue(hsl[1]);
-    const sv = parsePct(hsl[2]);
-    const lv = parsePct(hsl[3]);
-    const av = hsl[4] !== undefined ? clamp01(parseFloat(hsl[4])) : 1;
-    const { r, g, b } = hslToRgb(h, sv, lv);
-    return { kind: 'color', format: 'hsl',
-      r, g, b, a: av,
-      hsl: { h, s: sv, l: lv } };
-  }
-
-  return null;
+  const h = parseHue(match[1]), sv = parsePct(match[2]), lv = parsePct(match[3]);
+  const { r, g, b } = hslToRgb(h, sv, lv);
+  return { kind: 'color', format: 'hsl', r, g, b, a, hsl: { h, s: sv, l: lv } };
 }
 
 // ── Интерполяция ─────────────────────────────────────────────────────────────
@@ -148,10 +132,7 @@ export function interpolateColor(
   t: number,
   options?: ColorMixOptions,
 ): string {
-  const progress = Number.isFinite(t)
-    ? t <= 0 ? 0 : t >= 1 ? 1 : t
-    : Number.isNaN(t) ? 0
-    : t > 0 ? 1 : 0;
+  const progress = t > 0 ? Math.min(t, 1) : 0;
 
   if (from.format === 'hsl' && to.format === 'hsl' && from.hsl && to.hsl) {
     return interpolateHsl(from, to, progress);
@@ -184,11 +165,11 @@ function interpolateRgb(from: ParsedColor, to: ParsedColor, t: number, linear: b
   const mix = linear
     ? (a: number, b: number) => Math.sqrt(a * a * (1 - t) + b * b * t)
     : (a: number, b: number) => a + (b - a) * t;
-  const r = clamp255(clampFinite(mix(from.r, to.r)));
-  const g = clamp255(clampFinite(mix(from.g, to.g)));
-  const b = clamp255(clampFinite(mix(from.b, to.b)));
+  const r = clamp255(mix(from.r, to.r));
+  const g = clamp255(mix(from.g, to.g));
+  const b = clamp255(mix(from.b, to.b));
   // Alpha интерполируется отдельно от непредумноженных цветовых каналов.
-  const a = clamp01(clampFinite(from.a + (to.a - from.a) * t));
+  const a = clamp01(from.a + (to.a - from.a) * t);
   const ri = Math.round(r);
   const gi = Math.round(g);
   const bi = Math.round(b);
@@ -209,9 +190,9 @@ function interpolateHsl(from: ParsedColor, to: ParsedColor, t: number): string {
   if (dh < -180) dh += 360;
 
   const h = clampFinite(fh.h + dh * t);
-  const s = clamp01(clampFinite(fh.s + (th.s - fh.s) * t));
-  const l = clamp01(clampFinite(fh.l + (th.l - fh.l) * t));
-  const a = clamp01(clampFinite(from.a + (to.a - from.a) * t));
+  const s = clamp01(fh.s + (th.s - fh.s) * t);
+  const l = clamp01(fh.l + (th.l - fh.l) * t);
+  const a = clamp01(from.a + (to.a - from.a) * t);
 
   const hNorm = normalizeHue(h);
   const sp = +(s * 100).toFixed(4);
@@ -221,40 +202,15 @@ function interpolateHsl(from: ParsedColor, to: ParsedColor, t: number): string {
   return `hsla(${+hNorm.toFixed(4)}, ${sp}%, ${lp}%, ${+a.toFixed(4)})`;
 }
 
-// ── HSL ↔ RGB (канонические формулы W3C CSS Color 3 §4.2.4) ─────────────────
-
-/**
- * Преобразует HSL в RGB.
- * h ∈ [0,360], s ∈ [0,1], l ∈ [0,1]
- * Возвращает r,g,b ∈ [0,255].
- *
- * Канонический источник: W3C CSS Color 3 §4.2.4
- * https://www.w3.org/TR/css-color-3/#hsl-color
- */
+/** HSL (градусы, доли единицы) → RGB (0…255), https://www.w3.org/TR/css-color-4/#hsl-to-rgb */
 export function hslToRgb(h: number, s: number, l: number): { r: number; g: number; b: number } {
-  if (s === 0) {
-    const c = clamp255(l * 255);
-    return { r: c, g: c, b: c };
+  const hue = normalizeHue(h) / 30;
+  const chroma = s * Math.min(l, 1 - l);
+  function channel(offset: number): number {
+    const k = (offset + hue) % 12;
+    return clamp255(255 * (l - chroma * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
   }
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  const hk = normalizeHue(h) / 360;
-  return {
-    r: clamp255(hueToRgb(p, q, hk + 1 / 3) * 255),
-    g: clamp255(hueToRgb(p, q, hk) * 255),
-    b: clamp255(hueToRgb(p, q, hk - 1 / 3) * 255),
-  };
-}
-
-/** Вспомогательная функция H → канал по алгоритму W3C. */
-function hueToRgb(p: number, q: number, t: number): number {
-  let tc = t;
-  if (tc < 0) tc += 1;
-  if (tc > 1) tc -= 1;
-  if (tc < 1 / 6) return p + (q - p) * 6 * tc;
-  if (tc < 1 / 2) return q;
-  if (tc < 2 / 3) return p + (q - p) * (2 / 3 - tc) * 6;
-  return p;
+  return { r: channel(0), g: channel(8), b: channel(4) };
 }
 
 /**
@@ -292,6 +248,10 @@ export function rgbToHsl(r: number, g: number, b: number): { h: number; s: numbe
 
 // ── Вспомогательные зажимы ────────────────────────────────────────────────────
 
+function channel(text: string): number {
+  return text.endsWith('%') ? parsePct(text) * 255 : clamp255(+text);
+}
+
 function clamp255(x: number): number {
   const f = clampFinite(x);
   return f < 0 ? 0 : f > 255 ? 255 : f;
@@ -310,11 +270,11 @@ function normalizeHue(h: number): number {
 function parseHue(s: string): number {
   // Знак и >360 валидны по W3C — нормализуем в канон [0, 360), чтобы AST
   // хранил один hue на цвет и интерполяция не делала лишний оборот.
-  return normalizeHue(clampFinite(parseFloat(s)));
+  return normalizeHue(clampFinite(+s));
 }
 
 function parsePct(s: string): number {
   // S/L приходят как "50%" → 0.5; или как "50" → 0.5
   const v = parseFloat(s);
-  return clamp01(clampFinite(s.includes('%') ? v / 100 : v));
+  return clamp01(s.includes('%') ? v / 100 : v);
 }
