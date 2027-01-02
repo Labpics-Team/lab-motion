@@ -68,10 +68,10 @@ function initialTransforms(style: CSSStyleDeclaration): Record<string, number> {
   if (globalThis.DOMMatrixReadOnly) {
     const matrix = new DOMMatrixReadOnly(text);
     if (!matrix.is2D) failMotion('transform: только 2D');
-    const { a, b, c, d, e, f } = matrix;
+    const { a, b, c, d } = matrix;
     const sx = Math.hypot(a, b), determinant = a * d - b * c;
     if (sx > 0 && determinant === 0 && (c || d)) failMotion('transform вырожден');
-    values.x = e; values.y = f;
+    values.x = matrix.e; values.y = matrix.f;
     values.scaleX = sx;
     values.scaleY = sx ? determinant / sx : Math.hypot(c, d);
     values.rotate = Math.atan2(sx ? b : -c, sx ? a : d) * 180 / Math.PI;
@@ -315,7 +315,8 @@ class Surface {
       return now;
     } finally { this._lock(false); }
   }
-  _sample(track: Track, rate: number = this._native?.playbackRate ?? track._rate): void {
+  // При перехвате старый effect до записи ещё виден, но его часы уже отозваны.
+  _sample(track: Track, rate: number = (this._token && this._native!.playbackRate) ?? track._rate): void {
     track._segment = sample(track._program, track._elapsed, track._value, track._velocity,
       track._paused ? 0 : rate, track._flight, track);
   }

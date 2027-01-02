@@ -24,7 +24,7 @@ function makeVirtualClock(dtMs = 1000 / 60) {
   };
 }
 
-// ─── Мок preact/hooks (минимум: useState/useEffect/useRef без DOM) ───────────
+// ─── Мок preact/hooks (минимум: useState/useLayoutEffect/useRef без DOM) ───────────
 
 type EffectEntry = { fn: () => (() => void) | void; deps?: unknown[]; cleanup?: () => void };
 
@@ -47,7 +47,7 @@ vi.mock('preact/hooks', () => ({
     };
     return [cell.val, setter];
   },
-  useEffect: (fn: EffectEntry['fn'], deps?: unknown[]) => {
+  useLayoutEffect: (fn: EffectEntry['fn'], deps?: unknown[]) => {
     const idx = effectIdx++;
     const prev = effects[idx];
     const changed =

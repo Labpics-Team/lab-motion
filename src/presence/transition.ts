@@ -111,7 +111,9 @@ export function createPresenceTransition(options: PresenceTransitionOptions = {}
       if (current !== phase && current?.effects.has(animation)) continue;
       try {
         const accepted = phase.targets?.get(animation);
-        if (!accepted || accepted === animation.finished) effect.cancel();
+        if (accepted && accepted !== animation.finished) continue;
+        // A user getter can start a new phase that takes this controller.
+        if (current === phase || !current?.effects.has(animation)) effect.cancel();
       } catch (error) { errors.push(error); }
     }
     phase.targets = undefined;

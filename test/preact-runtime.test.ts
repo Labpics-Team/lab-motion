@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { render, h } from 'preact';
-import { useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'preact/hooks';
 import { act } from 'preact/test-utils';
 import { useSpring, useMotionValue } from '../src/preact/index.js';
 
@@ -158,4 +158,27 @@ describe('preact-биндинг в реальном Preact-рантайме', ()
     expect(instances.length).toBeGreaterThanOrEqual(3);
     expect(instances.every((i) => i === instances[0])).toBe(true);
   });
+});
+
+it('replacing a spring retires the old clock before the next layout callback', () => {
+  const clock = makeClock();
+  let active!: ReturnType<typeof useMotionValue>;
+  function Item({ response }: { response: number }) {
+    const value = useMotionValue(0, { response }, clock.requestFrame);
+    useLayoutEffect(() => {
+      active = value;
+      clock.drain(1);
+    }, [value]);
+    return null;
+  }
+  const item = mount(h(Item, { response: 500 }));
+  const first = active;
+  first.setTarget(100);
+  clock.drain(3);
+  const position = first.value, velocity = first.velocity;
+  expect(position).toBeGreaterThan(0);
+  act(() => render(h(Item, { response: 300 }), item));
+  expect(active).not.toBe(first);
+  expect([first.value, active.value, active.velocity]).toEqual([position, position, velocity]);
+  expect(clock.pending()).toBe(0);
 });

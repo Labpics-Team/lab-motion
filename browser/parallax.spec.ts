@@ -5,7 +5,7 @@ test('parallax moves hit targets in depth order with one synchronous write', asy
     const { createParallax } = await import('/dist/behaviors/index.js');
     const { MotionValue } = await import('/dist/driver/index.js');
     const plane = document.body.appendChild(document.createElement('div'));
-    plane.style.cssText = 'position:relative;width:400px;height:300px;transform-style:flat!important';
+    plane.style.cssText = 'position:relative;width:400px;height:300px;transform-style:flat!important;transform-origin:50% 50% 1px!important';
     const clicks: string[] = [];
     function layer(id: string, x: number, y: number) {
       const button = plane.appendChild(document.createElement('button'));

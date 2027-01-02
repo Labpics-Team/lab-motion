@@ -409,7 +409,7 @@ export function createTimeline(opts: TimelineOptions | ExternalTimelineOptions):
     } else if (typeof at === 'number') {
       t = Number.isFinite(at) ? Math.max(0, at) : _vt;
     } else if (typeof at === 'string') {
-      t = resolvePosition(at, _labels, _vt, _vt);
+      t = _labels.get(at) ?? resolvePosition(at, _labels, _vt, _vt);
       if (!Number.isFinite(t) || t < 0) return;
     } else {
       t = _vt;

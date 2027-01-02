@@ -558,3 +558,22 @@ describe('projection/dom: враждебный parent-цикл — никогд�
     }
   });
 });
+
+it('an unvisited parent beyond the traversal limit cannot close a projection cycle', () => {
+  const world = makeWorld();
+  const box = { x: 0, y: 0, width: 100, height: 100 };
+  const a = world.el('a', box), b = world.el('b', box);
+  b.parentElement = a;
+  let parent = b;
+  for (let i = 0; i < 4096; i++) parent = world.el(String(i), box, { parent });
+  a.parentElement = parent;
+  const dom = createDomProjection(domOptions(world, makeClock()));
+  dom.capture([a, b]);
+  a.rect = { ...box, x: 200 };
+  b.rect = { ...box, x: 40 };
+  dom.play();
+  expect(dom.playing).toBe(true);
+  dom.cancel();
+  expect(a.style.getPropertyValue('transform')).toBe('');
+  expect(b.style.getPropertyValue('transform')).toBe('');
+});

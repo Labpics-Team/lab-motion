@@ -338,7 +338,8 @@ test('sequence: 100 overlapping steps retain their own ends on the same native c
         check(time);
         run.play();
       }
-      return { active, errors, requests, result: await run.finished, remaining: document.getAnimations().length };
+      const result = await run.finished;
+      return { active, errors, requests, result, remaining: document.getAnimations().length };
     } finally { window.requestAnimationFrame = raf; run.stop(); for (const node of nodes) node.remove(); }
   });
   expect(result).toMatchObject({ active: 100, requests: 0, result: { status: 'finished' }, remaining: 0 });

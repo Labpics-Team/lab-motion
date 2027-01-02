@@ -30,13 +30,13 @@ const noop = () => {};
 export type PhysicalValueOptions = Omit<MotionValueOptions, 'spring'> & { readonly spring: SpringParams };
 
 export class PhysicalMotionValue {
-  declare private _value: number;
-  declare private _velocity: number;
+  /** @internal */ declare _value: number;
+  /** @internal */ declare _velocity: number;
   declare private readonly _clamp: boolean;
   declare private _listeners?: Map<(value: number) => void, () => void>;
   /** @internal */ protected _prepare?(time?: number): true | void;
   /** @internal */ protected _settle?(stopped: boolean, reset?: boolean): void;
-  declare private _target: number;
+  /** @internal */ declare _target: number;
   declare private _from: number;
   declare private _range: number;
   /** @internal */ declare _spring: SpringParams | null;
