@@ -286,7 +286,7 @@ export class CompositorStaggerGroup {
   handoffToLive(index: number, newTarget?: number): MotionValue {
     const s = this._springs[index];
     if (s === undefined) {
-      throw new MotionParamError('LM020');
+      throw new MotionParamError('LM020: index outside group');
     }
     return s.handoffToLive(newTarget);
   }
