@@ -25,7 +25,9 @@ test('start, read and navigate without runtime failures', async ({ page, baseURL
   await page.goto('');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ru-RU');
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Lab Motion');
-  await expect(page.getByRole('table')).toContainText('@labpics/motion/compositor/follow');
+  const table = page.getByRole('table');
+  await expect(table).toContainText('@labpics/motion/compositor/follow');
+  expect(await table.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   await page.screenshot({ path: info.outputPath('home.png'), fullPage: true });
   await page.getByRole('link', { name: 'Начать', exact: true }).click();
