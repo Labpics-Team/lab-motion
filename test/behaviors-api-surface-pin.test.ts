@@ -14,8 +14,8 @@ const retired = new RegExp(`\\b(?:${[...factories, ...types].join('|')})\\b`);
 const root = resolve('.');
 
 describe('граница motion-пакета и UI-компонентов', () => {
-  it('behaviors экспортирует только каскад произвольных целей', () => {
-    expect(Object.keys(behaviors)).toEqual(['createStateCascade']);
+  it('behaviors экспортирует каскад целей и параллакс', () => {
+    expect(Object.keys(behaviors).sort()).toEqual(['createParallax', 'createStateCascade']);
     const state = behaviors.createStateCascade<{ position: number }>();
     const base = state.createLayer({ position: 1 });
     const transient = state.createLayer({ position: 2 });
@@ -52,7 +52,7 @@ describe('граница motion-пакета и UI-компонентов', () =
         const load = (name: string): string => esm ? `await import('${name}')` : `require('${name}')`;
         const script = `const assert = ${load('node:assert/strict')};
           const behaviors = ${load('@labpics/motion/behaviors')};
-          assert.deepEqual(Object.keys(behaviors), ['createStateCascade']);
+          assert.deepEqual(Object.keys(behaviors).sort(), ['createParallax', 'createStateCascade']);
           const state = behaviors.createStateCascade();
           const layer = state.createLayer({ x: 0 }); layer.set({ x: 12 });
           assert.equal(state.get('x'), 12); state.destroy();
@@ -72,7 +72,10 @@ describe('граница motion-пакета и UI-компонентов', () =
       ].join('\n');
       for (const extension of ['mts', 'cts']) {
         const file = join(work, `consumer.${extension}`);
-        writeFileSync(file, `import { createStateCascade, type StateCascade } from '@labpics/motion/behaviors';
+        writeFileSync(file, `import { createParallax, createStateCascade, type StateCascade } from '@labpics/motion/behaviors';
+          declare const layers: Iterable<readonly [HTMLElement, number]>;
+          const { move, dispose } = createParallax(document.body, layers);
+          move(12); move(4, -3); dispose();
           import { createCompositorFollow, type CompositorFollow } from '@labpics/motion/compositor/follow';
           import { createReorder, type ReorderController } from '@labpics/motion/behaviors/reorder';
           const state: StateCascade<{ x: number }> = createStateCascade();
