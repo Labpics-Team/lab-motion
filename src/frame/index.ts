@@ -48,6 +48,8 @@ export interface FrameCallbackOptions {
 
 /** Единый цикл кадров с фазами против layout-thrash. */
 export interface FrameLoop {
+  /** Время начала движения в мс на тех же часах, что и у подписчиков. */
+  readonly now?: RequestFrameFn['now'];
   /** Фаза 1: измерения DOM. Возвращает отписку (идемпотентна). */
   read(cb: (ts?: number) => void, options?: FrameCallbackOptions): () => void;
   /** Фаза 2: вычисления (физика/состояние). */
@@ -274,6 +276,7 @@ export function createFrameLoop(options?: { requestFrame?: RequestFrameFn }): Fr
   };
 
   return {
+    now: requestFrame ? () => requestFrame?.now?.() : frameTime,
     read: (cb, o) => subscribe(0, cb, o),
     update: (cb, o) => subscribe(1, cb, o),
     render: (cb, o) => subscribe(2, cb, o),
@@ -288,10 +291,10 @@ export function createFrameLoop(options?: { requestFrame?: RequestFrameFn }): Fr
 export const frame: FrameLoop = createFrameLoop();
 
 function adapt(loop: FrameLoop) {
-  return (cb: (ts?: number) => void) => {
+  return Object.assign((cb: (ts?: number) => void) => {
     loop.update(cb, { once: true });
     return 1;
-  };
+  }, { now: () => loop.now?.() });
 }
 
 let shared: RequestFrameFn | undefined;
@@ -299,5 +302,5 @@ let shared: RequestFrameFn | undefined;
 /** Only numeric consumers need the adapter or its release clock. */
 export function asRequestFrame(loop: FrameLoop = frame): RequestFrameFn {
   if (loop !== frame) return adapt(loop);
-  return shared ??= Object.assign(adapt(frame), { now: frameTime });
+  return shared ??= adapt(frame);
 }

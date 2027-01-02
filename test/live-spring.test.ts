@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MotionValue, type MotionValueOptions } from '../src/driver/index.js';
+import { asRequestFrame, createFrameLoop } from '../src/frame/index.js';
+import { drive, MotionValue, type MotionValueOptions } from '../src/driver/index.js';
 import { createPresenceTransition } from '../src/presence/index.js';
 import { createSpring } from '../src/solid/index.js';
 import { fromBounce } from '../src/spring/index.js';
@@ -157,5 +158,79 @@ describe('Одна пружина от события до удаления со
     expect(x()).toBe(100);
     expect(clock.pending).toBe(0);
     dispose(); destroy(); reference.destroy();
+  });
+
+  it('общий пользовательский цикл сохраняет часы и первый шаг пяти пружин', () => {
+    const clock = frames();
+    const host = Object.assign(clock.requestFrame, { stamp: 460, now() { return this.stamp; } });
+    const loop = createFrameLoop({ requestFrame: host });
+    const requestFrame = asRequestFrame(loop);
+    const values = Array.from({ length: 5 }, () => new MotionValue({
+      initial: 100, initialVelocity: -1000, requestFrame, spring: { mass: 1, stiffness: 100, damping: 20 },
+    }));
+    for (const value of values) value.setTarget(0);
+    expect(clock.pending).toBe(1);
+    clock.step(476);
+    for (const value of values) {
+      expect(value.value).toBeCloseTo(100 * Math.exp(-.16), 9);
+      value.destroy();
+    }
+    clock.step(492);
+    expect(clock.pending).toBe(0);
+  });
+
+  it('ошибка живого параметра завершает и drive, и ожидание MotionValue', async () => {
+    const clock = frames();
+    let fail = false;
+    const failure = new Error('parameter unavailable');
+    const params = {
+      get mass() { if (fail) throw failure; return 1; },
+      stiffness: 200, damping: 20,
+    };
+    const value = new MotionValue({ initial: 0, spring: params, requestFrame: clock.requestFrame });
+    value.setTarget(1, 0);
+    const pending = value.finished;
+    fail = true;
+    expect(() => clock.step(16)).toThrow(failure);
+    expect(clock.pending).toBe(0);
+    expect(await pending).toEqual({ status: 'stopped' });
+    fail = false;
+    value.setTarget(1, 16);
+    clock.step(2016);
+    expect(await value.finished).toEqual({ status: 'finished' });
+    const motion = drive({ from: 0, to: 1, spring: params, requestFrame: clock.requestFrame, onStep() {} });
+    fail = true;
+    clock.step(2032);
+    expect(clock.pending).toBe(0);
+    await expect(motion).rejects.toBe(failure);
+  });
+
+  it('ошибка старого параметра не отзывает кадр преемника', async () => {
+    const clock = frames();
+    let interrupt = false;
+    const value: MotionValue = new MotionValue({
+      initial: 0, requestFrame: clock.requestFrame,
+      spring: {
+        get mass() {
+          if (interrupt) {
+            interrupt = false;
+            value.setTarget(2, 16);
+            throw new Error('old frame');
+          }
+          return 1;
+        },
+        stiffness: 200, damping: 20,
+      },
+    });
+    value.setTarget(1, 0);
+    const before = value.finished;
+    interrupt = true;
+    expect(() => clock.step(16)).toThrow('old frame');
+    expect(await before).toEqual({ status: 'stopped' });
+    expect(clock.pending).toBe(1);
+    clock.step(2016);
+    expect(await value.finished).toEqual({ status: 'finished' });
+    expect(value.value).toBe(2);
+    expect(clock.pending).toBe(0);
   });
 });

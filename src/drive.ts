@@ -56,10 +56,8 @@ function driveWith(opts: DriveOptions, normalize?: typeof toPhysics): Promise<vo
         last = clamp ? Math.max(last, progress) : progress;
         const position = last === 1 ? to : from + last * range;
         done ||= (clamp && last >= 1) || !Number.isFinite(position) || !Number.isFinite(speed);
-        try {
-          onStep(done ? to : position);
-          if (done) { this._run = null; resolve(); }
-        } catch (error) { this._run = null; reject(error); }
+        onStep(done ? to : position);
+        if (done) { this._run = null; resolve(); }
       },
     });
   });

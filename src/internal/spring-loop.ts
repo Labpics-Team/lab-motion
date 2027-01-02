@@ -27,7 +27,7 @@ export interface SpringLoop {
   _count: number;
   _v0: number;
   _epoch?: number;
-  _step(position: number, speed: number, done: boolean): [unknown] | void;
+  _step(position: number, speed: number, done: boolean): void;
   _fail(error: unknown): void;
 }
 
@@ -46,9 +46,17 @@ export function schedule(loop: SpringLoop, timer?: boolean): void {
     // Only a stalled clock is capped. A fast display or a large release velocity can need more frames.
     if (elapsed > loop._elapsed) loop._count = 0;
     loop._elapsed = elapsed;
-    const { value, velocity } = solveSpring(loop._spring!, elapsed, loop._v0, sample);
-    const failure = revision === loop._epoch && loop._step(value, velocity,
-      ++loop._count >= MAX_FRAMES || Math.max(Math.abs(1 - value), Math.abs(velocity)) < CONVERGENCE_THRESHOLD);
+    let failure: [unknown] | undefined;
+    try {
+      const { value, velocity } = solveSpring(loop._spring!, elapsed, loop._v0, sample);
+      if (revision === loop._epoch) loop._step(value, velocity,
+        ++loop._count >= MAX_FRAMES || Math.max(Math.abs(1 - value), Math.abs(velocity)) < CONVERGENCE_THRESHOLD);
+    } catch (error) {
+      // A broken parameter or onStep fails this owner. After publication or a
+      // reentrant retarget the error belongs to the old frame, not its successor.
+      if (revision === loop._epoch) return loop._fail(error);
+      failure = [error];
+    }
     try { if (tick === loop._run) schedule(loop, timer); }
     finally { if (failure) throw failure[0]; }
   };

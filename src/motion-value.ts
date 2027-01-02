@@ -34,7 +34,7 @@ export class PhysicalMotionValue {
   declare private _velocity: number;
   declare private readonly _clamp: boolean;
   declare private _listeners?: Map<(value: number) => void, () => void>;
-  /** @internal */ protected _release?(): number | undefined;
+  /** @internal */ protected _prepare?(time?: number): true | void;
   /** @internal */ protected _settle?(stopped: boolean, reset?: boolean): void;
   declare private _target: number;
   declare private _from: number;
@@ -109,20 +109,19 @@ export class PhysicalMotionValue {
     if (!changed && !this._run && this._value === target && !this._velocity) return;
     this._settle?.(changed, changed || this._run === null);
     this._run = undefined;
-    const failure = this._emit(this._target = target, 0);
-    if (failure) throw failure[0];
+    this._emit(this._target = target, 0);
   }
 
-  private _emit(value: number, velocity: number): [unknown] | undefined {
+  private _emit(value: number, velocity: number): void {
     this._epoch++;
     this._value = value;
     this._velocity = velocity;
     let failure: [unknown] | undefined;
     this._listeners?.forEach((off, cb) => {
-      try { cb(value); }
+      try { cb(this._value); }
       catch (error) { off(); failure ??= [error]; }
     });
-    return failure;
+    if (failure) throw failure[0];
   }
 
   /**
@@ -131,21 +130,22 @@ export class PhysicalMotionValue {
    */
   setTarget(target: number, time?: number): void {
     if (!this._spring) return;
-    const revision = this._epoch, from = this._value, speed = this._velocity;
+    const from = this._value, speed = this._velocity;
     const idle = target === from && Math.abs(speed) < EPSILON;
     if (finite(target) === this._target && (this._run || idle)) return;
-    time ??= this._run ? this._last : this._release?.();
-    if (revision !== this._epoch || !this._spring) return;
-    finite(time ?? 0);
+    if (!this._run) this._last = undefined;
+    if (this._prepare?.(time)) return;
     this._epoch++;
-    this._settle?.(true, true);
     this._target = target;
     if (idle) { this._run = undefined; this._velocity = 0; return; }
-    this._start = this._last = time;
+    this._start = this._last = time ?? this._last;
     this._count = this._elapsed = 0;
     this._from = from;
-    // A nonzero release velocity still needs a solver scale when target equals from.
-    const range = target - from || EPSILON;
+    // Preserve a release impulse even if the span is zero or smaller than a ULP.
+    const distance = target - from;
+    const range = speed && Math.abs(distance) <= EPSILON
+      ? Math.sign(speed) * Math.max(EPSILON, Math.abs(from) * Number.EPSILON)
+      : distance;
     this._range = range;
     const normalized = speed / range;
     this._v0 = Number.isFinite(normalized) ? normalized : 0;
@@ -153,12 +153,16 @@ export class PhysicalMotionValue {
   }
 
   /** @internal */
-  _step(value: number, velocity: number, done: boolean): [unknown] | void {
+  _step(value: number, velocity: number, done: boolean): void {
     const from = this._from, range = this._range, clamp = this._clamp, target = this._target;
-    const next = clamp && (value <= 0 || from === target) ? from : clamp && value >= 1 ? target : from + value * range;
+    const raw = from + value * range;
+    // Ordered bounds preserve the sign of a zero-length release at ±0.
+    const next = !clamp ? raw : Math.max(
+      from <= target ? from : target, Math.min(from <= target ? target : from, raw),
+    );
     const speed = velocity * range;
-    if (done || Math.abs(range) < EPSILON && !this._v0 || !Number.isFinite(next) || !Number.isFinite(speed)) this.snapTo(target);
-    else return this._emit(next, speed);
+    if (!done && Math.abs(range) >= EPSILON && Number.isFinite(next) && Number.isFinite(speed)) this._emit(next, speed);
+    else this.snapTo(target);
   }
 }
 
@@ -175,7 +179,13 @@ export class MotionValue extends PhysicalMotionValue {
   declare private _resolve?: (result: MotionResult) => void;
 
   /** @internal */
-  protected override _release(): number | undefined { return releaseTime(this._requestFrame!); }
+  protected override _prepare(time?: number): true | void {
+    const revision = this._epoch;
+    if (!this._run) time ??= releaseTime(this._requestFrame!);
+    if (revision !== this._epoch || !this._spring) return true;
+    if (time !== undefined) this._last = finite(time);
+    this._settle(true, true);
+  }
 
   /** @internal */
   protected override _settle(stopped: boolean, reset?: boolean): void {
